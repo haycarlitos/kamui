@@ -112,6 +112,7 @@ pub fn is_blocked_selector(selector: felt252) -> bool {
         || selector == selector!("revoke_all_sessions")
         // Owner set
         || selector == selector!("add_owner")
+        || selector == selector!("add_owner_of_kind")
         || selector == selector!("remove_owner")
         // Protocol entry points
         || selector == selector!("__validate__")

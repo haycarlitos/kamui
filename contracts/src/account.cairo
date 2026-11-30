@@ -36,6 +36,8 @@ pub mod KamuiAccount {
     #[abi(embed_v0)]
     impl OwnersImpl = OwnersComponent::OwnersImpl<ContractState>;
     #[abi(embed_v0)]
+    impl OwnerKindsImpl = OwnersComponent::OwnerKindsImpl<ContractState>;
+    #[abi(embed_v0)]
     impl SRC5Impl = SRC5Component::SRC5Impl<ContractState>;
     #[abi(embed_v0)]
     impl SessionKeyManagerImpl =
@@ -51,6 +53,7 @@ pub mod KamuiAccount {
         SocialComponent::SocialRecoverableImpl<ContractState>;
 
     impl OwnersReadImpl = OwnersComponent::ReadImpl<ContractState>;
+    impl OwnersVerifyImpl = OwnersComponent::VerifyImpl<ContractState>;
     impl OwnersInternalImpl = OwnersComponent::InternalImpl<ContractState>;
     impl SessionInternalImpl = SessionKeyComponent::InternalImpl<ContractState>;
     impl CoreInternalImpl = KamuiCoreComponent::InternalImpl<ContractState>;
@@ -93,6 +96,7 @@ pub mod KamuiAccount {
     #[constructor]
     fn constructor(ref self: ContractState, aud: ByteArray, identity: felt252) {
         self.social.initializer(aud, identity);
+        self.owners.seed_verifier_classes();
         self.core.initializer();
     }
 

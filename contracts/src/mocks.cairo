@@ -64,6 +64,8 @@ pub mod DevAccount {
     #[abi(embed_v0)]
     impl OwnersImpl = OwnersComponent::OwnersImpl<ContractState>;
     #[abi(embed_v0)]
+    impl OwnerKindsImpl = OwnersComponent::OwnerKindsImpl<ContractState>;
+    #[abi(embed_v0)]
     impl SRC5Impl = SRC5Component::SRC5Impl<ContractState>;
     #[abi(embed_v0)]
     impl SessionKeyManagerImpl =
@@ -76,6 +78,7 @@ pub mod DevAccount {
         SpendingPolicyComponent::SessionSpendingPolicyImpl<ContractState>;
 
     impl OwnersReadImpl = OwnersComponent::ReadImpl<ContractState>;
+    impl OwnersVerifyImpl = OwnersComponent::VerifyImpl<ContractState>;
     impl OwnersInternalImpl = OwnersComponent::InternalImpl<ContractState>;
     impl SessionInternalImpl = SessionKeyComponent::InternalImpl<ContractState>;
     impl CoreInternalImpl = KamuiCoreComponent::InternalImpl<ContractState>;
@@ -111,6 +114,7 @@ pub mod DevAccount {
 
     #[constructor]
     fn constructor(ref self: ContractState, public_key: felt252) {
+        self.owners.seed_verifier_classes();
         self.owners.initializer(public_key);
         self.core.initializer();
     }
