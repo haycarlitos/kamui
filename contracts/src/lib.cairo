@@ -1,8 +1,10 @@
 pub mod account;
 pub mod core;
+pub mod guardians;
 pub mod kms_admin;
 pub mod mocks;
 pub mod owners;
+pub mod pending_ops;
 pub mod signer {
     pub mod classes;
     pub mod interface;

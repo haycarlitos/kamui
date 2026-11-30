@@ -44,7 +44,7 @@ use super::test_sessions::{
 };
 use super::{snip12_fixture, webauthn_fixture};
 
-const CHAIN_ID: felt252 = 'SN_MAIN';
+pub const CHAIN_ID: felt252 = 'SN_MAIN';
 const BRAMBLE_ADDRESS: felt252 = 0xb4a3b1e;
 
 //
@@ -52,7 +52,7 @@ const BRAMBLE_ADDRESS: felt252 = 0xb4a3b1e;
 //
 
 /// Declares the three verifier classes so the account can library-call them.
-fn declare_verifiers() -> (ContractClass, ContractClass, ContractClass) {
+pub fn declare_verifiers() -> (ContractClass, ContractClass, ContractClass) {
     let stark = *declare("StarkVerifier").unwrap_syscall().contract_class();
     let webauthn = *declare("WebAuthnP256Verifier").unwrap_syscall().contract_class();
     let snip12 = *declare("StarkSnip12Verifier").unwrap_syscall().contract_class();
@@ -79,7 +79,7 @@ fn account(env: Env) -> IKamuiAccountDispatcher {
     IKamuiAccountDispatcher { contract_address: env.account }
 }
 
-fn envelope(slot: u32, kind: felt252, payload: Span<felt252>) -> Array<felt252> {
+pub fn envelope(slot: u32, kind: felt252, payload: Span<felt252>) -> Array<felt252> {
     let mut out = array![OWNER_ENVELOPE_TAG, slot.into(), kind];
     for felt in payload {
         out.append(*felt);
@@ -89,11 +89,11 @@ fn envelope(slot: u32, kind: felt252, payload: Span<felt252>) -> Array<felt252> 
 
 // Passkey
 
-fn passkey() -> KeyPair<u256, Secp256r1Point> {
+pub fn passkey() -> KeyPair<u256, Secp256r1Point> {
     KeyPairTrait::<u256, Secp256r1Point>::from_secret_key(0x7a55_1234_5678_9abc_def0_1111_2222_3333)
 }
 
-fn passkey_pubkey(key: KeyPair<u256, Secp256r1Point>) -> Array<felt252> {
+pub fn passkey_pubkey(key: KeyPair<u256, Secp256r1Point>) -> Array<felt252> {
     let (x, y) = key.public_key.get_coordinates().unwrap_syscall();
     array![x.low.into(), x.high.into(), y.low.into(), y.high.into()]
 }
@@ -170,7 +170,7 @@ fn client_data_with(ceremony: ByteArray, challenge: Span<u8>, tail: ByteArray) -
     cd
 }
 
-fn client_data(hash: felt252) -> ByteArray {
+pub fn client_data(hash: felt252) -> ByteArray {
     client_data_with(
         "webauthn.get",
         challenge_of(hash).span(),
@@ -179,7 +179,7 @@ fn client_data(hash: felt252) -> ByteArray {
 }
 
 /// rpIdHash (32 bytes) || flags || signCount.
-fn auth_data(flags: u8) -> ByteArray {
+pub fn auth_data(flags: u8) -> ByteArray {
     let mut out: ByteArray = Default::default();
     for i in 0..32_u32 {
         out.append_byte((i + 1).try_into().unwrap());
@@ -226,7 +226,7 @@ fn low_s(s: u256) -> u256 {
 }
 
 /// The verifier's signature payload for `auth` and `cd`, signed by `key`.
-fn webauthn_payload(
+pub fn webauthn_payload(
     key: KeyPair<u256, Secp256r1Point>, auth: ByteArray, cd: ByteArray,
 ) -> Array<felt252> {
     let (r, s) = key.sign(webauthn_digest(@auth, @cd)).unwrap();
@@ -242,7 +242,7 @@ fn webauthn_payload(
 }
 
 /// A complete, valid assertion over `hash` by `key`.
-fn passkey_payload(key: KeyPair<u256, Secp256r1Point>, hash: felt252) -> Array<felt252> {
+pub fn passkey_payload(key: KeyPair<u256, Secp256r1Point>, hash: felt252) -> Array<felt252> {
     webauthn_payload(key, auth_data(0x05), client_data(hash))
 }
 
@@ -264,16 +264,16 @@ fn fixture_payload(
 
 // Starknet wallet (Bramble)
 
-fn bramble() -> KeyPair<felt252, felt252> {
+pub fn bramble() -> KeyPair<felt252, felt252> {
     KeyPairTrait::from_secret_key(0xb4a3)
 }
 
-fn bramble_pubkey() -> Array<felt252> {
+pub fn bramble_pubkey() -> Array<felt252> {
     array![bramble().public_key, BRAMBLE_ADDRESS]
 }
 
 /// Bramble's `wallet_signTypedData` approval of `hash` for `account`.
-fn bramble_approval(account: ContractAddress, hash: felt252) -> Array<felt252> {
+pub fn bramble_approval(account: ContractAddress, hash: felt252) -> Array<felt252> {
     let (r, s) = bramble()
         .sign(approval_hash(CHAIN_ID, account.into(), BRAMBLE_ADDRESS, hash))
         .unwrap();
@@ -299,7 +299,7 @@ fn src9(env: Env) -> ISRC9_V2Dispatcher {
     ISRC9_V2Dispatcher { contract_address: env.account }
 }
 
-fn add_passkey(env: Env) -> (KeyPair<u256, Secp256r1Point>, felt252) {
+pub fn add_passkey(env: Env) -> (KeyPair<u256, Secp256r1Point>, felt252) {
     let key = passkey();
     let pubkey = passkey_pubkey(key);
     let acceptance = passkey_payload(

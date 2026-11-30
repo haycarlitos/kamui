@@ -12,10 +12,13 @@
 
 #[starknet::contract(account)]
 pub mod KamuiAccount {
+    use GuardiansComponent::InternalTrait as GuardiansInternalTrait;
     use SocialComponent::InternalSocialComponentTrait;
     use openzeppelin_introspection::src5::SRC5Component;
     use crate::core::KamuiCoreComponent;
+    use crate::guardians::GuardiansComponent;
     use crate::owners::OwnersComponent;
+    use crate::pending_ops::PendingOpsComponent;
     use crate::session::component::SessionKeyComponent;
     use crate::session::interface::HasAccountOwner;
     use crate::session::spending::SpendingPolicyComponent;
@@ -27,6 +30,8 @@ pub mod KamuiAccount {
     component!(path: SpendingPolicyComponent, storage: spending, event: SpendingEvent);
     component!(path: KamuiCoreComponent, storage: core, event: CoreEvent);
     component!(path: SocialComponent, storage: social, event: SocialEvent);
+    component!(path: PendingOpsComponent, storage: pending, event: PendingEvent);
+    component!(path: GuardiansComponent, storage: guardians, event: GuardiansEvent);
 
     #[abi(embed_v0)]
     impl KamuiAccountImpl = KamuiCoreComponent::KamuiAccountImpl<ContractState>;
@@ -37,6 +42,13 @@ pub mod KamuiAccount {
     impl OwnersImpl = OwnersComponent::OwnersImpl<ContractState>;
     #[abi(embed_v0)]
     impl OwnerKindsImpl = OwnersComponent::OwnerKindsImpl<ContractState>;
+    #[abi(embed_v0)]
+    impl VerifierRegistryImpl =
+        OwnersComponent::VerifierRegistryImpl<ContractState>;
+    #[abi(embed_v0)]
+    impl PendingOpsImpl = PendingOpsComponent::PendingOpsImpl<ContractState>;
+    #[abi(embed_v0)]
+    impl GuardiansImpl = GuardiansComponent::GuardiansImpl<ContractState>;
     #[abi(embed_v0)]
     impl SRC5Impl = SRC5Component::SRC5Impl<ContractState>;
     #[abi(embed_v0)]
@@ -72,6 +84,10 @@ pub mod KamuiAccount {
         core: KamuiCoreComponent::Storage,
         #[substorage(v0)]
         social: SocialComponent::Storage,
+        #[substorage(v0)]
+        pending: PendingOpsComponent::Storage,
+        #[substorage(v0)]
+        guardians: GuardiansComponent::Storage,
     }
 
     #[event]
@@ -89,6 +105,10 @@ pub mod KamuiAccount {
         CoreEvent: KamuiCoreComponent::Event,
         #[flat]
         SocialEvent: SocialComponent::Event,
+        #[flat]
+        PendingEvent: PendingOpsComponent::Event,
+        #[flat]
+        GuardiansEvent: GuardiansComponent::Event,
     }
 
     /// The address commits to `(aud, identity)` only, so it can be computed from a login.
@@ -114,6 +134,14 @@ pub mod KamuiAccount {
             // Sessions do not survive a change of owners: a new login may mean an old key is
             // compromised.
             contract.session.bump_session_epoch();
+            // A pending guardian recovery was approved against the previous owner set.
+            contract.guardians.on_owners_changed();
+        }
+
+        fn kind_in_use_elsewhere(
+            self: @OwnersComponent::ComponentState<ContractState>, kind: felt252,
+        ) -> bool {
+            self.get_contract().guardians.uses_kind(kind)
         }
     }
 
