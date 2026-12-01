@@ -22,7 +22,7 @@ pub const FINALIZE_WINDOW: u64 = 604800;
 
 /// Pinned Registry contract address
 pub const JWK_REGISTRY_ADDRESS: ContractAddress =
-    0x4bc2b2afcce053e788511a851e6aeb004d18adb243df4fe852e1b727bd09808;
+    0x1c3441b8c7423ac425cb59155dd4a261ddfb7cb3ad96ff2f531c3019c5f8237;
 
 #[starknet::interface]
 pub trait ISocialRecoverable<T> {

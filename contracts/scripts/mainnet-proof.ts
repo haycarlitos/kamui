@@ -57,7 +57,15 @@ const chainId = await provider.getChainId();
 if (shortString.decodeShortString(chainId) !== 'SN_MAIN') throw new Error('this script is for mainnet; use devnet-profile.ts elsewhere');
 const chainName = 'SN_MAIN';
 const deployer = new Account({ provider, address: DEPLOYER, signer: DEPLOYER_KEY });
-const details = { skipValidate: false };
+// Public RPCs that accept declares refuse to estimate them, and the one that estimates them does
+// not accept them. ESTIMATE_RPC_URL (optional) is used only to estimate declare fees; the
+// transaction itself goes through STARKNET_RPC_URL.
+const estimator = process.env.ESTIMATE_RPC_URL
+  ? new Account({ provider: new RpcProvider({ nodeUrl: process.env.ESTIMATE_RPC_URL }), address: DEPLOYER, signer: DEPLOYER_KEY })
+  : deployer;
+// tip 0: a session's fee cap counts the tip, and starknet.js would otherwise add the network's
+// median tip to every transaction.
+const details = { skipValidate: false, tip: 0 };
 const felt = (x: bigint | number | string) => num.toHex(BigInt(x));
 const poseidon = (xs: (bigint | string | number)[]) => felt(ec.starkCurve.poseidonHashMany(xs.map((x) => BigInt(x))));
 
@@ -81,20 +89,27 @@ const WALLET_KEY = num.toHex(BigInt(derive('wallet')) % ec.starkCurve.CURVE.n);
 const GUARDIAN_KEY = num.toHex(BigInt(derive('guardian')) % ec.starkCurve.CURVE.n);
 const NEW_DEVICE_KEY = num.toHex(BigInt(derive('new-device')) % ec.starkCurve.CURVE.n);
 const WALLET_ADDRESS = '0x' + BigInt(derive('wallet-address')).toString(16).slice(0, 60);
-const passkeyPriv = (() => {
-  const h = BigInt(derive('passkey')) % (P256_N - 1n) + 1n;
+const p256Key = (label: string) => {
+  const h = BigInt(derive(label)) % (P256_N - 1n) + 1n;
   const out = new Uint8Array(32);
   let x = h;
   for (let i = 31; i >= 0; i--) { out[i] = Number(x & 0xffn); x >>= 8n; }
   return out;
-})();
+};
+// Two passkeys: one becomes an owner, the other a guardian. A guardian cannot be an owner.
+const passkeyPriv = p256Key('passkey'); // guardian
+const ownerPasskeyPriv = p256Key('passkey-owner'); // owner
 
 // Signing helpers, as in devnet-profile.ts
-const passkeyPub = p256.getPublicKey(passkeyPriv, false);
 const u256 = (bytes: Uint8Array) => { let x = 0n; for (const b of bytes) x = (x << 8n) | BigInt(b); return { low: felt(x & ((1n << 128n) - 1n)), high: felt(x >> 128n) }; };
-const px = u256(passkeyPub.slice(1, 33));
-const py = u256(passkeyPub.slice(33, 65));
-const passkeyPubkey = [px.low, px.high, py.low, py.high];
+const p256Pubkey = (priv: Uint8Array) => {
+  const pub = p256.getPublicKey(priv, false);
+  const x = u256(pub.slice(1, 33));
+  const y = u256(pub.slice(33, 65));
+  return [x.low, x.high, y.low, y.high];
+};
+const passkeyPubkey = p256Pubkey(passkeyPriv); // guardian
+const ownerPasskeyPubkey = p256Pubkey(ownerPasskeyPriv); // owner
 function byteArrayFelts(bytes: Uint8Array): string[] {
   const words: string[] = [];
   const full = Math.floor(bytes.length / 31);
@@ -104,14 +119,14 @@ function byteArrayFelts(bytes: Uint8Array): string[] {
   return [felt(full), ...words, felt(pending), felt(bytes.length - full * 31)];
 }
 function be32(x: bigint): Uint8Array { const out = new Uint8Array(32); for (let i = 31; i >= 0; i--) { out[i] = Number(x & 0xffn); x >>= 8n; } return out; }
-function webauthnPayload(msgHash: string): string[] {
+function webauthnPayload(msgHash: string, priv: Uint8Array = passkeyPriv): string[] {
   const challenge = Buffer.from(be32(BigInt(msgHash))).toString('base64url');
   const clientData = new TextEncoder().encode(JSON.stringify({ type: 'webauthn.get', challenge, origin: 'https://keychain.kamui.example', crossOrigin: false }));
   const authData = new Uint8Array(37);
   authData.set(sha256(new TextEncoder().encode('keychain.kamui.example')), 0);
   authData[32] = 0x05;
   const base = new Uint8Array(69); base.set(authData, 0); base.set(sha256(clientData), 37);
-  const sig = p256.sign(sha256(base), passkeyPriv, { prehash: false, lowS: true });
+  const sig = p256.sign(sha256(base), priv, { prehash: false, lowS: true });
   const r = u256(sig.slice(0, 32));
   let sBig = 0n; for (const b of sig.slice(32, 64)) sBig = (sBig << 8n) | BigInt(b);
   if (sBig > P256_N / 2n) sBig = P256_N - sBig;
@@ -156,7 +171,30 @@ async function record(label: string, txHash: string, account?: string) {
 async function declareClass(name: string): Promise<string> {
   const contract = json.parse(await Bun.file(`${ARTIFACTS}/kamui_${name}.contract_class.json`).text());
   const casm = json.parse(await Bun.file(`${ARTIFACTS}/kamui_${name}.compiled_contract_class.json`).text());
-  const { class_hash, transaction_hash } = await deployer.declareIfNot({ contract, casm }, details);
+  const classHash = hash.computeContractClassHash(contract);
+  const already = await provider.getClassByHash(classHash).then(() => true, () => false);
+  let class_hash = classHash;
+  let transaction_hash: string | undefined;
+  if (!already) {
+    let resourceBounds: any;
+    try {
+      resourceBounds = (await estimator.estimateDeclareFee({ contract, casm }, details)).resourceBounds;
+    } catch {
+      // No provider we can reach estimates a declare. Bound it by class size instead: about
+      // 1.05M L2 gas per KB of Sierra JSON was the cost of a mainnet declare in October 2026;
+      // the bound is 4M per KB (a 321 KB class used 2.85M per KB) and the chain charges what it uses.
+      const block = (await provider.getBlockWithTxHashes('latest')) as any;
+      const price = (p: { price_in_fri: string }) => (BigInt(p.price_in_fri) * 3n) / 2n;
+      const kb = BigInt(Math.ceil(JSON.stringify(contract).length / 1024));
+      resourceBounds = {
+        l1_gas: { max_amount: 100_000n, max_price_per_unit: price(block.l1_gas_price) },
+        l2_gas: { max_amount: kb * 4_000_000n, max_price_per_unit: price(block.l2_gas_price) },
+        l1_data_gas: { max_amount: 200_000n, max_price_per_unit: price(block.l1_data_gas_price) },
+      };
+      console.log(`${name}: ${kb} KB, declare bounded at ${Number(kb * 4_000_000n * BigInt(block.l2_gas_price.price_in_fri) * 3n / 2n) / 1e18} STRK`);
+    }
+    ({ class_hash, transaction_hash } = await deployer.declare({ contract, casm }, { ...details, resourceBounds }));
+  }
   if (transaction_hash) await record(`declare ${name} (class ${class_hash})`, transaction_hash);
   else console.log(`${name} already declared: ${class_hash}`);
   state.classes = { ...(state.classes ?? {}), [name]: class_hash };
@@ -167,7 +205,7 @@ async function declareClass(name: string): Promise<string> {
 const account = () => state.account!;
 const call = (contractAddress: string, entrypoint: string, calldata: string[] = []): Call => ({ contractAddress, entrypoint, calldata });
 const owner = () => new Account({ provider, address: account(), signer: OWNER_KEY });
-const passkeyOwner = () => new Account({ provider, address: account(), signer: new EnvelopeSigner((h) => envelope(1, KIND_WEBAUTHN, webauthnPayload(h))) });
+const passkeyOwner = () => new Account({ provider, address: account(), signer: new EnvelopeSigner((h) => envelope(1, KIND_WEBAUTHN, webauthnPayload(h, ownerPasskeyPriv))) });
 const walletOwner = () => new Account({ provider, address: account(), signer: new EnvelopeSigner((h) => envelope(2, KIND_WALLET, walletPayload(account(), h))) });
 const view = async (entrypoint: string, calldata: string[] = []) => provider.callContract({ contractAddress: account(), entrypoint, calldata });
 const acceptanceHash = async () => { const [anchor] = await view('get_owners_anchor'); return poseidon([shortString.encodeShortString('StarkNet Message'), shortString.encodeShortString('accept_ownership'), account(), anchor]); };
@@ -208,15 +246,21 @@ switch (phase) {
     await record('fund the account with 1 STRK', fund.transaction_hash);
     break;
   }
+  case 'fund': {
+    const amount = BigInt(process.argv[3] ?? '20') * STRK;
+    const tx = await deployer.execute(call(STRK_TOKEN, 'transfer', [account(), felt(amount), '0x0']), details);
+    await record(`fund the account with ${Number(amount) / 1e18} STRK (passkey transactions cost about 3 STRK each at today's gas price)`, tx.transaction_hash);
+    break;
+  }
   case 'owners': {
     await record('STARK owner: transfer 0.00001 STRK and ping', (await owner().execute([tinyTransfer(DEPLOYER), ping()], details)).transaction_hash, account());
-    const acc1 = webauthnPayload(await acceptanceHash());
-    await record('STARK owner adds a passkey owner (slot 1)', (await owner().execute(call(account(), 'add_owner_of_kind', [KIND_WEBAUTHN, felt(4), ...passkeyPubkey, felt(acc1.length), ...acc1]), details)).transaction_hash, account());
+    const acc1 = webauthnPayload(await acceptanceHash(), ownerPasskeyPriv);
+    await record('STARK owner adds a passkey owner (slot 1)', (await owner().execute(call(account(), 'add_owner_of_kind', [KIND_WEBAUTHN, felt(4), ...ownerPasskeyPubkey, felt(acc1.length), ...acc1]), details)).transaction_hash, account());
     await record('passkey owner: transfer 0.00001 STRK and ping (self-paid)', (await passkeyOwner().execute([tinyTransfer(DEPLOYER), ping()], details)).transaction_hash, account());
     const nonce = felt(BigInt(Date.now()));
     const validUntil = Math.floor(Date.now() / 1000) + 3600;
     const oe = outsideExecution.getTypedData(chainId, { caller: ANY_CALLER, execute_after: 0, execute_before: validUntil }, nonce, [ping()], OutsideExecutionVersion.V2);
-    const sig = envelope(1, KIND_WEBAUTHN, webauthnPayload(typedData.getMessageHash(oe, account())));
+    const sig = envelope(1, KIND_WEBAUTHN, webauthnPayload(typedData.getMessageHash(oe, account()), ownerPasskeyPriv));
     await record('passkey owner: sponsored ping through execute_from_outside_v2 (relayer pays)', (await deployer.execute(call(account(), 'execute_from_outside_v2', [ANY_CALLER, nonce, '0x0', felt(validUntil), '0x1', state.target!, hash.getSelectorFromName('ping'), '0x0', felt(sig.length), ...sig]), details)).transaction_hash, account());
     const walletPubkey = [ec.starkCurve.getStarkKey(WALLET_KEY), WALLET_ADDRESS];
     const acc2 = walletPayload(account(), await acceptanceHash());
@@ -232,6 +276,30 @@ switch (phase) {
     const oe2 = outsideExecution.getTypedData(chainId, { caller: ANY_CALLER, execute_after: 0, execute_before: sessionValid }, nonceBase, [ping()], OutsideExecutionVersion.V2);
     const ssig = sessionSignature(typedData.getMessageHash(oe2, account()), sessionValid);
     await record('session: sponsored ping (relayer pays, 1 storage write: the SNIP-9 nonce)', (await deployer.execute(call(account(), 'execute_from_outside_v2', [ANY_CALLER, nonceBase, '0x0', felt(sessionValid), '0x1', state.target!, hash.getSelectorFromName('ping'), '0x0', felt(ssig.length), ...ssig]), details)).transaction_hash, account());
+    break;
+  }
+  case 'sessions-rest': {
+    // The rest of the owners phase after its first session transaction. Steps already recorded
+    // are skipped, so the phase can be rerun after a rate limit.
+    const sessionValid = Number(state.ops!.sessionValidUntil);
+    const session = new Account({ provider, address: account(), signer: new SessionSigner(sessionValid) });
+    const done = (label: string) => state.rows.some((r) => r.label === label);
+    if (!done('session: second self-paid ping (0 storage writes)')) {
+      await record('session: second self-paid ping (0 storage writes)', (await session.execute(ping(), details)).transaction_hash, account());
+    }
+    const [nonceBase] = await view('get_session_nonce_base', [ec.starkCurve.getStarkKey(SESSION_KEY)]);
+    const oe2 = outsideExecution.getTypedData(chainId, { caller: ANY_CALLER, execute_after: 0, execute_before: sessionValid }, nonceBase, [ping()], OutsideExecutionVersion.V2);
+    const ssig = sessionSignature(typedData.getMessageHash(oe2, account()), sessionValid);
+    await record('session: sponsored ping (relayer pays, 1 storage write: the SNIP-9 nonce)', (await deployer.execute(call(account(), 'execute_from_outside_v2', [ANY_CALLER, nonceBase, '0x0', felt(sessionValid), '0x1', state.target!, hash.getSelectorFromName('ping'), '0x0', felt(ssig.length), ...ssig]), details)).transaction_hash, account());
+    break;
+  }
+  case 'wallet-session': {
+    // The Starknet wallet co-owner approves a session itself (the M1 proof "Bramble approves a
+    // session as co-owner"), for a second session key.
+    const key2 = num.toHex(BigInt(derive('session-2')) % ec.starkCurve.CURVE.n);
+    const validUntil = Math.floor(Date.now() / 1000) + 30 * 86400;
+    const tx = await walletOwner().execute(call(account(), 'add_or_update_scoped_session_key', [ec.starkCurve.getStarkKey(key2), felt(validUntil), '10', felt(STRK), '1', state.target!, hash.getSelectorFromName('ping')]), details);
+    await record('Starknet wallet co-owner approves a scoped session (wallet_signTypedData approval of the self-call)', tx.transaction_hash, account());
     break;
   }
   case 'guardians-propose': {
