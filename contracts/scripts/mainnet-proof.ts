@@ -8,6 +8,9 @@
 //   bun run mainnet-proof.ts <phase>
 //
 // Phases, in order:
+//   registry          declare JwkRegistry and deploy one owned by the deployer (not initialized;
+//                     its roles are handed to the Foundation's admin later). Pin its address in
+//                     src/social/component.cairo and rebuild before `declare`.
 //   declare           declare the three verifier classes, DevAccount and KamuiAccount
 //   deploy            deploy a DevAccount with a fresh STARK owner key, fund it with 1 STRK
 //   owners            STARK tx; add a passkey owner, passkey self-paid and sponsored tx; add a
@@ -47,7 +50,9 @@ const KIND_WALLET = shortString.encodeShortString('STARK_SNIP12');
 const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 const STRK = 10n ** 18n;
 
-const provider = new RpcProvider({ nodeUrl: RPC });
+// Starkscan's gateway takes the key in a header; other providers put it in the URL.
+const headers = process.env.STARKSCAN_API_KEY ? { 'X-Starkscan-Api-Key': process.env.STARKSCAN_API_KEY } : undefined;
+const provider = new RpcProvider({ nodeUrl: RPC, headers });
 const chainId = await provider.getChainId();
 if (shortString.decodeShortString(chainId) !== 'SN_MAIN') throw new Error('this script is for mainnet; use devnet-profile.ts elsewhere');
 const chainName = 'SN_MAIN';
@@ -171,6 +176,20 @@ const ping = () => call(state.target!, 'ping');
 const tinyTransfer = (to: string) => call(STRK_TOKEN, 'transfer', [to, felt(10n ** 13n), '0x0']);
 
 switch (phase) {
+  case 'registry': {
+    const classHash = await declareClass('JwkRegistry');
+    const salt = '0x6a776b5f72656769737472795f76315f31'; // hex("jwk_registry_v1_1"), as Kamui's deploy script
+    const address = hash.calculateContractAddressFromHash(salt, classHash, [DEPLOYER], 0);
+    const exists = await provider.getClassHashAt(address).then(() => true, () => false);
+    if (!exists) {
+      const { transaction_hash } = await deployer.deployContract({ classHash, constructorCalldata: [DEPLOYER], salt, unique: false }, details);
+      await record(`deploy JwkRegistry at ${address} (owner: the deployer; not initialized)`, transaction_hash);
+    } else console.log(`registry already at ${address}`);
+    state.classes = { ...(state.classes ?? {}), JwkRegistryAddress: address };
+    await save();
+    console.log(`pin ${address} as JWK_REGISTRY_ADDRESS in src/social/component.cairo, rebuild, then run declare`);
+    break;
+  }
   case 'declare': {
     for (const name of ['StarkVerifier', 'WebAuthnP256Verifier', 'StarkSnip12Verifier', 'DevAccount', 'KamuiAccount', 'Target']) await declareClass(name);
     break;

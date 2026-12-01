@@ -8,8 +8,8 @@
 //! fails the tests. Declare the three classes on a network before declaring the account.
 
 pub const STARK_VERIFIER_CLASS: felt252 =
-    0x17a31b2522ac66acdd5604e9ef4e37a46d983a4fcd65a2867d82dfb1dd321d2;
+    0x465100beb51ced9b80df4cb25b3a23daeaa2e216c842e69cae5aa5dd6f74f1;
 pub const WEBAUTHN_P256_VERIFIER_CLASS: felt252 =
-    0x2cb92cde8eaa9a4caa6d801d73f92cc5d6f1c5f02067e6a768bf77e29301c6f;
+    0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b;
 pub const STARK_SNIP12_VERIFIER_CLASS: felt252 =
-    0x643ba0e962cea0db1e933a03590f9bd66397a212257969d96e5c816831a4871;
+    0x24c6fbe6587a7bfef536884fe85df4f0b7fc58f2eb2bf163ca817820034d624;

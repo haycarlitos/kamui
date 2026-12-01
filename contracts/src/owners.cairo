@@ -458,9 +458,7 @@ pub mod OwnersComponent {
             self: @ComponentState<TContractState>, hash: felt252, signature: Span<felt252>,
         ) -> bool {
             match self.parse_envelope(signature) {
-                Option::Some((
-                    slot, kind, payload,
-                )) => {
+                Option::Some((slot, kind, payload)) => {
                     if kind == KIND_STARK {
                         let key = self.Owners_keys.read(slot);
                         payload.len() == 2 && is_valid_stark_signature(hash, key, payload)
@@ -558,9 +556,7 @@ pub mod OwnersComponent {
             ref self: ComponentState<TContractState>, hash: felt252, signature: Span<felt252>,
         ) -> bool {
             match self.parse_envelope(signature) {
-                Option::Some((
-                    slot, kind, payload,
-                )) => {
+                Option::Some((slot, kind, payload)) => {
                     if kind == KIND_STARK {
                         let key = self.Owners_keys.read(slot);
                         return payload.len() == 2 && is_valid_stark_signature(hash, key, payload);

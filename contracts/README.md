@@ -55,7 +55,7 @@ As the SNIP says, a token with no policy is unrestricted for the session. The co
 The pinned tools (see `.tool-versions`) must come first on `PATH`:
 
 ```sh
-export PATH="$(asdf where scarb 2.20.1)/bin:$(asdf where starknet-foundry 0.64.0)/bin:$PATH"
+export PATH="$(asdf where scarb 2.22.0)/bin:$(asdf where starknet-foundry 0.64.0)/bin:$PATH"
 scarb build
 snforge test
 ```
