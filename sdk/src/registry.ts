@@ -17,6 +17,7 @@
 // - `nonce` is a random felt. The server accepts each signed message once.
 import { hash, shortString } from 'starknet';
 import type { WireSession } from './keychain';
+import { ownerEnvelope, type OwnerSigner } from './signers';
 import { randomFelt, signHash, toHex, u256Calldata } from './utils';
 
 export type RegistryAction = 'put' | 'list' | 'remove';
@@ -100,6 +101,11 @@ export function registryMessageHash(args: RegistryRequest): string {
 /** An owner key's `[r, s]` signature for a registry request. */
 export function signRegistryRequest(args: RegistryRequest & { ownerPrivateKey: string }): [string, string] {
   return signHash(registryMessageHash(args), args.ownerPrivateKey);
+}
+
+/** An owner's envelope signature for a registry request, for owners that are not a bare Stark key. */
+export async function signRegistryRequestWith(args: RegistryRequest, signer: OwnerSigner, slot: number): Promise<string[]> {
+  return ownerEnvelope(slot, signer.kind, await signer.sign(registryMessageHash(args)));
 }
 
 const isHex = (value: unknown): value is string => typeof value === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(value);

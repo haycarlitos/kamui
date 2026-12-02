@@ -7,14 +7,25 @@
 //
 // Skipped when no devnet answers on DEVNET_URL (default http://127.0.0.1:5050).
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { Account, RpcProvider, json, num, type Call, type TypedData } from 'starknet';
+import { Account, RpcProvider, ec, json, num, typedData as snip12, type Call, type TypedData } from 'starknet';
 import {
   KamuiReader,
+  OWNER_KINDS,
+  OWNER_VALIDATE_GAS,
   SESSION_KEY_INTERFACE_ID,
   SRC6_ID,
   SRC9_V2_ID,
   accountAddress,
   addOwnerCall,
+  addOwnerOfKindCall,
+  createOwnerAccount,
+  ownerKey,
+  ownerOutsideExecutionWith,
+  ownerSignTypedDataWith,
+  passkeyOwnerSigner,
+  removeOwnerOfKindCall,
+  signNewOwnerWith,
+  walletOwnerSigner,
   createSessionAccount,
   createSessionCalls,
   deployAccountCall,
@@ -34,6 +45,7 @@ import {
   type KeyPair,
   type SessionParams,
 } from '../src';
+import { ORIGIN, RP_ID, SoftwarePasskeys } from './passkey-helpers';
 
 const RPC = process.env.DEVNET_URL ?? 'http://127.0.0.1:5050';
 const ARTIFACTS = `${import.meta.dir}/../../contracts/target/dev`;
@@ -134,6 +146,8 @@ describe.skipIf(!devnetUp)('devnet', () => {
     chainId = await provider.getChainId();
     const [first] = await rpc<{ address: string; private_key: string }[]>('devnet_getPredeployedAccounts', {});
     relayer = new Account({ provider, address: first!.address, signer: first!.private_key });
+    // The verifier classes the account library-calls for owners that are not a device key.
+    for (const verifier of ['StarkVerifier', 'WebAuthnP256Verifier', 'StarkSnip12Verifier']) await declare(verifier);
     account = await deploy(await declare('DevAccount'), [owner.publicKey]);
     target = await deploy(await declare('Target'), []);
     await rpc('devnet_mint', { address: account, amount: Number(100n * STRK), unit: 'FRI' });
@@ -320,5 +334,72 @@ describe.skipIf(!devnetUp)('devnet', () => {
     // Its message signatures stop verifying too; the owner's still do.
     expect(await verifyMessageSignature(provider, account, signIn(), stillValid)).toBe(false);
     expect(await verifyMessageSignature(provider, account, signIn(), ownerSignTypedData(signIn(), account, owner.privateKey))).toBe(true);
+  }, TIMEOUT);
+
+  test('a passkey and a Starknet wallet become owners and sign self-paid, sponsored and message signatures', async () => {
+    const window = { executeBefore: Math.floor(Date.now() / 1000) + 3600 };
+    const authenticator = new SoftwarePasskeys();
+    const entry = await authenticator.enroll();
+    const passkey = passkeyOwnerSigner({ credentialId: entry.id, publicKey: entry.publicKey, rpId: RP_ID, origin: ORIGIN, credentials: authenticator });
+
+    // The device key adds the passkey; the passkey's acceptance is its own signature over the anchor.
+    const epoch = await reader.sessionEpoch();
+    const acceptance = await signNewOwnerWith(passkey, account, await reader.ownersAnchor());
+    await asOwner([addOwnerOfKindCall(account, passkey.kind, passkey.pubkey, acceptance)]);
+    const slot = await reader.ownerSlot(passkey.kind, passkey.pubkey);
+    expect(slot).not.toBeNull();
+    expect(await reader.ownerAt(slot!)).toEqual({ slot: slot!, kind: passkey.kind, pubkey: passkey.pubkey });
+    expect((await reader.owners()).map(BigInt)).toContain(BigInt(ownerKey(passkey.kind, passkey.pubkey)));
+    expect(await reader.sessionEpoch()).toBe(epoch + 1);
+    expect(BigInt(await reader.verifierClass(passkey.kind))).not.toBe(0n);
+    expect(entry.counter).toBe(1);
+
+    // Self-paid: the estimate runs with a placeholder (no prompt) and the validation gas added;
+    // the receipt stays under the bound and the passkey was asked exactly once.
+    const owned = createOwnerAccount({ provider, address: account, owner: passkey, slot: slot! });
+    const before = await count();
+    const estimate = await owned.estimateInvokeFee(ping());
+    expect(entry.counter).toBe(1);
+    const sent = await owned.execute(ping());
+    const receipt = (await provider.waitForTransaction(sent.transaction_hash)) as any;
+    expect(receipt.execution_status).toBe('SUCCEEDED');
+    expect(entry.counter).toBe(2);
+    expect(await count()).toBe(before + 1);
+    const used = BigInt(receipt.execution_resources.l2_gas);
+    expect(used).toBeLessThanOrEqual(estimate.resourceBounds.l2_gas.max_amount);
+    expect(used).toBeGreaterThan(OWNER_VALIDATE_GAS[OWNER_KINDS.STARK]);
+
+    // Sponsored, and typed data (bound to the slot: the same payload under another slot is refused).
+    await relay(await ownerOutsideExecutionWith({ chainId, account, calls: [ping()], signer: passkey, slot: slot!, window }));
+    expect(await count()).toBe(before + 2);
+    const signature = await ownerSignTypedDataWith(signIn(), account, passkey, slot!);
+    expect(await verifyMessageSignature(provider, account, signIn(), signature)).toBe(true);
+    expect(await verifyMessageSignature(provider, account, signIn('0x9999'), signature)).toBe(false);
+    expect(await verifyMessageSignature(provider, account, signIn(), await ownerSignTypedDataWith(signIn(), account, passkey, 0))).toBe(false);
+
+    // A Starknet wallet (a Stark key behind wallet_signTypedData) becomes a co-owner and sends a sponsored call.
+    const walletKey = newKeyPair();
+    const walletAddress = '0x123abc';
+    const wallet = walletOwnerSigner({
+      account,
+      chainId,
+      starkPublicKey: walletKey.publicKey,
+      walletAddress,
+      signTypedData: async (data) => {
+        const { r, s } = ec.starkCurve.sign(snip12.getMessageHash(data, walletAddress), walletKey.privateKey);
+        return [num.toHex(r), num.toHex(s)];
+      },
+    });
+    await asOwner([addOwnerOfKindCall(account, wallet.kind, wallet.pubkey, await signNewOwnerWith(wallet, account, await reader.ownersAnchor()))]);
+    const walletSlot = await reader.ownerSlot(wallet.kind, wallet.pubkey);
+    expect(walletSlot).not.toBeNull();
+    await relay(await ownerOutsideExecutionWith({ chainId, account, calls: [ping()], signer: wallet, slot: walletSlot!, window }));
+    expect(await count()).toBe(before + 3);
+
+    // The wallet removes the passkey, which then signs nothing.
+    await relay(await ownerOutsideExecutionWith({ chainId, account, calls: [removeOwnerOfKindCall(account, passkey.kind, passkey.pubkey)], signer: wallet, slot: walletSlot!, window }));
+    expect(await reader.ownerSlot(passkey.kind, passkey.pubkey)).toBeNull();
+    const dead = await ownerOutsideExecutionWith({ chainId, account, calls: [ping()], signer: passkey, slot: slot!, window });
+    expect(await refusal(dead)).toContain('invalid signature');
   }, TIMEOUT);
 });

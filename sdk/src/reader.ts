@@ -1,6 +1,11 @@
 // Read-only view of a Kamui account.
 import { hash, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
-import { toHex } from './utils';
+import { MAX_OWNERS } from './constants';
+import { ownerKey } from './signers';
+import { sameFelt, toHex } from './utils';
+
+/** An owner as the account stores it: its kind, its key as felts, and the slot it occupies. */
+export type OwnerRecord = { slot: number; kind: string; pubkey: string[] };
 
 export type SessionData = {
   validUntil: number;
@@ -57,6 +62,33 @@ export class KamuiReader {
 
   async isOwner(publicKey: string): Promise<boolean> {
     return BigInt(await this.felt('is_owner', [publicKey])) === 1n;
+  }
+
+  /** The owner in `slot`, or null when the slot is empty. */
+  async ownerAt(slot: number): Promise<OwnerRecord | null> {
+    const [kind, length, ...rest] = await this.call('get_owner_at', [toHex(slot)]);
+    if (kind === undefined || BigInt(kind) === 0n) return null;
+    const count = Number(BigInt(length ?? '0x0'));
+    return { slot, kind: toHex(kind), pubkey: rest.slice(0, count).map((felt) => toHex(felt)) };
+  }
+
+  /** Every owner with its kind and key, by slot. */
+  async ownersDetailed(): Promise<OwnerRecord[]> {
+    const slots = await Promise.all(Array.from({ length: MAX_OWNERS }, (_, slot) => this.ownerAt(slot)));
+    return slots.filter((owner): owner is OwnerRecord => owner !== null);
+  }
+
+  /** The slot `(kind, pubkey)` occupies, or null when it is not an owner. Read it fresh before signing an envelope. */
+  async ownerSlot(kind: string, pubkey: readonly string[]): Promise<number | null> {
+    const key = ownerKey(kind, pubkey);
+    const owners = await this.ownersDetailed();
+    const match = owners.find((owner) => sameFelt(owner.kind, kind) && sameFelt(ownerKey(owner.kind, owner.pubkey), key));
+    return match ? match.slot : null;
+  }
+
+  /** The verifier class registered for `kind`; 0 when the kind is not accepted. */
+  verifierClass(kind: string): Promise<string> {
+    return this.felt('get_verifier_class', [toHex(kind)]);
   }
 
   /** Changes whenever the owners change. New-owner signatures and recovery proofs bind to it. */
