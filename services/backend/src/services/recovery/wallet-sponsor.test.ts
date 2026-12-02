@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { SQL } from 'bun';
 import { outsideExecutionCall, outsideExecutionHash } from '../../../../../sdk/src/outside';
 import { addSessionCall, setSpendingPolicyCall, revokeSessionCall, revokeAllSessionsCall } from '../../../../../sdk/src/sessions';
-import { addOwnerCall, removeOwnerCall } from '../../../../../sdk/src/owners';
+import { addOwnerCall, addOwnerOfKindCall, removeOwnerCall } from '../../../../../sdk/src/owners';
+import { OWNER_ENVELOPE_TAG, OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { parseWalletManagement, sponsorWalletManagement, type WalletSponsorContext } from './wallet-sponsor';
 import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingLimit } from '../sponsor/funding';
 
@@ -30,6 +31,27 @@ test('wallet signed hash matches SDK and explicit self-management calls use owne
   expect(seen.signatureHash).toBe(parsed.messageHash);expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);expect(seen.appAuth).toBe(0);
   expect(seen.details.skipValidate).toBe(false);expect(seen.details.tip).toBe(0n);
   for(const call of [revokeSessionCall(account,'0x5'),removeOwnerCall(account,'0x5'),addOwnerCall(account,'0x6',['0x7','0x8']),{contractAddress:account,entrypoint:'remove_spending_policy',calldata:['0x5','0x987']}]) expect(parseWalletManagement(signed([call]),chainId,now).request.account).toBe(account);
+});
+
+test('an owner envelope is forwarded with its real length; sessions and untagged or short envelopes are refused before RPC',async()=>{
+  const envelope=[OWNER_ENVELOPE_TAG,'0x1',OWNER_KINDS.WEBAUTHN_P256,...Array(40).fill('0x7')];
+  const {ctx,seen}=context();
+  let forwarded:string[]=[];
+  ctx.provider.callContract=async(call)=>{seen.rpc++;if(call.entrypoint==='is_valid_signature'){forwarded=call.calldata as string[];return[shortString.encodeShortString('VALID')];}return['0x1'];};
+  expect(await sponsorWalletManagement(signed(undefined,'0x1',envelope),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(forwarded[1]).toBe('0x'+envelope.length.toString(16));expect(forwarded.slice(2)).toEqual(envelope);expect(seen.sent).toBe(1);
+  const before=seen.rpc;
+  // A session's four felts, a tagged four, an untagged five, and one past the maximum: the decoder or the owner check refuses, before any RPC.
+  for(const signature of [['0x5','0x2','0x3','0x4'],[OWNER_ENVELOPE_TAG,'0x1','0x2','0x3'],['0x9','0x1','0x2','0x3','0x4'],Array(129).fill(OWNER_ENVELOPE_TAG)]) {
+    await expect(sponsorWalletManagement(signed(undefined,'0x2',signature),ctx)).rejects.toThrow(/WALLET_OWNER_SIGNATURE_REQUIRED|BAD_CALLDATA/);
+  }
+  expect(seen.rpc).toBe(before);expect(seen.sent).toBe(1);
+  // add_owner_of_kind is a management call: kind, pubkey span, acceptance span, nothing else.
+  const pubkey=['0x1','0x2','0x3','0x4'];
+  expect(parseWalletManagement(signed([addOwnerOfKindCall(account,OWNER_KINDS.WEBAUTHN_P256,pubkey,Array(30).fill('0x9'))]),chainId,now).request.account).toBe(account);
+  for(const calldata of [[OWNER_KINDS.WEBAUTHN_P256,'0x4',...pubkey],['0x0','0x4',...pubkey,'0x2','0x1','0x2'],[OWNER_KINDS.WEBAUTHN_P256,'0x0','0x2','0x1','0x2'],[OWNER_KINDS.WEBAUTHN_P256,'0x4','0x0','0x0','0x0','0x0','0x2','0x1','0x2'],[OWNER_KINDS.WEBAUTHN_P256,'0x4',...pubkey,'0x1','0x1'],[OWNER_KINDS.WEBAUTHN_P256,'0x4',...pubkey,'0x2','0x1','0x2','0x3'],[OWNER_KINDS.WEBAUTHN_P256,'0x9',...pubkey,...pubkey,'0x1','0x2','0x1','0x2']]) {
+    expect(()=>parseWalletManagement(signed([{contractAddress:account,entrypoint:'add_owner_of_kind',calldata}]),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
+  }
 });
 
 test('invalid targets/selectors/batches/Cairo types/windows refuse before RPC or debit',async()=>{

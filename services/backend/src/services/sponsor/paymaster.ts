@@ -4,6 +4,7 @@ import { OutsideExecutionVersion, outsideExecution, shortString, type Call } fro
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { fetchWithTimeout, type Fetch } from '../../net';
+import { isOwnerSignature } from '../owner-signature';
 
 const PRIME = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const ANY_CALLER = shortString.encodeShortString('ANY_CALLER');
@@ -51,7 +52,8 @@ export function decodeOutsideExecution(calldata: string[], chainId: string): Sig
     calls.push({ contractAddress, entrypoint, calldata: data });
   }
   const signature = Array.from({ length: count() }, take);
-  if (offset !== calldata.length || ![2, 4].includes(signature.length)) throw new HttpError(400, 'BAD_CALLDATA');
+  // An owner's `[r, s]`, a session's four felts, or an owner envelope of any kind.
+  if (offset !== calldata.length || (![2, 4].includes(signature.length) && !isOwnerSignature(signature))) throw new HttpError(400, 'BAD_CALLDATA');
   const typedData = outsideExecution.getTypedData(chainId as Parameters<typeof outsideExecution.getTypedData>[0],
       { caller, execute_after: Number(after), execute_before: Number(before) }, nonce, calls, OutsideExecutionVersion.V2);
   // getTypedData hashes entrypoint names. Here the Cairo payload already holds selectors;
