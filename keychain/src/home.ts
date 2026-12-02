@@ -1,16 +1,29 @@
 // The account page: this device's account, its owners, its sessions and the recovery file.
 import {
   KamuiReader,
-  ownerOutsideExecution,
+  MAX_OWNERS,
+  OWNER_KINDS,
+  addOwnerOfKindCall,
+  bytesToHex,
+  fromBase64Url,
+  ownerKey,
+  ownerKindName,
+  passkeyOwnerSigner,
+  passkeysAvailable,
+  registerPasskey,
   removeOwnerCall,
   revokeAllSessionsCall,
   revokeSessionCall,
   serializePepperFile,
+  signNewOwnerWith,
   sponsor,
-  type KeyPair,
+  toBase64Url,
+  type OwnerRecord,
 } from '../../sdk/src';
-import { forget, loadUnrecordedSessions, saveUnrecordedSessions, type AccountRecord } from './vault';
+import type { Call } from 'starknet';
+import { forget, loadKnownPasskeys, loadUnrecordedSessions, saveKnownPasskeys, saveUnrecordedSessions, type AccountRecord } from './vault';
 import { config, provider } from './context';
+import { isSameOwner, rpId, type Signing } from './owner';
 import { REGISTRY_TIMEOUT_MS, loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { ask, button, code, el, sameFelt, short, show, status, table, within } from './ui';
@@ -18,15 +31,9 @@ import { ask, button, code, el, sameFelt, short, show, status, table, within } f
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
 type Resume = () => Promise<void>;
 
-/** Sends calls from the account, signed by this device's key and sponsored, and waits for them. */
-async function sendAsOwner(device: KeyPair, record: AccountRecord, calls: Parameters<typeof ownerOutsideExecution>[0]['calls']): Promise<string> {
-  const call = ownerOutsideExecution({
-    chainId: record.chainId,
-    account: record.account,
-    calls,
-    ownerPrivateKey: device.privateKey,
-    window: { executeBefore: Math.floor(Date.now() / 1000) + 600 },
-  });
+/** Sends calls from the account, signed by this device's owner and sponsored, and waits for them. */
+async function sendAsOwner(signing: Signing, record: AccountRecord, calls: Call[]): Promise<string> {
+  const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
   const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
   status('Waiting for the network…');
   await provider.waitForTransaction(transaction);
@@ -34,10 +41,10 @@ async function sendAsOwner(device: KeyPair, record: AccountRecord, calls: Parame
 }
 
 /** The "Sessions" part of the account page. */
-async function sessionsSection(device: KeyPair, record: AccountRecord, reader: KamuiReader, resume: Resume): Promise<Node[]> {
+async function sessionsSection(signing: Signing, record: AccountRecord, reader: KamuiReader, resume: Resume): Promise<Node[]> {
   const full = el('p', '', 'warn');
   full.hidden = true;
-  const { sessions, registryReachable } = await loadSessions(device, record, reader, () => {
+  const { sessions, registryReachable } = await loadSessions(signing, record, reader, () => {
     full.textContent = 'Kamui\'s list of your sessions is full. A session approved on this device is shown here but not on your other devices. Revoke the sessions you no longer use.';
     full.hidden = false;
   });
@@ -77,13 +84,13 @@ async function sessionsSection(device: KeyPair, record: AccountRecord, reader: K
     box.append(
       button('Revoke', async () => {
         status('Revoking the session…');
-        await sendAsOwner(device, record, [revokeSessionCall(record.account, session.publicKey)]);
+        await sendAsOwner(signing, record, [revokeSessionCall(record.account, session.publicKey)]);
         if ((await reader.session(session.publicKey)).exists) throw new Error('The revocation was sent but the account still shows the session.');
         // The session is gone. Its records are tidied here if possible, and on the next visit if not.
         await saveUnrecordedSessions((await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey))).catch(() => {});
-        await within(REGISTRY_TIMEOUT_MS, registryFor(device, record).remove(session.publicKey)).catch(() => {});
+        await within(REGISTRY_TIMEOUT_MS, registryFor(signing, record).remove(session.publicKey)).catch(() => {});
         status('');
-        await showHome(device, record, resume);
+        await showHome(signing, record, resume);
       }),
     );
     nodes.push(box);
@@ -93,56 +100,123 @@ async function sessionsSection(device: KeyPair, record: AccountRecord, reader: K
     button('Revoke all sessions', async () => {
       if (!(await ask('Revoke every session on your account? Each site will have to ask you again.', 'Yes, revoke all'))) return false;
       status('Revoking every session…');
-      await sendAsOwner(device, record, [revokeAllSessionsCall(record.account)]);
+      await sendAsOwner(signing, record, [revokeAllSessionsCall(record.account)]);
       await saveUnrecordedSessions([]).catch(() => {});
       status('');
       // Drawing the page again finds the registry's records dead and removes them.
-      await showHome(device, record, resume);
+      await showHome(signing, record, resume);
     }),
   );
   return nodes;
 }
 
-export async function showHome(device: KeyPair, record: AccountRecord, resume: Resume) {
-  const reader = new KamuiReader(provider, record.account);
-  const owners = await reader.owners();
+/**
+ * Registers a passkey on this device's authenticator and adds it to the account as an owner.
+ * The passkey signs its own acceptance; the device's current owner sends the call. Nothing is
+ * stored until the account shows the new owner.
+ */
+async function addPasskey(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], anchor: string): Promise<void> {
+  const known = await loadKnownPasskeys();
+  // The authenticator first, straight from the click: some browsers want the gesture.
+  const passkey = await registerPasskey({
+    rpId: rpId(),
+    rpName: 'Kamui',
+    account: record.account,
+    label: `Kamui ${short(record.account)}`,
+    excludeCredentialIds: known.map((entry) => fromBase64Url(entry.credentialId)),
+  });
+  const signer = passkeyOwnerSigner({ credentialId: passkey.credentialId, publicKey: passkey.publicKey, rpId: rpId(), origin: location.origin });
+  const key = ownerKey(signer.kind, signer.pubkey);
+  if (owners.some((owner) => sameFelt(ownerKey(owner.kind, owner.pubkey), key))) throw new Error('This passkey is already an owner of your account.');
+  if (passkey.discoverable === false) {
+    status('');
+    throw new Error('Your authenticator made a passkey that cannot sign you in on another device. Nothing was added. Try another authenticator, or a password manager that syncs passkeys.');
+  }
+  status('The passkey accepts ownership…');
+  const acceptance = await signNewOwnerWith(signer, record.account, anchor);
+  status('Adding the passkey to your account…');
+  await sendAsOwner(signing, record, [addOwnerOfKindCall(record.account, signer.kind, signer.pubkey, acceptance)]);
+  if ((await reader.ownerSlot(signer.kind, signer.pubkey)) === null) throw new Error('The passkey was sent but the account does not show it. If another device changed your account meanwhile, try again.');
+  await saveKnownPasskeys([...known, { credentialId: toBase64Url(passkey.credentialId), publicKey: { x: bytesToHex(passkey.publicKey.x), y: bytesToHex(passkey.publicKey.y) } }]).catch(() => {});
+}
 
-  const ownerRows = owners.map((owner, index): (string | Node)[] => {
-    const mine = BigInt(owner) === BigInt(device.publicKey);
+/** The row label for an owner: what it is, and whether it is the one signing here. */
+function ownerLabel(owner: OwnerRecord, signing: Signing): string {
+  const mine = isSameOwner(signing.owner, owner.kind, owner.pubkey);
+  const name = ownerKindName(owner.kind);
+  if (!mine) return name;
+  return sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : 'this device';
+}
+
+export async function showHome(signing: Signing, record: AccountRecord, resume: Resume) {
+  const reader = new KamuiReader(provider, record.account);
+  const [owners, anchor, canAddPasskey] = await Promise.all([reader.ownersDetailed(), reader.ownersAnchor(), passkeysAvailable()]);
+
+  const ownerRows = owners.map((owner): (string | Node)[] => {
+    const mine = isSameOwner(signing.owner, owner.kind, owner.pubkey);
+    const key = ownerKey(owner.kind, owner.pubkey);
     const action = mine || owners.length === 1
-      ? el('span', mine ? 'this device' : '', 'note')
+      ? el('span', '', 'note')
       : button('Remove', async () => {
-          if (!(await ask('Remove this device key? Every session on your account will end.', 'Yes, remove it'))) return false;
-          status('Removing the key…');
-          await sendAsOwner(device, record, [removeOwnerCall(record.account, owner)]);
+          const what = sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : sameFelt(owner.kind, OWNER_KINDS.STARK_SNIP12) ? 'this wallet' : 'this device key';
+          if (!(await ask(`Remove ${what} from your account? Every session on your account will end.`, 'Yes, remove it'))) return false;
+          status('Removing the owner…');
+          await sendAsOwner(signing, record, [removeOwnerCall(record.account, key)]);
           status('');
-          await showHome(device, record, resume);
+          await showHome(signing, record, resume);
         });
-    return [index === 0 ? 'oldest' : `#${index + 1}`, code(short(owner)), action];
+    return [mine ? ownerLabel(owner, signing) : ownerKindName(owner.kind), code(short(key)), action];
   });
 
-  show(
+  const nodes: Node[] = [
     el('h2', 'Your account'),
     table([], [['Address', code(record.account)]]),
-    el('h2', `Devices (${owners.length} of 5)`),
+    el('h2', `Owners (${owners.length} of ${MAX_OWNERS})`),
     table(['', 'Key', ''], ownerRows),
-    el('p', 'Each device you sign in on has its own key. Removing one ends every session on your account.', 'note'),
-    ...(await sessionsSection(device, record, reader, resume)),
-    el('h2', 'Recovery file'),
-    el('p', 'Keep this file outside the browser. Browser storage can be cleared, including by Safari after inactivity. Losing this device’s key requires another sign-in, which ends every session; a lost key may remain in the device list until you remove it.', 'warn'),
-    el('p', 'Keep a copy. Together with your sign-in, it lets you reach your account even if Kamui\'s own lookup service is ever lost: choose the file on the sign-in page. Anyone who has the file can see which account is yours, but cannot use it.', 'note'),
-    button('Download recovery file', () => {
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([serializePepperFile(record.pepperFile)], { type: 'application/json' }));
-      link.download = 'kamui-recovery.json';
-      link.click();
-      return false;
-    }),
+    el('p', 'Each device you sign in on has its own key. A passkey or a Starknet wallet you add is an owner too. Removing any owner ends every session on your account.', 'note'),
+  ];
+  if (canAddPasskey && owners.length < MAX_OWNERS) {
+    nodes.push(
+      el('p', 'A passkey lives in this device\'s authenticator (or your password manager) and can sign you in on another device without proving again. Adding one ends every session on your account.', 'note'),
+      button('Add a passkey', async () => {
+        if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
+        await addPasskey(signing, record, reader, owners, anchor);
+        status('');
+        await showHome(signing, record, resume);
+      }),
+    );
+  }
+  nodes.push(...(await sessionsSection(signing, record, reader, resume)));
+
+  nodes.push(el('h2', 'Recovery file'));
+  if (record.pepperFile) {
+    const pepperFile = record.pepperFile;
+    nodes.push(
+      el('p', 'Keep this file outside the browser. Browser storage can be cleared, including by Safari after inactivity. Losing this device’s key requires another sign-in, which ends every session; a lost key may remain in the device list until you remove it.', 'warn'),
+      el('p', 'Keep a copy. Together with your sign-in, it lets you reach your account even if Kamui\'s own lookup service is ever lost: choose the file on the sign-in page. Anyone who has the file can see which account is yours, but cannot use it.', 'note'),
+      button('Download recovery file', () => {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([serializePepperFile(pepperFile)], { type: 'application/json' }));
+        link.download = 'kamui-recovery.json';
+        link.click();
+        return false;
+      }),
+    );
+  } else {
+    nodes.push(el('p', 'You signed in with a passkey, so this device holds no recovery file. The file is made at a Google or Apple sign-in; download it from a device that signed in that way.', 'note'));
+  }
+
+  const passkeyHere = signing.owner.kind === 'WEBAUTHN_P256';
+  nodes.push(
     el('h2', 'This device'),
     button('Forget this device', async () => {
-      if (!(await ask('Forget the key on this device? Its key stays on your account until you remove it from another device.', 'Yes, forget it'))) return false;
+      const question = passkeyHere
+        ? 'Forget this account on this device? The passkey stays in your authenticator and stays an owner of your account until you remove it from the owners list.'
+        : 'Forget the key on this device? Its key stays on your account until you remove it from another device.';
+      if (!(await ask(question, 'Yes, forget it'))) return false;
       await forget();
       await resume();
     }),
   );
+  show(...nodes);
 }

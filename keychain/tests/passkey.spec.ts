@@ -1,0 +1,161 @@
+// Passkeys as owners, in a real browser with a virtual authenticator (a Chrome DevTools feature,
+// so this file runs in the chrome project only). The chain, the backend and the issuer are the
+// fakes in tests/fakes.ts; the fake account verifies the passkey's P-256 signatures the way the
+// verifier class does.
+import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { OWNER_ENVELOPE_TAG, OWNER_KINDS, beginSignMessage, finishSignMessage, typedDataHash, type KeyValueStore } from '../../sdk/src';
+import { ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, newWorld, selectorOf, type World } from './fakes';
+
+const APP = 'http://localhost:5199';
+
+test.describe('passkeys', () => {
+  test.skip(({ browserName }) => browserName !== 'chromium', 'the virtual authenticator is a Chrome DevTools feature');
+
+  /** A platform authenticator with resident keys. `verified` is whether it reports user verification. */
+  async function authenticator(page: Page, verified = true): Promise<CDPSession> {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: verified, automaticPresenceSimulation: true },
+    });
+    return cdp;
+  }
+
+  async function signInWithGoogle(page: Page) {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+  }
+
+  /** Answers the page's own confirmation. */
+  async function confirm(page: Page, yes: boolean) {
+    const box = page.getByRole('alertdialog');
+    await box.getByRole('button', { name: yes ? /^Yes/ : 'Cancel' }).click();
+    await expect(box).toHaveCount(0);
+  }
+
+  function memoryStore(): KeyValueStore {
+    const data = new Map<string, string>();
+    return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
+  }
+
+  const signInMessage = () => ({
+    types: {
+      StarknetDomain: [
+        { name: 'name', type: 'shortstring' },
+        { name: 'version', type: 'shortstring' },
+        { name: 'chainId', type: 'shortstring' },
+        { name: 'revision', type: 'shortstring' },
+      ],
+      SignIn: [{ name: 'statement', type: 'string' }, { name: 'nonce', type: 'felt' }],
+    },
+    primaryType: 'SignIn',
+    domain: { name: 'Example Game', version: '1', chainId: CHAIN_ID, revision: '1' },
+    message: { statement: 'Sign in to Example Game', nonce: '0x1234' },
+  });
+
+  async function setup(page: Page, verified = true): Promise<World> {
+    const world = newWorld();
+    await installFakes(page.context(), world);
+    await installApp(page.context(), APP);
+    await authenticator(page, verified);
+    return world;
+  }
+
+  test('a signed-in device adds a passkey as an owner; the passkey then signs in on a forgotten device and signs for the account', async ({ page }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+
+    // Add the passkey. The current device key sends add_owner_of_kind through wallet sponsorship.
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByText('passkey', { exact: true })).toBeVisible();
+    expect(world.kindOwners).toHaveLength(1);
+    expect(BigInt(world.kindOwners[0]!.kind)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));
+    expect(world.kindOwners[0]!.pubkey).toHaveLength(4);
+    expect(world.sponsorRequests).toHaveLength(1);
+    expect(world.sponsorRequests[0]!.endpoint).toBe('/api/wallet/sponsor');
+    expect(world.sponsorRequests[0]!.calls[0]!.selector).toBe(selectorOf('add_owner_of_kind'));
+    const deviceKeys = world.owners.length;
+
+    // A second registration from the same authenticator is excluded: nothing is added twice.
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await confirm(page, true);
+    await expect(page.locator('p.error')).toBeVisible();
+    expect(world.kindOwners).toHaveLength(1);
+
+    // Forget this device: the passkey stays an owner, and signs the user back in without a login.
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    const visits = world.issuerVisits;
+    const recoveries = world.recoverRequests.length;
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
+    await expect(page.getByText('You signed in with a passkey, so this device holds no recovery file.')).toBeVisible();
+    expect(world.issuerVisits).toBe(visits);
+    expect(world.recoverRequests).toHaveLength(recoveries);
+    expect(world.owners).toHaveLength(deviceKeys);
+
+    // Signed in with the passkey, the keychain signs a message as the account with the envelope,
+    // and the account (which verifies the P-256 signature) accepts it.
+    const store = memoryStore();
+    const url = beginSignMessage({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/`, appName: 'Example Game', typedData: signInMessage() }, store);
+    await page.goto(`${APP}/`);
+    await page.evaluate((target) => location.assign(target), url);
+    await page.waitForURL(`${KEYCHAIN}/sign`);
+    await page.getByRole('button', { name: 'Sign', exact: true }).click();
+    await page.waitForURL(`${APP}/**`);
+    const answer = finishSignMessage(new URL(page.url()).hash, store)!;
+    expect(answer.account).toBe(ACCOUNT);
+    expect(BigInt(answer.signature[0]!)).toBe(BigInt(OWNER_ENVELOPE_TAG));
+    expect(BigInt(answer.signature[1]!)).toBe(BigInt(deviceKeys)); // the passkey's slot: after the device keys
+    expect(BigInt(answer.signature[2]!)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));
+    expect(answer.signature.length).toBeGreaterThan(5);
+    const check = world.signatureChecks.at(-1)!;
+    expect(BigInt(check.hash)).toBe(BigInt(typedDataHash(signInMessage(), ACCOUNT)));
+    expect(check.signature).toEqual(answer.signature);
+
+    // And revokes every session with a sponsored call signed by the passkey.
+    await page.goto('/');
+    const sent = world.sponsorRequests.length;
+    await page.getByRole('button', { name: 'Revoke all sessions' }).click();
+    await confirm(page, true);
+    await expect.poll(() => world.sponsorRequests.length).toBe(sent + 1);
+    expect(world.sponsorRequests.at(-1)!.calls[0]!.selector).toBe(selectorOf('revoke_all_sessions'));
+    await expect(page.getByRole('button', { name: 'Revoke all sessions' })).toBeEnabled();
+  });
+
+  test('an authenticator that does not verify the user is refused before anything is sent', async ({ page }) => {
+    const world = await setup(page, false);
+    await signInWithGoogle(page);
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await confirm(page, true);
+    // Chrome refuses the request itself when `userVerification: 'required'` cannot be met; an
+    // authenticator that answered anyway would be refused by the keychain's own flag check.
+    await expect(page.locator('p.error')).toContainText(/did not verify the user|not allowed/);
+    expect(world.kindOwners).toHaveLength(0);
+    expect(world.sponsorRequests).toHaveLength(0);
+    await expect(page.getByRole('button', { name: 'Add a passkey' })).toBeEnabled();
+  });
+
+  test('a passkey that was removed from the account cannot sign in, and the page says so', async ({ page }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await confirm(page, true);
+    // Another device removed the passkey meanwhile.
+    world.kindOwners = [];
+    world.anchor += 1n;
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await expect(page.locator('p.error')).toContainText('not an owner of the account it names');
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
+  });
+});

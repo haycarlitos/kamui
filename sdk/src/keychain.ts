@@ -26,6 +26,7 @@ import { typedDataFelt, typedDataFields, typedDataHash } from './messages';
 import { searchSessionNonce, sessionOutsideExecution } from './outside';
 import { KamuiReader } from './reader';
 import { assertValidSession, unlimitedTokenCalls, type ScopedCall, type SessionParams, type SpendingLimit } from './sessions';
+import { OWNER_ENVELOPE_MAX_LEN, OWNER_ENVELOPE_MIN_LEN, isOwnerEnvelope } from './signers';
 import { newKeyPair, randomFelt, sameFelt, toHex } from './utils';
 
 export const KEYCHAIN_PROTOCOL_VERSION = 1;
@@ -649,7 +650,9 @@ export function finishSignMessage(fragment: string, store: KeyValueStore): { acc
   }
   store.removeItem(PENDING_SIGN);
   if (data.ok !== true) throw new Error(`keychain: ${typeof data.error === 'string' ? data.error : 'refused'}`);
-  if (!isHex(data.account) || !isHex(data.chainId) || !Array.isArray(data.signature) || data.signature.length !== 2 || !data.signature.every(isHex)) {
+  // An owner's `[r, s]`, or the envelope of an owner of another kind (a passkey): 5 to 128 felts behind the tag.
+  const envelope = Array.isArray(data.signature) && data.signature.length >= OWNER_ENVELOPE_MIN_LEN && data.signature.length <= OWNER_ENVELOPE_MAX_LEN && isOwnerEnvelope(data.signature);
+  if (!isHex(data.account) || !isHex(data.chainId) || !Array.isArray(data.signature) || (data.signature.length !== 2 && !envelope) || !data.signature.every(isHex)) {
     throw new Error('keychain: the answer is malformed');
   }
   return { account: data.account, chainId: data.chainId, signature: [...data.signature] };

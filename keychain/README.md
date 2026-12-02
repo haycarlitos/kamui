@@ -33,6 +33,14 @@ In IndexedDB, in the keychain's origin, encrypted with an AES-GCM key that the b
 
 The account address, the pepper and the recovery file are stored the same way. So are two things that wait there for a short time: a recovery file chosen for a sign-in, and sessions the registry has not recorded yet (both below).
 
+## Passkeys
+
+A signed-in device can add a passkey to the account ("Add a passkey" on the account page). The passkey is a P-256 key in the device's authenticator or password manager, registered for this keychain's host as relying party, resident and user-verified, with the account address as its user handle. It signs its own acceptance, the device key sends `add_owner_of_kind` through wallet sponsorship, and the account lists it as an owner of kind `WEBAUTHN_P256` (`src/home.ts`, `../sdk/src/signers.ts`). Adding one ends every session, like any owner change.
+
+From then on the passkey signs for the account with the owner envelope `['KAMUI_SIGNER_V1', slot, kind, payload...]`, and a device that holds it signs in with "Use a passkey": the authenticator names the account, the keychain reads the account's passkey owners and keeps the one the assertion verifies against, and stores only the credential id, the public key and the slot. No login, no proof, no pepper service, and no session is ended. Such a device has no recovery file; the page says so. "Forget this device" forgets the account on the device and leaves the passkey an owner, which the owners list can remove.
+
+Before a passkey's signature leaves the page, the keychain checks what the account's verifier checks (user verification, the challenge at the fixed place in `clientDataJSON`, a low-s signature) and what it does not: that the assertion is for this host and this origin, not from a frame of another origin, and that it verifies under the registered key. The slot is read from the account right before each signature.
+
 ## Signing in
 
 With Google, or with Apple when the server has an Apple client id (`APPLE_CLIENT_ID`, or `AUTHORIZED_APPLE_RECOVERY_CLIENT_ID` in the backend's local file). Without one the Apple button is not shown. An Apple sign-in and a Google sign-in are two different users with two different accounts.
@@ -102,7 +110,8 @@ bun run server.ts      # http://localhost:5173
   - approving and denying a signed message: the origin, domain and every value shown, markup shown as text, an owner signature the fake account verifies, and the messages the keychain refuses (an outside execution, another network, another site);
   - approving and denying a session or a single transaction, the requests the keychain refuses, how token calls and amounts are described for tokens and for contracts that do not answer like one, an app name containing markup;
   - the session list: a session recorded at approval with an owner signature the fake registry verifies, revocation sending exactly `revoke_session_key` for that key, "Revoke all sessions" with a registry that is down or empty, a registry that is down or full at approval, keys formatted differently from the account's, a record whose session does not exist or has expired, markup in a recorded origin or name, malformed records, and a record that disagrees with the account;
-  - removing a device, the recovery file download, and the content security policy.
+  - removing a device, the recovery file download, and the content security policy;
+  - passkeys, in Chrome only (`tests/passkey.spec.ts`, a virtual authenticator through Chrome DevTools; Firefox and WebKit skip it): adding a passkey as an owner, a second registration excluded, signing in with the passkey on a forgotten device without a login, a message and a sponsored call signed with the envelope and accepted by the fake account's P-256 check, an authenticator without user verification refused, and a passkey removed from the account refused at sign-in.
 - **Live on Sepolia** on 2026-11-12, through the demo app: sign-in on a new device, the approval screen, a sponsored session call, a call outside the session refused by the account, and the device list (`../spikes/s1/results/RESULTS.md`, run 6); and one transaction approved in the keychain (run 7).
 
 ```sh

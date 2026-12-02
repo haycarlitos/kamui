@@ -11,6 +11,7 @@
 // things that wait here for a short time: a recovery file chosen for a sign-in, while the user
 // is at the issuer, and sessions the registry has not recorded yet.
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
+import type { StoredOwner } from './owner';
 
 const DATABASE = 'kamui-keychain';
 const STORE = 'vault';
@@ -21,11 +22,15 @@ export type AccountRecord = {
   account: string;
   chainId: string;
   classHash: string;
-  pepper: string;
-  keyVersion: number;
+  /** The pepper and the recovery file come from a login. A device signed in with a passkey has neither. */
+  pepper?: string;
+  keyVersion?: number;
   /** Built at login, when the token's claims were at hand. Holds no user id. */
-  pepperFile: PepperFile;
+  pepperFile?: PepperFile;
 };
+
+/** A passkey added to the account from this device, so a second registration can exclude it. */
+export type KnownPasskey = { credentialId: string; publicKey: { x: string; y: string } };
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -83,17 +88,46 @@ export async function loadPendingDevice(): Promise<KeyPair | null> {
   return unseal<KeyPair>(await get<Sealed>('pending-device'));
 }
 
-/** After a login: the pending key becomes this device's key, with its account. */
-export async function saveLogin(device: KeyPair, account: AccountRecord): Promise<void> {
-  await put('device', await seal(device));
+/**
+ * After a sign-in: the owner this device signs as (the pending key, or a passkey), with its
+ * account. A device key is stored under `device`, as every earlier version of the keychain
+ * stored it; a passkey under `owner`.
+ */
+export async function saveLogin(owner: StoredOwner, account: AccountRecord): Promise<void> {
+  if (owner.kind === 'STARK') {
+    await put('device', await seal({ privateKey: owner.privateKey, publicKey: owner.publicKey } satisfies KeyPair));
+    await remove('owner');
+  } else {
+    await put('owner', await seal(owner));
+    await remove('device');
+  }
   await put('account', await seal(account));
   await remove('pending-device');
 }
 
-export async function loadLogin(): Promise<{ device: KeyPair; account: AccountRecord } | null> {
-  const device = await unseal<KeyPair>(await get<Sealed>('device'));
+export async function loadLogin(): Promise<{ owner: StoredOwner; account: AccountRecord } | null> {
   const account = await unseal<AccountRecord>(await get<Sealed>('account'));
-  return device && account ? { device, account } : null;
+  if (!account) return null;
+  const device = await unseal<KeyPair>(await get<Sealed>('device'));
+  if (device) return { owner: { kind: 'STARK', ...device }, account };
+  const owner = await unseal<StoredOwner>(await get<Sealed>('owner'));
+  return owner ? { owner, account } : null;
+}
+
+/** The passkey's counter after each signature, kept for clone detection. */
+export async function saveSignCount(count: number): Promise<void> {
+  const owner = await unseal<StoredOwner>(await get<Sealed>('owner'));
+  if (owner?.kind === 'WEBAUTHN_P256') await put('owner', await seal({ ...owner, signCount: count }));
+}
+
+/** Passkeys added to the account from this device. */
+export async function loadKnownPasskeys(): Promise<KnownPasskey[]> {
+  return (await unseal<KnownPasskey[]>(await get<Sealed>('passkeys'))) ?? [];
+}
+
+export async function saveKnownPasskeys(passkeys: KnownPasskey[]): Promise<void> {
+  if (passkeys.length) await put('passkeys', await seal(passkeys));
+  else await remove('passkeys');
 }
 
 /**
@@ -128,6 +162,7 @@ export async function saveUnrecordedSessions(sessions: RegistrySession[]): Promi
 /** Forgets this device's key and account. The key stays an owner on chain until it is removed. */
 export async function forget(): Promise<void> {
   await remove('device');
+  await remove('owner');
   await remove('account');
   await remove('pending-device');
   await remove('pending-pepper-file');

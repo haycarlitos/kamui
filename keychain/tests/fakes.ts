@@ -5,8 +5,9 @@ import { installProverFake } from './prover-fake';
 // registry, the pepper service, and the Google and Apple sign-in pages. The keychain's own server, page, storage and content
 // security policy are the real ones.
 import type { BrowserContext, Route } from '@playwright/test';
+import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { accountAddressFromLogin, registryMessageHash, type RegistryAction } from '../../sdk/src';
+import { OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, ownerKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
 
 export const KEYCHAIN = 'http://localhost:5183';
 export const RPC = 'http://localhost:5184';
@@ -35,9 +36,15 @@ export type FakeSession = {
   policies: Map<bigint, FakePolicy>;
 };
 
+/** An owner of another kind than a Stark key: a passkey, listed under its commitment. */
+export type KindOwner = { kind: string; pubkey: string[] };
+
 export type World = {
   deployed: boolean;
+  /** Stark device keys, as `get_owners` lists them. */
   owners: string[];
+  /** Owners of other kinds, listed after the Stark keys. */
+  kindOwners: KindOwner[];
   anchor: bigint;
   epoch: number;
   sessions: Map<string, FakeSession>;
@@ -71,7 +78,7 @@ export type World = {
 };
 
 export function newWorld(): World {
-  return { deployed: false, owners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [] };
+  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [] };
 }
 
 function ownersChanged(world: World) {
@@ -106,6 +113,58 @@ export function signedBy(messageHash: string, r: string, s: string, publicKey: s
   return false;
 }
 
+/** Every owner by slot: Stark keys first, then the other kinds, as the fake account fills its slots. */
+function slots(world: World): { kind: string; pubkey: string[] }[] {
+  return [...world.owners.map((key) => ({ kind: OWNER_KINDS.STARK, pubkey: [key] })), ...world.kindOwners];
+}
+
+/** Cairo's ByteArray felts back to bytes. */
+function byteArrayBytes(felts: string[], at: number): { bytes: Buffer; next: number } {
+  const full = Number(BigInt(felts[at]!));
+  const words = felts.slice(at + 1, at + 1 + full).map((word) => Buffer.from(BigInt(word).toString(16).padStart(62, '0'), 'hex'));
+  const pendingLength = Number(BigInt(felts[at + 2 + full]!));
+  const pending = pendingLength ? Buffer.from(BigInt(felts[at + 1 + full]!).toString(16).padStart(pendingLength * 2, '0'), 'hex') : Buffer.alloc(0);
+  return { bytes: Buffer.concat([...words, pending]), next: at + 3 + full };
+}
+
+/**
+ * The verifier's checks, as far as the fake needs them: the payload is authenticator data,
+ * client data and `(r, s)`; the challenge is the hash; the signature verifies under the owner's
+ * P-256 key. UP and UV flags and the low-s rule are checked like the contract does.
+ */
+export function passkeySigned(messageHash: string, payload: string[], pubkey: string[]): boolean {
+  try {
+    const auth = byteArrayBytes(payload, 0);
+    const client = byteArrayBytes(payload, auth.next);
+    const [rl, rh, sl, sh] = payload.slice(client.next).map(BigInt);
+    if (payload.length !== client.next + 4) return false;
+    if ((auth.bytes[32]! & 0x05) !== 0x05) return false;
+    const challenge = Buffer.from(BigInt(messageHash).toString(16).padStart(64, '0'), 'hex').toString('base64url');
+    if (client.bytes.toString().slice(36, 79) !== challenge) return false;
+    const s = (sh! << 128n) | sl!;
+    if (s > 0x7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8n) return false;
+    const [xl, xh, yl, yh] = pubkey.map(BigInt);
+    const coordinate = (low: bigint, high: bigint) => Buffer.from(((high << 128n) | low).toString(16).padStart(64, '0'), 'hex');
+    const key = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: coordinate(xl!, xh!).toString('base64url'), y: coordinate(yl!, yh!).toString('base64url') }, format: 'jwk' });
+    const data = Buffer.concat([auth.bytes, createHash('sha256').update(client.bytes).digest()]);
+    const signature = Buffer.concat([coordinate(rl!, rh!), coordinate(sl!, sh!)]);
+    return verifyWithKey('sha256', data, { key, dsaEncoding: 'ieee-p1363' }, signature);
+  } catch {
+    return false;
+  }
+}
+
+/** The account's answer for an owner envelope: the slot's kind must match and the payload verify. */
+function envelopeSigned(world: World, messageHash: string, signature: string[]): boolean {
+  if (signature.length < 5 || signature.length > 128 || BigInt(signature[0]!) !== BigInt(OWNER_ENVELOPE_TAG)) return false;
+  const owner = slots(world)[Number(BigInt(signature[1]!))];
+  if (!owner || BigInt(owner.kind) !== BigInt(signature[2]!)) return false;
+  const payload = signature.slice(3);
+  if (BigInt(owner.kind) === BigInt(OWNER_KINDS.STARK)) return payload.length === 2 && signedBy(messageHash, payload[0]!, payload[1]!, owner.pubkey[0]!);
+  if (BigInt(owner.kind) === BigInt(OWNER_KINDS.WEBAUTHN_P256)) return passkeySigned(messageHash, payload, owner.pubkey);
+  return false;
+}
+
 function contractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
   if (!isAccount(contract)) {
     const token = world.tokens.get(BigInt(contract));
@@ -115,16 +174,27 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
   }
   switch (entry) {
     case selector('is_owner'):
-      return [world.owners.some((o) => same(o, calldata[0]!)) ? '0x1' : '0x0'];
+      return [slots(world).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0'];
     case selector('is_valid_signature'): {
-      // Owner signatures only, as the real account checks them: `[r, s]` by any owner key.
+      // Owner signatures, as the real account checks them: `[r, s]` by any owner key, or an owner envelope.
       const [messageHash, length, ...signature] = calldata as [string, string, ...string[]];
       world.signatureChecks.push({ hash: messageHash, signature });
-      const valid = BigInt(length) === 2n && signature.length === 2 && world.owners.some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner));
+      if (BigInt(length) !== BigInt(signature.length)) throw new Error('signature length prefix does not match');
+      const valid = signature.length === 2
+        ? world.owners.some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner))
+        : envelopeSigned(world, messageHash, signature);
       return [valid ? '0x56414c4944' : '0x0']; // 'VALID'
     }
-    case selector('get_owners'):
-      return [hex(world.owners.length), ...world.owners];
+    case selector('get_owners'): {
+      const all = slots(world).map((o) => ownerKey(o.kind, o.pubkey));
+      return [hex(all.length), ...all];
+    }
+    case selector('get_owner_at'): {
+      const owner = slots(world)[Number(BigInt(calldata[0]!))];
+      return owner ? [owner.kind, hex(owner.pubkey.length), ...owner.pubkey] : ['0x0', '0x0'];
+    }
+    case selector('get_verifier_class'):
+      return ['0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b'];
     case selector('get_owners_anchor'):
       return [hex(world.anchor)];
     case selector('get_session_epoch'):
@@ -224,6 +294,17 @@ function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
       world.sessions.clear();
     } else if (call.selector === selector('remove_owner')) {
       world.owners = world.owners.filter((o) => !same(o, call.data[0]!));
+      world.kindOwners = world.kindOwners.filter((o) => !same(ownerKey(o.kind, o.pubkey), call.data[0]!));
+      ownersChanged(world);
+    } else if (call.selector === selector('add_owner_of_kind')) {
+      // kind, pubkey span, acceptance span. The acceptance is the new owner's own payload over
+      // the acceptance hash; the fake records the owner and checks the shape, as the account would
+      // have checked the signature.
+      const length = Number(BigInt(call.data[1]!));
+      const pubkey = call.data.slice(2, 2 + length).map((felt) => hex(BigInt(felt)));
+      const acceptance = call.data.slice(3 + length);
+      if (Number(BigInt(call.data[2 + length]!)) !== acceptance.length || acceptance.length < 2) throw new Error('add_owner_of_kind: bad calldata');
+      world.kindOwners.push({ kind: hex(BigInt(call.data[0]!)), pubkey });
       ownersChanged(world);
     }
   }
@@ -242,9 +323,11 @@ function registryRefusal(world: World, action: RegistryAction, body: any, subjec
   if (typeof body?.nonce !== 'string' || !/^0x[0-9a-f]+$/i.test(body.nonce)) return 'no nonce';
   if (!isAccount(String(body?.account))) return 'unknown account';
   if (!Number.isInteger(body.timestamp) || Math.abs(Date.now() / 1000 - body.timestamp) > 300) return 'stale timestamp';
-  if (!Array.isArray(body.signature) || body.signature.length !== 2) return 'bad signature';
+  if (!Array.isArray(body.signature) || (body.signature.length !== 2 && (body.signature.length < 5 || BigInt(body.signature[0]) !== BigInt(OWNER_ENVELOPE_TAG)))) return 'bad signature';
   if (action !== 'list' && typeof subject !== 'string') return 'no session key';
-  const digest = BigInt(registryMessageHash({ chainId: CHAIN_ID, account: body.account, action, timestamp: body.timestamp, nonce: body.nonce, subject, session: action === 'put' ? body.session : undefined })).toString(16).padStart(64, '0');
+  const message = registryMessageHash({ chainId: CHAIN_ID, account: body.account, action, timestamp: body.timestamp, nonce: body.nonce, subject, session: action === 'put' ? body.session : undefined });
+  if (body.signature.length !== 2) return envelopeSigned(world, message, body.signature) ? null : 'bad signature';
+  const digest = BigInt(message).toString(16).padStart(64, '0');
   const signature = new ec.starkCurve.Signature(BigInt(body.signature[0]), BigInt(body.signature[1]));
   // An owner key is the x coordinate of a point; either of the two points with that x will do.
   const signed = world.owners.some((owner) =>

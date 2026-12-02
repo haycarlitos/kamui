@@ -2,22 +2,32 @@
 import { browserProver, assertBrowserProvingSupported } from './proving';
 import {
   KamuiReader,
+  OWNER_KINDS,
+  assertionIsForRpId,
   authUrl,
   beginLogin,
   browserRecoverBackend,
+  bytesToHex,
+  checkClientData,
   completeLogin,
+  discoverPasskey,
   exportPepper,
   fetchPepper,
+  findPasskeyOwner,
   newKeyPair,
+  parseAuthenticatorData,
   parseLoginRedirect,
   parsePepperFile,
+  passkeysAvailable,
   pepperFromFile,
+  toBase64Url,
   type LoginAttempt,
   type LoginProvider,
   type Pepper,
   type PepperFile,
 } from '../../sdk/src';
 import { loadLogin, loadPendingDevice, saveLogin, savePendingDevice, savePendingPepperFile, takePendingPepperFile } from './vault';
+import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
 import { button, el, sameFelt, short, show, status } from './ui';
@@ -67,7 +77,7 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
   // This page may be stale: the user may have signed in from another tab since it was drawn.
   // A second sign-in would add a second key for the same device, so look again first.
   const existing = await loadLogin();
-  if (existing && (await new KamuiReader(provider, existing.account.account).isOwner(existing.device.publicKey))) {
+  if (existing && (await signingFor(existing.owner, existing.account).isOwner())) {
     return resume();
   }
   assertProvingAvailable();
@@ -88,6 +98,42 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
   sessionStorage.setItem(ATTEMPT, JSON.stringify({ attempt, fromFile: file !== null } satisfies StoredAttempt));
   noteLeavingForIssuer();
   location.assign(authUrl(attempt, clientIdOf(via), config.redirectUri));
+}
+
+/**
+ * Signs in with a passkey the user added to their account on another device: no login, no proof,
+ * no pepper service. The authenticator names the account (the passkey was registered with the
+ * account address as its user handle); that is a hint, and the account is what decides: the
+ * passkey must verify against one of the account's passkey owners before anything is stored.
+ */
+async function signInWithPasskey(resume: Resume) {
+  // The authenticator is asked first, straight from the click: some browsers want the gesture.
+  const found = await discoverPasskey({ rpId: rpId() });
+  if (!found.account) throw new Error('This passkey is not attached to a Kamui account.');
+  checkClientData(found.assertion.clientDataJSON, found.challengeHash, location.origin);
+  if (!(await assertionIsForRpId(found.assertion.authenticatorData, rpId()))) throw new Error('This passkey was made for another site.');
+  const chainId = await provider.getChainId();
+  let classHash: string;
+  try {
+    classHash = await provider.getClassHashAt(found.account);
+  } catch {
+    throw new Error('The account this passkey names is not deployed on this network.');
+  }
+  if (!sameFelt(classHash, config.classHash)) throw new Error('The account this passkey names runs another version of Kamui and cannot be used here.');
+  const owners = await new KamuiReader(provider, found.account).ownersDetailed();
+  const candidates = owners.filter((owner) => sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256));
+  const match = await findPasskeyOwner(candidates, found.assertion);
+  if (!match) throw new Error('This passkey is not an owner of the account it names. It may have been removed; sign in with Google to add a key for this device instead.');
+  await saveLogin(
+    {
+      kind: 'WEBAUTHN_P256',
+      credentialId: toBase64Url(found.credentialId),
+      publicKey: { x: bytesToHex(match.publicKey.x), y: bytesToHex(match.publicKey.y) },
+      signCount: parseAuthenticatorData(found.assertion.authenticatorData).signCount,
+    },
+    { account: found.account, chainId, classHash },
+  );
+  await resume();
 }
 
 export function showSignIn(resume: Resume, reason = '') {
@@ -140,6 +186,15 @@ export function showSignIn(resume: Resume, reason = '') {
     button('Continue with Google', signIn('google'), true),
   );
   if (config.appleClientId) nodes.push(button('Continue with Apple', signIn('apple'), true));
+  const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume));
+  passkeyButton.hidden = true;
+  const passkeyNote = el('p', 'If you added a passkey to your account on another device, it signs you in here directly: no proving, and no session is ended.', 'note');
+  passkeyNote.hidden = true;
+  nodes.push(passkeyButton, passkeyNote);
+  void passkeysAvailable().then((available) => {
+    passkeyButton.hidden = !available;
+    passkeyNote.hidden = !available;
+  });
   if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
   nodes.push(
     el('h2', 'Using a recovery file'),
@@ -205,7 +260,7 @@ export async function finishLogin() {
   });
 
   cancel.remove();
-  await saveLogin(device, {
+  await saveLogin(storedStarkOwner(device), {
     account: login.account,
     chainId,
     classHash: config.classHash,

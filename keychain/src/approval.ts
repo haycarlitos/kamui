@@ -8,8 +8,6 @@ import {
   describeAmount,
   describeCall,
   executeProblems,
-  ownerOutsideExecution,
-  ownerSignTypedData,
   sessionFromWire,
   sessionProblems,
   signMessageProblems,
@@ -19,10 +17,10 @@ import {
   verifyMessageSignature,
   type ConnectRequest,
   type ExecuteRequest,
-  type KeyPair,
   type SignMessageRequest,
 } from '../../sdk/src';
 import type { AccountRecord } from './vault';
+import type { Signing } from './owner';
 import { config, provider } from './context';
 import { answer } from './request';
 import { recordSession, recordedOrigin } from './sessions';
@@ -33,7 +31,7 @@ import { button, code, el, short, show, status, table } from './ui';
 // Session approval
 //
 
-export async function showApproval(request: ConnectRequest, device: KeyPair, record: AccountRecord) {
+export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord) {
   const origin = new URL(request.redirectUri).origin;
   const session = request.session;
   const problems = sessionProblems(record.account, session);
@@ -44,7 +42,7 @@ export async function showApproval(request: ConnectRequest, device: KeyPair, rec
   // replaces that session. Only the site the session was approved for may ask for that; the
   // flag is read from the account, not from the request.
   const renewal = (await new KamuiReader(provider, record.account).session(session.publicKey)).exists;
-  const approvedFor = renewal ? await recordedOrigin(device, record, session.publicKey) : null;
+  const approvedFor = renewal ? await recordedOrigin(signing, record, session.publicKey) : null;
   if (approvedFor !== null && approvedFor !== origin) {
     problems.push(`this session key already belongs to a session approved for ${approvedFor}`);
   }
@@ -96,19 +94,13 @@ export async function showApproval(request: ConnectRequest, device: KeyPair, rec
     button('Approve', async () => {
       status('Approving the session…');
       const calls = createSessionCalls(record.account, params, limits);
-      const call = ownerOutsideExecution({
-        chainId: record.chainId,
-        account: record.account,
-        calls,
-        ownerPrivateKey: device.privateKey,
-        window: { executeBefore: Math.floor(Date.now() / 1000) + 600 },
-      });
+      const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
       const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
       status('Waiting for the network…');
       await provider.waitForTransaction(transaction);
       const stored = await new KamuiReader(provider, record.account).session(session.publicKey);
       if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
-      await recordSession(device, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
+      await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
       answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash });
     }, true),
     button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })),
@@ -120,7 +112,7 @@ export async function showApproval(request: ConnectRequest, device: KeyPair, rec
 // Transaction approval
 //
 
-export async function showTransaction(request: ExecuteRequest, device: KeyPair, record: AccountRecord) {
+export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord) {
   const origin = new URL(request.redirectUri).origin;
   const problems = executeProblems(record.account, request.calls);
   const described = request.calls.map(describeCall);
@@ -177,13 +169,7 @@ export async function showTransaction(request: ExecuteRequest, device: KeyPair, 
   nodes.push(
     button('Approve', async () => {
       status('Sending the transaction…');
-      const call = ownerOutsideExecution({
-        chainId: record.chainId,
-        account: record.account,
-        calls: callsFromWire(request.calls),
-        ownerPrivateKey: device.privateKey,
-        window: { executeBefore: Math.floor(Date.now() / 1000) + 600 },
-      });
+      const call = await signing.outside(callsFromWire(request.calls), Math.floor(Date.now() / 1000) + 600);
       const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
       status('Waiting for the network…');
       await provider.waitForTransaction(transactionHash);
@@ -211,7 +197,7 @@ function domainText(value: unknown): string {
   }
 }
 
-export async function showMessage(request: SignMessageRequest, device: KeyPair, record: AccountRecord) {
+export async function showMessage(request: SignMessageRequest, signing: Signing, record: AccountRecord) {
   const origin = new URL(request.redirectUri).origin;
   const data = request.typedData;
   const problems = signMessageProblems(record.chainId, data);
@@ -252,7 +238,7 @@ export async function showMessage(request: SignMessageRequest, device: KeyPair, 
   nodes.push(
     button('Sign', async () => {
       status('Signing…');
-      const signature = ownerSignTypedData(data, record.account, device.privateKey);
+      const signature = await signing.typedData(data);
       // What the site's verifier will ask the account. If it says no, do not hand the site a
       // signature that will not verify.
       if (!(await verifyMessageSignature(provider, record.account, data, signature))) {

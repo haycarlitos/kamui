@@ -20,9 +20,9 @@
 //   home.ts      the account page
 //   main.ts      routing (this file)
 import { finishLogin, showSignIn } from './login';
-import { KamuiReader, parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
-import { loadLogin } from './vault';
-import { provider } from './context';
+import { parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
+import { loadLogin, saveSignCount } from './vault';
+import { signingFor } from './owner';
 import { REQUEST, answer, pendingRequest, type Pending } from './request';
 import { showApproval, showMessage, showTransaction } from './approval';
 import { showHome } from './home';
@@ -37,15 +37,18 @@ async function resume() {
   status('');
   const login = await loadLogin();
   if (!login) return showSignIn(resume);
-  // The key may have been removed from another device since the last visit.
-  if (!(await new KamuiReader(provider, login.account.account).isOwner(login.device.publicKey))) {
-    return showSignIn(resume, 'This device no longer has access to your account. Sign in again to add it back.');
+  // The key or passkey may have been removed from another device since the last visit.
+  const signing = signingFor(login.owner, login.account, (count) => void saveSignCount(count).catch(() => {}));
+  if (!(await signing.isOwner())) {
+    return showSignIn(resume, login.owner.kind === 'STARK'
+      ? 'This device no longer has access to your account. Sign in again to add it back.'
+      : 'This passkey is no longer an owner of your account. Sign in another way, or with a passkey that still is.');
   }
   const pending = pendingRequest();
-  if (pending?.kind === 'connect') return showApproval(pending.request, login.device, login.account);
-  if (pending?.kind === 'execute') return showTransaction(pending.request, login.device, login.account);
-  if (pending?.kind === 'signMessage') return showMessage(pending.request, login.device, login.account);
-  return showHome(login.device, login.account, resume);
+  if (pending?.kind === 'connect') return showApproval(pending.request, signing, login.account);
+  if (pending?.kind === 'execute') return showTransaction(pending.request, signing, login.account);
+  if (pending?.kind === 'signMessage') return showMessage(pending.request, signing, login.account);
+  return showHome(signing, login.account, resume);
 }
 
 async function main() {
