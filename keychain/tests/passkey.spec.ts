@@ -68,7 +68,7 @@ test.describe('passkeys', () => {
     await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
 
     // Add the passkey. The current device key sends add_owner_of_kind through wallet sponsorship.
-    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     await expect(page.getByText('passkey', { exact: true })).toBeVisible();
@@ -132,20 +132,20 @@ test.describe('passkeys', () => {
   test('an authenticator that does not verify the user is refused before anything is sent', async ({ page }) => {
     const world = await setup(page, false);
     await signInWithGoogle(page);
-    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
     await confirm(page, true);
     // Chrome refuses the request itself when `userVerification: 'required'` cannot be met; an
     // authenticator that answered anyway would be refused by the keychain's own flag check.
     await expect(page.locator('p.error')).toContainText(/did not verify the user|not allowed/);
     expect(world.kindOwners).toHaveLength(0);
     expect(world.sponsorRequests).toHaveLength(0);
-    await expect(page.getByRole('button', { name: 'Add a passkey' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Add a passkey and keep this device key' })).toBeEnabled();
   });
 
   test('a passkey that was removed from the account cannot sign in, and the page says so', async ({ page }) => {
     const world = await setup(page);
     await signInWithGoogle(page);
-    await page.getByRole('button', { name: 'Add a passkey' }).click();
+    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     await page.getByRole('button', { name: 'Forget this device' }).click();
@@ -157,5 +157,89 @@ test.describe('passkeys', () => {
     await expect(page.locator('p.error')).toContainText('not an owner of the account it names');
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
+  });
+
+  /** The keys in the vault's object store, so a test can see what the device keeps. */
+  async function vaultKeys(page: Page): Promise<string[]> {
+    return page.evaluate(async () => {
+      const db: IDBDatabase = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('kamui-keychain');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        return await new Promise<string[]>((resolve, reject) => {
+          const request = db.transaction('vault').objectStore('vault').getAllKeys();
+          request.onsuccess = () => resolve(request.result.map(String));
+          request.onerror = () => reject(request.error);
+        });
+      } finally {
+        db.close();
+      }
+    });
+  }
+
+  test('a new account replaces its browser key with a passkey in one sponsored transaction, keeps its recovery file, and signs as the passkey', async ({ page }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+    await expect(page.getByText('this device', { exact: true })).toBeVisible();
+    const deviceKey = world.recoverRequests[0]!.newPubkey as string;
+    expect(await vaultKeys(page)).toContain('device');
+
+    await page.getByRole('button', { name: 'Replace this device key with a passkey' }).click();
+    await confirm(page, true);
+    await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+    await expect(page.getByText('this device', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Protect this account with a passkey' })).toHaveCount(0);
+
+    // One outside execution, signed by the device key, adding the passkey and removing that key.
+    expect(world.sponsorRequests).toHaveLength(1);
+    expect(world.sponsorRequests[0]!.endpoint).toBe('/api/wallet/sponsor');
+    expect(world.sponsorRequests[0]!.calls.map((call) => call.selector)).toEqual([selectorOf('add_owner_of_kind'), selectorOf('remove_owner')]);
+    expect(BigInt(world.sponsorRequests[0]!.calls[1]!.data[0]!)).toBe(BigInt(deviceKey));
+    expect(world.owners).toEqual([]);
+    expect(world.kindOwners).toHaveLength(1);
+    expect(BigInt(world.kindOwners[0]!.kind)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));
+
+    // The vault holds the passkey's record and the account, and no private key any more.
+    const keys = await vaultKeys(page);
+    expect(keys).toContain('owner');
+    expect(keys).toContain('account');
+    expect(keys).not.toContain('device');
+    expect(keys).not.toContain('pending-device');
+
+    // The account page comes back as the passkey's, with the recovery file made at sign-in.
+    await page.reload();
+    await expect(page.getByText('this passkey', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Download recovery file' })).toBeVisible();
+
+    // The passkey signs for the account: a sponsored call carries the owner envelope.
+    await page.getByRole('button', { name: 'Revoke all sessions' }).click();
+    await confirm(page, true);
+    await expect.poll(() => world.sponsorRequests.length).toBe(2);
+    expect(world.sponsorRequests[1]!.calls[0]!.selector).toBe(selectorOf('revoke_all_sessions'));
+    const signature = world.sponsorRequests[1]!.signature;
+    expect(signature.length).toBeGreaterThan(5);
+    expect(BigInt(signature[0]!)).toBe(BigInt(OWNER_ENVELOPE_TAG));
+    expect(BigInt(signature[1]!)).toBe(0n); // the passkey took the only slot
+    expect(BigInt(signature[2]!)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));
+  });
+
+  test('if the sponsorship is refused, the device key stays the owner and the page says why', async ({ page }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    world.sponsorError = 'SPONSOR_CAP';
+    await page.getByRole('button', { name: 'Replace this device key with a passkey' }).click();
+    await confirm(page, true);
+    await expect(page.getByText('sponsor: SPONSOR_CAP')).toBeVisible();
+    await expect(page.getByText('this device', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Replace this device key with a passkey' })).toBeEnabled();
+    expect(world.owners).toHaveLength(1);
+    expect(world.kindOwners).toHaveLength(0);
+    expect(world.sponsorRequests).toHaveLength(0);
+    expect(await vaultKeys(page)).toContain('device');
+    expect(await vaultKeys(page)).not.toContain('owner');
   });
 });

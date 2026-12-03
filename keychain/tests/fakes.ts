@@ -52,7 +52,7 @@ export type World = {
   tokens: Map<bigint, { symbol: string; decimals: number }>;
   /** What the keychain asked the outside world to do. */
   recoverRequests: any[];
-  sponsorRequests: { endpoint: string; account: string; calls: { to: string; selector: bigint; data: string[] }[] }[];
+  sponsorRequests: { endpoint: string; account: string; calls: { to: string; selector: bigint; data: string[] }[]; signature: string[] }[];
   pepperRequests: any[];
   /** Every signature the account was asked about (`is_valid_signature`). */
   signatureChecks: { hash: string; signature: string[] }[];
@@ -268,6 +268,13 @@ function outsideCalls(calldata: string[]) {
   return calls;
 }
 
+/** The signature at the end of `execute_from_outside_v2` calldata: `[r, s]` or an owner envelope. */
+function outsideSignature(calldata: string[]): string[] {
+  let at = 5;
+  for (let i = 0; i < Number(BigInt(calldata[4]!)); i++) at += 3 + Number(BigInt(calldata[at + 2]!));
+  return calldata.slice(at + 1, at + 1 + Number(BigInt(calldata[at]!)));
+}
+
 function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
   for (const call of calls) {
     if (call.selector === selector('add_or_update_scoped_session_key')) {
@@ -399,7 +406,7 @@ export async function installFakes(context: BrowserContext, world: World) {
       return json(route, { error }, 400);
     }
     const calls = outsideCalls(request.calldata);
-    world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, calls });
+    world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, calls, signature: outsideSignature(request.calldata) });
     applySponsored(world, calls);
     return json(route, { transaction_hash: '0xbbb' });
   });

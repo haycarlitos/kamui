@@ -21,7 +21,7 @@ import {
   type OwnerRecord,
 } from '../../sdk/src';
 import type { Call } from 'starknet';
-import { forget, loadKnownPasskeys, loadUnrecordedSessions, saveKnownPasskeys, saveUnrecordedSessions, type AccountRecord } from './vault';
+import { forget, loadKnownPasskeys, loadUnrecordedSessions, saveKnownPasskeys, saveLogin, saveUnrecordedSessions, type AccountRecord } from './vault';
 import { config, provider } from './context';
 import { isSameOwner, rpId, type Signing } from './owner';
 import { REGISTRY_TIMEOUT_MS, loadSessions, registryFor } from './sessions';
@@ -115,7 +115,14 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
  * The passkey signs its own acceptance; the device's current owner sends the call. Nothing is
  * stored until the account shows the new owner.
  */
-async function addPasskey(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], anchor: string): Promise<void> {
+/**
+ * Adds a passkey as an owner. With `retire`, the device key given (this device's own) leaves the
+ * account in the same transaction, and this device signs as the passkey from then on: an account
+ * created with a Google or Apple sign-in ends up owned by the passkey alone, with no private key
+ * in browser storage. The transaction is one outside execution, so the account is never left
+ * without an owner, and nothing is written to the vault until the account shows the change.
+ */
+async function addPasskey(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], anchor: string, retire?: string): Promise<void> {
   const known = await loadKnownPasskeys();
   // The authenticator first, straight from the click: some browsers want the gesture.
   const passkey = await registerPasskey({
@@ -134,10 +141,18 @@ async function addPasskey(signing: Signing, record: AccountRecord, reader: Kamui
   }
   status('The passkey accepts ownership…');
   const acceptance = await signNewOwnerWith(signer, record.account, anchor);
-  status('Adding the passkey to your account…');
-  await sendAsOwner(signing, record, [addOwnerOfKindCall(record.account, signer.kind, signer.pubkey, acceptance)]);
+  status(retire ? 'Adding the passkey and retiring this device key…' : 'Adding the passkey to your account…');
+  const calls = [addOwnerOfKindCall(record.account, signer.kind, signer.pubkey, acceptance)];
+  if (retire) calls.push(removeOwnerCall(record.account, retire));
+  await sendAsOwner(signing, record, calls);
   if ((await reader.ownerSlot(signer.kind, signer.pubkey)) === null) throw new Error('The passkey was sent but the account does not show it. If another device changed your account meanwhile, try again.');
-  await saveKnownPasskeys([...known, { credentialId: toBase64Url(passkey.credentialId), publicKey: { x: bytesToHex(passkey.publicKey.x), y: bytesToHex(passkey.publicKey.y) } }]).catch(() => {});
+  const publicKey = { x: bytesToHex(passkey.publicKey.x), y: bytesToHex(passkey.publicKey.y) };
+  if (retire) {
+    // The two calls were one transaction, so the device key is gone if the passkey is there. Keep
+    // the account and its recovery file; only who signs changes.
+    await saveLogin({ kind: 'WEBAUTHN_P256', credentialId: toBase64Url(passkey.credentialId), publicKey, signCount: 0 }, record);
+  }
+  await saveKnownPasskeys([...known, { credentialId: toBase64Url(passkey.credentialId), publicKey }]).catch(() => {});
 }
 
 /** The row label for an owner: what it is, and whether it is the one signing here. */
@@ -176,15 +191,38 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     el('p', 'Each device you sign in on has its own key. A passkey or a Starknet wallet you add is an owner too. Removing any owner ends every session on your account.', 'note'),
   ];
   if (canAddPasskey && owners.length < MAX_OWNERS) {
-    nodes.push(
-      el('p', 'A passkey lives in this device\'s authenticator (or your password manager) and can sign you in on another device without proving again. Adding one ends every session on your account.', 'note'),
-      button('Add a passkey', async () => {
-        if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
-        await addPasskey(signing, record, reader, owners, anchor);
-        status('');
-        await showHome(signing, record, resume);
-      }),
-    );
+    const device = signing.owner;
+    const hasPasskey = owners.some((owner) => sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256));
+    if (device.kind === 'STARK' && !hasPasskey) {
+      // A fresh account: the key this browser made at sign-in is its only kind of owner. Offer to
+      // make the passkey the owner instead, so nothing secret stays in browser storage.
+      nodes.push(
+        el('h2', 'Protect this account with a passkey'),
+        el('p', 'This device signs with a key kept in this browser. Clearing site data loses it, and signing in again means proving again. A passkey lives in this device\'s authenticator (or your password manager), syncs with your other devices, and signs you in there without proving. Replacing the key ends every session on your account.', 'note'),
+        button('Replace this device key with a passkey', async () => {
+          if (!(await ask('Replace this device\'s key with a passkey? The key in this browser stops being an owner, and every session on your account will end.', 'Yes, use a passkey'))) return false;
+          await addPasskey(signing, record, reader, owners, anchor, device.publicKey);
+          status('');
+          await resume(); // This device now signs as the passkey; main.ts reads the vault again.
+        }, true),
+        button('Add a passkey and keep this device key', async () => {
+          if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
+          await addPasskey(signing, record, reader, owners, anchor);
+          status('');
+          await showHome(signing, record, resume);
+        }),
+      );
+    } else {
+      nodes.push(
+        el('p', 'A passkey lives in this device\'s authenticator (or your password manager) and can sign you in on another device without proving again. Adding one ends every session on your account.', 'note'),
+        button('Add a passkey', async () => {
+          if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
+          await addPasskey(signing, record, reader, owners, anchor);
+          status('');
+          await showHome(signing, record, resume);
+        }),
+      );
+    }
   }
   nodes.push(...(await sessionsSection(signing, record, reader, resume)));
 
