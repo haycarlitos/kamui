@@ -51,3 +51,4 @@ Account under test: `0x5dfd1daa10b20cd7a50b1d321b435451e7685abf95f0fc668418c265f
 | guardians-execute | execute: guardian 2 added (threshold becomes 1, set by the first guardian) | [0x69c898f3...](https://voyager.online/tx/0x69c898f3b2cb8d570bc9d98a2d00520bda7d8814a76ff17517cba87c27b846f) | 0 | 8718240 | 0.194425 |
 | guardians-execute | propose threshold 2 of 2, 48h timelock | [0x699fdc01...](https://voyager.online/tx/0x699fdc01765ca46459c5a411e635e86ac79b075d787ce4d6aa1a0162562e0ac) | 0 | 5153173 | 0.114911 |
 | recovery-start | recovery-start: two guardians approve a recovery onto a new device key (7-day delay) | [0x2c20d864...](https://voyager.online/tx/0x2c20d8649afc3e8548e7656561d075cfaad4e50666963fdde6b0e34281076e6) | 0 | 93085440 | 2.069133 |
+| recovery-cancel | the owner cancels the pending recovery at once (veto) | [0x20e64e40...](https://voyager.online/tx/0x20e64e40499bffc17f574e65f11d69e307f68955d86b0189eb67efbbc4d8c26) | 0 | 1745165 | 0.045604 |
