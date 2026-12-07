@@ -41,7 +41,16 @@ if (phase === 'owner-ping') {
   signature = [felt(r), felt(s)];
 } else if (phase === 'session-ping') {
   const validUntil = Number(state.ops.sessionValidUntil);
-  [nonce] = await view('get_session_nonce_base', [ec.starkCurve.getStarkKey(SESSION_KEY)]);
+  // A session's nonces are its base plus an offset below max_calls; take the first one still free.
+  const [base] = await view('get_session_nonce_base', [ec.starkCurve.getStarkKey(SESSION_KEY)]);
+  const [, maxCalls] = (await view('get_session_data', [ec.starkCurve.getStarkKey(SESSION_KEY)])).map((x) => Number(BigInt(x)));
+  nonce = '';
+  for (let offset = 0; offset < maxCalls!; offset++) {
+    const candidate = felt(BigInt(base!) + BigInt(offset));
+    await new Promise((r) => setTimeout(r, 400));
+    if (BigInt((await view('is_valid_outside_execution_nonce', [candidate]))[0]!) === 1n) { nonce = candidate; break; }
+  }
+  if (!nonce) throw new Error('the session has used every reserved nonce');
   const oe = outsideExecution.getTypedData(chainId, { caller: ANY_CALLER, execute_after: 0, execute_before: validUntil }, nonce, [ping], OutsideExecutionVersion.V2);
   const { r, s } = ec.starkCurve.sign(typedData.getMessageHash(oe, account), SESSION_KEY);
   signature = [ec.starkCurve.getStarkKey(SESSION_KEY), felt(r), felt(s), felt(validUntil)];

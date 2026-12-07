@@ -4,6 +4,17 @@ The optional transport in `src/services/sponsor/paymaster.ts` sends Kamui's exis
 
 This Sepolia integration passed a managed-AVNU live run on 2026-11-12: owner session approval, two session pings, scope/replay refusals, a lost gateway response and a budget refusal (run 9 in `../../spikes/s1/results/RESULTS.md`). A self-hosted AVNU container has not been run. Mainnet stays off unless the operator sets `PAYMASTER_MAINNET=enabled` next to `PAYMASTER_URL`, a decision for after the external spending controls in FUNDING.md and an end-to-end run on that chain (`contracts/scripts/paymaster-proof.ts` sends an owner-signed and a session-signed ping through a running backend). With no `PAYMASTER_URL`, the development relayer behaves as before. When AVNU is configured, failures do not fall back to that relayer.
 
+## Mainnet run, 7 December 2026
+
+The transport was run once on Starknet mainnet against a production SNIP-29 service other than AVNU's: Chipi Pay's paymaster, a fork of AVNU's, at its public endpoint. The backend ran locally with `PAYMASTER_URL`, `PAYMASTER_API_KEY`, `PAYMASTER_MAINNET=enabled`, an app budget file, the M1 test account's class pinned and the M1 deployer as the (unused) relayer. `contracts/scripts/paymaster-proof.ts` signed each request with the test account's keys and posted it to `/sponsor`.
+
+| What | Tx | L2 gas | Fee (STRK) | Paid by |
+|---|---|---:|---:|---|
+| owner-signed ping (`[r, s]`) | [0x17b37a3b...](https://voyager.online/tx/0x17b37a3b165ebeac4f566c84f3f59415b9e7b973d27e80b72c41c0418db519f) | 2050000 | 0.053897 | the paymaster's relayer |
+| session-signed ping (4 felts) | [0x2ab694a0...](https://voyager.online/tx/0x2ab694a0baef281fed453531b5ebf4dd5b0703dc0c39ba552537fe083cf7a42) | 2260240 | 0.058464 | the paymaster's relayer |
+
+Both calls reached the account through the service's forwarder, which is why the payload is signed for `ANY_CALLER`. The local preflight estimate, the class check and the budget ran as on Sepolia; the backend saw only the transaction hash. Two things the run showed: an invalid API key comes back as JSON-RPC code 163 with the reason only in `data`, which the backend does not log, so a wrong key looks like `PAYMASTER_SUBMISSION_UNCERTAIN` (check the key with the probe's direct mode first); and a session's SNIP-9 nonces are its nonce base plus an offset below `max_calls`, so a second sponsored call needs the next free nonce, which the probe now finds with `is_valid_outside_execution_nonce`.
+
 ## What travels to AVNU
 
 The gateway decodes the existing `execute_from_outside_v2` calldata back into the same SNIP-12 typed data. It preserves the calls, selector values, nonce, time bounds and owner or session signature. The time bounds are encoded as hexadecimal strings because AVNU's felt decoder refuses JSON numbers; their signed numeric values and message hash are unchanged. It sends `paymaster_executeTransaction` with `type: invoke` and `fee_mode: { mode: sponsored }`. It never asks the paymaster to build a new payload: a paymaster-chosen nonce would not be in a Kamui session's reserved range. Sponsored mode adds no payment call to the user's signed calls. Only `ANY_CALLER` payloads are accepted in this mode, since Kamui's preflight relayer and AVNU's submitting relayer are different accounts.
