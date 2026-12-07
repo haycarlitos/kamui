@@ -1,8 +1,8 @@
 // Read-only view of a Kamui account.
 import { hash, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
-import { MAX_OWNERS } from './constants';
-import { ownerKey } from './signers';
-import { sameFelt, toHex } from './utils';
+import { MAX_OWNERS } from './constants.js';
+import { ownerKey } from './signers.js';
+import { sameFelt, toHex } from './utils.js';
 
 /** An owner as the account stores it: its kind, its key as felts, and the slot it occupies. */
 export type OwnerRecord = { slot: number; kind: string; pubkey: string[] };

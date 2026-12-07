@@ -7,8 +7,8 @@
 // Nothing here talks to the chain. The slot an owner occupies comes from `KamuiReader.ownerSlot`,
 // and the caller adds the envelope with `ownerEnvelope` once it knows it.
 import { ec, hash, shortString, typedData as snip12, type TypedData } from 'starknet';
-import { MAX_OWNERS } from './constants';
-import { sameFelt, signHash, toHex } from './utils';
+import { MAX_OWNERS } from './constants.js';
+import { sameFelt, signHash, toHex } from './utils.js';
 
 /** First felt of an owner envelope: the short string `KAMUI_SIGNER_V1`. */
 export const OWNER_ENVELOPE_TAG = shortString.encodeShortString('KAMUI_SIGNER_V1');

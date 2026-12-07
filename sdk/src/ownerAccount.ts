@@ -2,7 +2,7 @@
 // the owner envelope. See `signers.ts` for the signers and contracts/src/owners.cairo for the
 // envelope.
 import { Account, Signer, type AccountOptions, type AllowArray, type Call, type EstimateFeeResponseOverhead, type Signature, type UniversalDetails } from 'starknet';
-import { OWNER_VALIDATE_GAS, ownerEnvelope, placeholderPayload, type OwnerSigner } from './signers';
+import { OWNER_VALIDATE_GAS, ownerEnvelope, placeholderPayload, type OwnerSigner } from './signers.js';
 
 /** Signs transaction and message hashes as `[tag, slot, kind, payload...]`, asking the owner for the payload. */
 export class EnvelopeSigner extends Signer {

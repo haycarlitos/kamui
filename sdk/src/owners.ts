@@ -1,8 +1,8 @@
 // Owner keys: one per device, at most MAX_OWNERS. See contracts/src/owners.cairo. An owner is
 // `(kind, pubkey)`; the functions without a kind are the Stark-key ones the SDK always had.
 import { hash, shortString, type BigNumberish, type Call } from 'starknet';
-import { ownerKey, type OwnerSigner } from './signers';
-import { signHash, toHex } from './utils';
+import { ownerKey, type OwnerSigner } from './signers.js';
+import { signHash, toHex } from './utils.js';
 
 /**
  * What a key signs to become an owner: `poseidon('StarkNet Message', 'accept_ownership',
