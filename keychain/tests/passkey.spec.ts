@@ -1,24 +1,25 @@
-// Passkeys as owners, in a real browser with a virtual authenticator (a Chrome DevTools feature,
-// so this file runs in the chrome project only). The chain, the backend and the issuer are the
-// fakes in tests/fakes.ts; the fake account verifies the passkey's P-256 signatures the way the
-// verifier class does.
-import { expect, test, type CDPSession, type Page } from '@playwright/test';
+// Passkeys as owners, in a real browser. In Chrome the authenticator is the virtual one of Chrome
+// DevTools, so the browser's own WebAuthn stack runs; in Firefox and WebKit, which have no such
+// feature, it is the software authenticator in tests/software-authenticator.ts behind the same
+// `navigator.credentials` calls. The chain, the backend and the issuer are the fakes in
+// tests/fakes.ts; the fake account verifies the passkey's P-256 signatures the way the verifier
+// class does.
+import { expect, test, type Page } from '@playwright/test';
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS, beginSignMessage, finishSignMessage, typedDataHash, type KeyValueStore } from '../../sdk/src';
 import { ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, newWorld, selectorOf, type World } from './fakes';
+import { installSoftwareAuthenticator } from './software-authenticator';
 
 const APP = 'http://localhost:5199';
 
 test.describe('passkeys', () => {
-  test.skip(({ browserName }) => browserName !== 'chromium', 'the virtual authenticator is a Chrome DevTools feature');
-
   /** A platform authenticator with resident keys. `verified` is whether it reports user verification. */
-  async function authenticator(page: Page, verified = true): Promise<CDPSession> {
+  async function authenticator(page: Page, verified = true): Promise<void> {
+    if (page.context().browser()?.browserType().name() !== 'chromium') return installSoftwareAuthenticator(page.context(), { verified });
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('WebAuthn.enable');
     await cdp.send('WebAuthn.addVirtualAuthenticator', {
       options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: verified, automaticPresenceSimulation: true },
     });
-    return cdp;
   }
 
   async function signInWithGoogle(page: Page) {
