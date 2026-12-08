@@ -57,6 +57,8 @@ jobs:
           - image: backend
             context: services/backend
             dockerfile: services/backend/src/services/api/Dockerfile
+            # The API imports SDK sources by relative path; the Dockerfile copies them from here.
+            sdk_context: true
           - image: pepper
             context: services/pepper
             dockerfile: services/pepper/Dockerfile
@@ -84,8 +86,11 @@ jobs:
       - name: Build
         run: |
           set -euo pipefail
+          extra=()
+          if [[ '${{ matrix.sdk_context }}' == 'true' ]]; then extra+=(--build-context sdk=sdk); fi
           docker buildx build --platform linux/amd64 \
             --file '${{ matrix.dockerfile }}' \
+            "${extra[@]}" \
             --tag 'kamui-${{ matrix.image }}:ci' \
             --load '${{ matrix.context }}'
 

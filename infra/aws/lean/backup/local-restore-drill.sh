@@ -42,7 +42,10 @@ mkdir -p "$work/operator-context"
 cp "$root/services/backend/package.json" "$root/services/backend/bun.lock" "$root/services/backend/deployments.env" "$work/operator-context/"
 cp "$root/services/backend/src/services/api/Dockerfile" "$work/operator-context/Dockerfile"
 cp -R "$root/services/backend/src" "$work/operator-context/src"
-docker build -t "$operator_image" "$work/operator-context" >"$work/operator-build.log" 2>&1 || fail DRILL_OPERATOR_BUILD_FAILED
+# The API imports SDK sources by relative path; the Dockerfile copies them from the `sdk` context.
+mkdir -p "$work/sdk-context"
+cp -R "$root/sdk/src" "$work/sdk-context/src"
+docker build --build-context sdk="$work/sdk-context" -t "$operator_image" "$work/operator-context" >"$work/operator-build.log" 2>&1 || fail DRILL_OPERATOR_BUILD_FAILED
 mkdir -m 0777 "$restore_target"
 cat >"$work/pgbackrest.conf" <<'CONF'
 [global]

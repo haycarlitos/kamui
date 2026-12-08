@@ -114,6 +114,10 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(list(item.directory.glob('.docker-auth-*')))
         self.assertNotIn('fake-password',json.dumps([args for args,_ in fake.tools]))
         self.assertIn('@sha256:',(item.directory/'source/keychain/Dockerfile').read_text())
+        builds={args[args.index('--file')+1]:args for args,_ in fake.tools if args[:2]==['docker','build']}
+        backend=builds[str(item.directory/'source/services/backend/src/services/api/Dockerfile')]
+        self.assertEqual(backend[backend.index('--build-context')+1],'sdk='+str(item.directory/'source/sdk'))
+        self.assertEqual(sum('--build-context' in args for args in builds.values()),1)
         self.assertEqual((item.directory/'release.env').stat().st_mode&0o777,0o600)
         item.build_publish();self.assertEqual(fake.pushes,list(release.IMAGES))
     def test_lost_push_response_reconciles_remote_digest_without_repush(self):
