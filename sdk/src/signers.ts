@@ -54,21 +54,22 @@ export function ownerKindName(kind: string): string {
  * without the signature (an estimate with the real signature would prompt the user twice). Taken
  * from devnet receipts: a passkey transaction validates in about 89M L2 gas, a Starknet wallet
  * owner in 1.5M, a device key in 1.4M. The devnet test checks these still cover the receipts.
- * The kinds added through the registry carry the SHHH measurements under Cairo 2.14 (secp256k1
- * about 83M, Ed25519 about 33M, JWT ES256 about 59M, raw P-256 about 13M) with a margin, until
- * the devnet test measures them on Kamui's class.
+ * The kinds added through the registry carry snforge measurements of Kamui's classes doubled
+ * (a devnet receipt ran about twice snforge's figure for the passkey): secp256k1 kinds 18M to
+ * 25M per validate, Ed25519 about 20M, raw P-256 and the JWT kinds not isolated yet, until the
+ * devnet test measures them.
  */
 export const OWNER_VALIDATE_GAS: Record<OwnerKind, bigint> = {
   [OWNER_KINDS.STARK]: 2_000_000n,
   [OWNER_KINDS.WEBAUTHN_P256]: 100_000_000n,
   [OWNER_KINDS.STARK_SNIP12]: 3_000_000n,
-  [OWNER_KINDS.P256]: 20_000_000n,
-  [OWNER_KINDS.SECP256K1]: 100_000_000n,
-  [OWNER_KINDS.EIP191_SECP256K1]: 100_000_000n,
-  [OWNER_KINDS.EIP712_SECP256K1]: 100_000_000n,
-  [OWNER_KINDS.ED25519]: 40_000_000n,
-  [OWNER_KINDS.JWT_ES256]: 70_000_000n,
-  [OWNER_KINDS.JWT_ES256_APPLE_SUB]: 70_000_000n,
+  [OWNER_KINDS.P256]: 40_000_000n,
+  [OWNER_KINDS.SECP256K1]: 60_000_000n,
+  [OWNER_KINDS.EIP191_SECP256K1]: 60_000_000n,
+  [OWNER_KINDS.EIP712_SECP256K1]: 60_000_000n,
+  [OWNER_KINDS.ED25519]: 50_000_000n,
+  [OWNER_KINDS.JWT_ES256]: 120_000_000n,
+  [OWNER_KINDS.JWT_ES256_APPLE_SUB]: 120_000_000n,
 };
 
 /** Curve constants. secp256r1 (P-256) for passkeys, the Stark curve order for wallets. */
@@ -1034,4 +1035,22 @@ export function evmOwnerSigner(args: {
       return evmSignatureFelts(sig);
     },
   };
+}
+
+/**
+ * The Stark public key a Starknet wallet account signs with, read from the wallet contract:
+ * `get_owner` (Argent and Ready), then `get_public_key` (Braavos, OpenZeppelin), then the older
+ * `getPublicKey`. Null when none answers with one non-zero felt, which is the case for a wallet
+ * with several signers; such a wallet cannot be an owner (see `normalizeWalletSignature`).
+ */
+export async function readStarkPublicKey(provider: { callContract(call: { contractAddress: string; entrypoint: string; calldata?: string[] }): Promise<string[]> }, walletAddress: string): Promise<string | null> {
+  for (const entrypoint of ['get_owner', 'get_public_key', 'getPublicKey']) {
+    try {
+      const answer = await provider.callContract({ contractAddress: walletAddress, entrypoint, calldata: [] });
+      if (answer.length === 1 && BigInt(answer[0]!) !== 0n) return toHex(answer[0]!);
+    } catch {
+      // not this interface
+    }
+  }
+  return null;
 }

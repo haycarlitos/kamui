@@ -68,13 +68,17 @@ A Starknet wallet becomes an owner with the pair `[stark_pubkey, wallet_address]
 
 <<< @/snippets/owners/wallet.ts
 
-The wallet's answer is normalised to one `[r, s]` from the registered key: a bare `[r, s]`, or the `[1, 0, pubkey, r, s]` a single-signer Argent or Ready account returns. Anything else is refused, which means a wallet with a guardian or a second signer cannot be an owner today. The selected account is compared with the registered address before and after signing when `selectedAddress` is given. Two things to tell your users: the wallet shows only the domain, the Kamui account and a hash, so the owner approves an opaque value; and the wallet must be on the Kamui account's network.
+The wallet's answer is normalised to one `[r, s]` from the registered key: a bare `[r, s]`, or the `[1, 0, pubkey, r, s]` a single-signer Argent or Ready account returns. Anything else is refused, which means a wallet with a guardian or a second signer cannot be an owner today. The selected account is compared with the registered address before and after signing when `selectedAddress` is given. Two things to tell your users: the wallet shows only the domain, the Kamui account and a hash, so the owner approves an opaque value; and the wallet must be on the Kamui account's network. `readStarkPublicKey(provider, walletAddress)` reads the signing key from the wallet contract (`get_owner`, then `get_public_key`).
+
+From the keychain, a signed-in device adds a wallet extension found in the browser from the account page ("Wallets"): the wallet signs its acceptance once and the device key sends the change. The same page adds an Ethereum wallet; see below.
 
 ## Ethereum wallets as owners
 
 An Ethereum wallet owns an account with its uncompressed secp256k1 point. The wallet never shows that point to a page, so `evmOwnerSigner` learns it from the first signature the wallet makes: sign the ownership acceptance with `signNewOwnerWith`, and `pubkey` is ready for `addOwnerOfKindCall`. Every later signature is checked to recover the same key and the address the signer was created for; a wallet with another account selected is refused.
 
 <<< @/snippets/owners/evm.ts
+
+From the keychain, "Add an Ethereum wallet" appears on the account page once the account accepts the kind. An account is born with three kinds, so the page first offers "Enable Ethereum wallets (48 hours)", which proposes the EIP-191 verifier class through the registry, and "Finish enabling Ethereum wallets" once the timelock has passed. The operator configures the class hash per network (`EIP191_SECP256K1_VERIFIER_CLASS`).
 
 Two kinds, chosen by `envelope`. `personal_sign` (the default, kind `EIP191_SECP256K1`) hashes our 32-byte hash behind the `\x19Ethereum Signed Message:\n32` prefix, and the wallet shows that hash as hex: the owner approves an opaque value, as with a Starknet wallet. `typed_data` (kind `EIP712_SECP256K1`) sends `eth_signTypedData_v4` with the domain `{ name: 'Kamui', version: '1', chainId, salt }` where `chainId` is the Starknet chain id as a `uint256` and `salt` the Kamui account, and the struct `MessageHash(bytes32 hash)`; the wallet shows those fields by name. MetaMask refuses a `chainId` that is not the EVM chain it is connected to, so the typed data kind is for wallets that do not enforce that. Both verifiers recompute the digest on chain from the hash the account passes them, recover the point from `[r, s, y_parity]` and compare it with the stored one; `s` is folded to low form by `parseEvmSignature` before it leaves the page.
 

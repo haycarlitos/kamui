@@ -174,3 +174,22 @@ describe.skipIf(!url)('PostgreSQL wallet accounting',()=>{
     });
   });
 });
+
+test('the verifier registry calls are management calls: propose, execute and cancel with exact shapes',()=>{
+  const kind=OWNER_KINDS.EIP191_SECP256K1, classHash='0x4d2', opId='0x77';
+  const ok:Call[]=[
+    {contractAddress:account,entrypoint:'propose_verifier_class',calldata:[kind,classHash]},
+    {contractAddress:account,entrypoint:'execute_verifier_class',calldata:[opId,kind,classHash]},
+    {contractAddress:account,entrypoint:'cancel_registry_op',calldata:[opId]},
+  ];
+  expect(parseWalletManagement(signed(ok),chainId,now).request.account).toBe(account);
+  const badCalldata:[string,string[]][]=[
+    ['propose_verifier_class',[kind]],['propose_verifier_class',['0x0',classHash]],['propose_verifier_class',[kind,'0x0']],['propose_verifier_class',[kind,'0x'+(1n<<251n).toString(16)]],
+    ['execute_verifier_class',[kind,classHash]],['execute_verifier_class',['0x0',kind,classHash]],['execute_verifier_class',[opId,kind,classHash,'0x1']],
+    ['cancel_registry_op',[]],['cancel_registry_op',['0x0']],['cancel_registry_op',[opId,opId]],
+    ['propose_remove_verifier_class',[kind]],['execute_remove_verifier_class',[opId,kind]],
+  ];
+  for(const [entrypoint,calldata] of badCalldata) expect(()=>parseWalletManagement(signed([{contractAddress:account,entrypoint,calldata}]),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
+  // A proposal aimed at another contract is refused like any other management call.
+  expect(()=>parseWalletManagement(signed([{contractAddress:'0x999',entrypoint:'propose_verifier_class',calldata:[kind,classHash]}]),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
+});

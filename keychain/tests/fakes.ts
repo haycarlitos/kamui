@@ -7,7 +7,7 @@ import { installProverFake } from './prover-fake';
 import type { BrowserContext, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, ownerKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
+import { OWNER_ENVELOPE_TAG, OWNER_KINDS, VERIFIER_TIMELOCK_SECONDS, accountAddressFromLogin, ownerKey, registryMessageHash, verifierOpId, type RegistryAction } from '../../sdk/src';
 
 export const KEYCHAIN = 'http://localhost:5183';
 export const RPC = 'http://localhost:5184';
@@ -24,6 +24,7 @@ export const APPLE_ACCOUNT = accountAddressFromLogin(CLASS_HASH, APPLE_CLAIMS, P
 const selector = (name: string) => BigInt(hash.getSelectorFromName(name));
 const hex = (value: bigint | number) => `0x${BigInt(value).toString(16)}`;
 const same = (a: string, b: string) => BigInt(a) === BigInt(b);
+const shortStringFelt = (text: string) => '0x' + Buffer.from(text).toString('hex');
 
 export type FakePolicy = { maxPerCall: bigint; maxPerWindow: bigint; windowSeconds: bigint };
 export type FakeSession = {
@@ -75,10 +76,21 @@ export type World = {
   registryFull?: boolean;
   /** The registry answers 503. */
   registryDown?: boolean;
+  /** Verifier classes the account adopted through its registry, by kind (hex). The seeded kinds are not here. */
+  verifierClasses: Map<string, string>;
+  /** Timelocked proposals by op id (hex), as `get_pending_op` answers. */
+  pendingOps: Map<string, FakePendingOp>;
+  proposalCount: number;
+  /** Wallet account contracts on the fake chain: address to the Stark public key `get_owner` answers. */
+  walletContracts: Map<bigint, string>;
+  /** Proposals made while this is set are executable at once, as if 48 hours had passed. */
+  timelockElapsed?: boolean;
 };
 
+export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean };
+
 export function newWorld(): World {
-  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [] };
+  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], verifierClasses: new Map(), pendingOps: new Map(), proposalCount: 0, walletContracts: new Map() };
 }
 
 function ownersChanged(world: World) {
@@ -167,6 +179,8 @@ function envelopeSigned(world: World, messageHash: string, signature: string[]):
 
 function contractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
   if (!isAccount(contract)) {
+    const walletKey = world.walletContracts.get(BigInt(contract));
+    if (walletKey && entry === selector('get_owner')) return [walletKey];
     const token = world.tokens.get(BigInt(contract));
     if (token && entry === selector('symbol')) return [`0x${Buffer.from(token.symbol).toString('hex')}`];
     if (token && entry === selector('decimals')) return [hex(token.decimals)];
@@ -193,8 +207,16 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
       const owner = slots(world)[Number(BigInt(calldata[0]!))];
       return owner ? [owner.kind, hex(owner.pubkey.length), ...owner.pubkey] : ['0x0', '0x0'];
     }
-    case selector('get_verifier_class'):
-      return ['0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b'];
+    case selector('get_verifier_class'): {
+      const kind = hex(BigInt(calldata[0]!));
+      const seeded = [OWNER_KINDS.STARK, OWNER_KINDS.WEBAUTHN_P256, OWNER_KINDS.STARK_SNIP12].some((k) => same(k, kind));
+      return [seeded ? '0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b' : world.verifierClasses.get(kind) ?? '0x0'];
+    }
+    case selector('get_pending_op'): {
+      const op = world.pendingOps.get(hex(BigInt(calldata[0]!)));
+      if (!op) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+      return [op.kind, op.payload, hex(op.proposedAt), hex(op.validAfter), hex(op.expiresAt), op.executed ? '0x1' : '0x0', op.cancelled ? '0x1' : '0x0'];
+    }
     case selector('get_owners_anchor'):
       return [hex(world.anchor)];
     case selector('get_session_epoch'):
@@ -303,6 +325,22 @@ function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
       world.owners = world.owners.filter((o) => !same(o, call.data[0]!));
       world.kindOwners = world.kindOwners.filter((o) => !same(ownerKey(o.kind, o.pubkey), call.data[0]!));
       ownersChanged(world);
+    } else if (call.selector === selector('propose_verifier_class')) {
+      // The account's registry: id from the kind, the class and the proposal count; 48 h timelock.
+      const [kind, classHash] = [hex(BigInt(call.data[0]!)), hex(BigInt(call.data[1]!))];
+      const opId = hex(BigInt(verifierOpId(kind, classHash, world.proposalCount++)));
+      const now = Math.floor(Date.now() / 1000);
+      const validAfter = world.timelockElapsed ? now - 1 : now + VERIFIER_TIMELOCK_SECONDS;
+      world.pendingOps.set(opId, { kind: hex(BigInt(shortStringFelt('ADD_VERIFIER'))), payload: hex(BigInt(hash.computePoseidonHashOnElements([kind, classHash]))), proposedAt: now, validAfter, expiresAt: validAfter + 14 * 86400, executed: false, cancelled: false });
+    } else if (call.selector === selector('execute_verifier_class')) {
+      const [opId, kind, classHash] = [hex(BigInt(call.data[0]!)), hex(BigInt(call.data[1]!)), hex(BigInt(call.data[2]!))];
+      const op = world.pendingOps.get(opId);
+      if (!op || op.executed || op.cancelled || op.validAfter > Math.floor(Date.now() / 1000)) throw new Error('execute_verifier_class: not executable');
+      op.executed = true;
+      world.verifierClasses.set(kind, classHash);
+    } else if (call.selector === selector('cancel_registry_op')) {
+      const op = world.pendingOps.get(hex(BigInt(call.data[0]!)));
+      if (op) op.cancelled = true;
     } else if (call.selector === selector('add_owner_of_kind')) {
       // kind, pubkey span, acceptance span. The acceptance is the new owner's own payload over
       // the acceptance hash; the fake records the owner and checks the shape, as the account would

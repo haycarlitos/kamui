@@ -24,6 +24,7 @@ import type { Call } from 'starknet';
 import { forget, loadKnownPasskeys, loadUnrecordedSessions, saveKnownPasskeys, saveLogin, saveUnrecordedSessions, type AccountRecord } from './vault';
 import { config, provider } from './context';
 import { isSameOwner, rpId, type Signing } from './owner';
+import { TIMELOCK_HOURS, eip191Status, ethereumProvider, ethereumWalletAcceptance, executeEip191Call, inWords, proposeEip191Call, starknetWalletAcceptance, starknetWallets } from './wallets';
 import { REGISTRY_TIMEOUT_MS, loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { ask, button, code, el, sameFelt, short, show, status, table, within } from './ui';
@@ -155,6 +156,80 @@ async function addPasskey(signing: Signing, record: AccountRecord, reader: Kamui
   await saveKnownPasskeys([...known, { credentialId: toBase64Url(passkey.credentialId), publicKey }]).catch(() => {});
 }
 
+/** The "Wallets" part of the account page: a Starknet or an Ethereum wallet as an owner. */
+async function walletsSection(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], anchor: string, resume: Resume): Promise<Node[]> {
+  const nodes: Node[] = [el('h2', 'Wallets')];
+  const room = owners.length < MAX_OWNERS;
+  const [wallets, ethereum] = [await starknetWallets(), ethereumProvider()];
+  if (!wallets.length && !ethereum) {
+    nodes.push(el('p', 'No wallet extension was found in this browser. A Starknet wallet (Ready, Braavos) or an Ethereum wallet (MetaMask, Rabby) installed here can be added as an owner of your account.', 'note'));
+    return nodes;
+  }
+  nodes.push(el('p', 'A wallet you add is an owner: it can approve sessions, sign for your account and remove other owners. Adding one ends every session on your account.', 'note'));
+  if (!room) nodes.push(el('p', `Your account has ${MAX_OWNERS} owners, the most it can hold. Remove one before adding a wallet.`, 'note'));
+  const added = async (kind: string, pubkey: string[]) => {
+    if ((await reader.ownerSlot(kind, pubkey)) === null) throw new Error('The wallet was sent but the account does not show it. If another device changed your account meanwhile, try again.');
+    status('');
+    await showHome(signing, record, resume);
+  };
+  for (const wallet of wallets) {
+    if (!room) break;
+    nodes.push(
+      button(`Add ${wallet.name} (Starknet wallet)`, async () => {
+        if (!(await ask(`Add ${wallet.name} as an owner of your account? It will ask you to sign once. Every session on your account will end.`, 'Yes, add it'))) return false;
+        status(`${wallet.name} accepts ownership…`);
+        const { signer, call } = await starknetWalletAcceptance(wallet, record.chainId, record.account, owners, anchor);
+        status('Adding the wallet to your account…');
+        await sendAsOwner(signing, record, [call]);
+        await added(signer.kind, signer.pubkey);
+      }),
+    );
+  }
+  if (ethereum) {
+    const eip = await eip191Status(reader);
+    if (eip.state === 'unconfigured') {
+      nodes.push(el('p', 'Ethereum wallets are not available on this network yet: no verifier class for them is configured.', 'note'));
+    } else if (eip.state === 'accepted') {
+      if (room) {
+        nodes.push(
+          button('Add an Ethereum wallet', async () => {
+            if (!(await ask('Add your Ethereum wallet as an owner of your account? It will ask you to sign a message once. Every session on your account will end.', 'Yes, add it'))) return false;
+            status('The Ethereum wallet accepts ownership…');
+            const { signer, call } = await ethereumWalletAcceptance(ethereum, record.account, owners, anchor);
+            status('Adding the wallet to your account…');
+            await sendAsOwner(signing, record, [call]);
+            await added(signer.kind, signer.pubkey);
+          }),
+        );
+      }
+    } else if (eip.state === 'none') {
+      nodes.push(
+        el('p', `An Ethereum wallet signs differently from a Starknet one, so your account first adopts the verifier for it. That takes ${TIMELOCK_HOURS} hours: a change to what your account accepts always waits, so a stolen device cannot add a new kind of owner at once.`, 'note'),
+        button(`Enable Ethereum wallets (${TIMELOCK_HOURS} hours)`, async () => {
+          if (!(await ask(`Enable Ethereum wallets on your account? The change completes in ${TIMELOCK_HOURS} hours; nothing else changes now.`, 'Yes, enable them'))) return false;
+          status('Proposing the change to your account…');
+          await sendAsOwner(signing, record, [proposeEip191Call(record.account)]);
+          status('');
+          await showHome(signing, record, resume);
+        }),
+      );
+    } else if (!eip.ready) {
+      nodes.push(el('p', `Ethereum wallets are being enabled on your account; the change can be completed ${inWords(eip.op.validAfter)}.`, 'note'));
+    } else {
+      nodes.push(
+        el('p', 'Ethereum wallets were enabled on your account and the waiting time has passed. Complete the change, then add your wallet.', 'note'),
+        button('Finish enabling Ethereum wallets', async () => {
+          status('Completing the change…');
+          await sendAsOwner(signing, record, [executeEip191Call(record.account, eip.opId)]);
+          status('');
+          await showHome(signing, record, resume);
+        }),
+      );
+    }
+  }
+  return nodes;
+}
+
 /** The row label for an owner: what it is, and whether it is the one signing here. */
 function ownerLabel(owner: OwnerRecord, signing: Signing): string {
   const mine = isSameOwner(signing.owner, owner.kind, owner.pubkey);
@@ -173,7 +248,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     const action = mine || owners.length === 1
       ? el('span', '', 'note')
       : button('Remove', async () => {
-          const what = sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : sameFelt(owner.kind, OWNER_KINDS.STARK_SNIP12) ? 'this wallet' : 'this device key';
+          const what = sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : sameFelt(owner.kind, OWNER_KINDS.STARK) ? 'this device key' : `this ${ownerKindName(owner.kind)}`;
           if (!(await ask(`Remove ${what} from your account? Every session on your account will end.`, 'Yes, remove it'))) return false;
           status('Removing the owner…');
           await sendAsOwner(signing, record, [removeOwnerCall(record.account, key)]);
@@ -188,7 +263,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     table([], [['Address', code(record.account)]]),
     el('h2', `Owners (${owners.length} of ${MAX_OWNERS})`),
     table(['', 'Key', ''], ownerRows),
-    el('p', 'Each device you sign in on has its own key. A passkey or a Starknet wallet you add is an owner too. Removing any owner ends every session on your account.', 'note'),
+    el('p', 'Each device you sign in on has its own key. A passkey or a wallet you add is an owner too. Removing any owner ends every session on your account.', 'note'),
   ];
   if (canAddPasskey && owners.length < MAX_OWNERS) {
     const device = signing.owner;
@@ -224,6 +299,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       );
     }
   }
+  nodes.push(...(await walletsSection(signing, record, reader, owners, anchor, resume)));
   nodes.push(...(await sessionsSection(signing, record, reader, resume)));
 
   nodes.push(el('h2', 'Recovery file'));

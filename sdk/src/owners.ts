@@ -102,3 +102,12 @@ export function proposedOps(account: string, receipt: { events?: { from_address:
     .filter((e) => BigInt(e.from_address) === BigInt(account) && e.keys.length >= 3 && BigInt(e.keys[0]!) === BigInt(selector))
     .map((e) => ({ opId: toHex(e.keys[1]!), kind: shortString.decodeShortString(e.keys[2]!), payload: toHex(e.data[0] ?? '0x0'), validAfter: Number(BigInt(e.data[1] ?? '0x0')) }));
 }
+
+/**
+ * The id the account gives the `count`-th proposal to add `classHash` for `kind`:
+ * `poseidon('ADD_VERIFIER', poseidon(kind, class_hash), count)` (contracts/src/pending_ops.cairo).
+ */
+export function verifierOpId(kind: string, classHash: string, count: number): string {
+  const payload = hash.computePoseidonHashOnElements([toHex(kind), toHex(classHash)]);
+  return hash.computePoseidonHashOnElements([shortString.encodeShortString('ADD_VERIFIER'), payload, toHex(count)]);
+}

@@ -6,7 +6,9 @@ type Config = {
   proverReady: boolean;
   proverExecutor: string;
   proverRpcUrl: string;
-  jwkRegistry: string; googleClientId: string; appleClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number };
+  jwkRegistry: string; googleClientId: string; appleClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
+  /** Verifier class hashes an account may adopt on this network, by kind. Empty when the operator has not declared one. */
+  verifierClasses?: { EIP191_SECP256K1?: string } };
 
 export const view = document.getElementById('view')!;
 export const statusLine = document.getElementById('status')!;

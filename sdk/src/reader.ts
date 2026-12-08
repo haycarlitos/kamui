@@ -1,8 +1,12 @@
 // Read-only view of a Kamui account.
-import { hash, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
+import { hash, shortString, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
 import { MAX_OWNERS } from './constants.js';
+import { verifierOpId } from './owners.js';
 import { ownerKey } from './signers.js';
 import { sameFelt, toHex } from './utils.js';
+
+/** A timelocked proposal as `get_pending_op` returns it. `kind` is empty for an unknown id. */
+export type PendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean };
 
 /** An owner as the account stores it: its kind, its key as felts, and the slot it occupies. */
 export type OwnerRecord = { slot: number; kind: string; pubkey: string[] };
@@ -84,6 +88,38 @@ export class KamuiReader {
     const owners = await this.ownersDetailed();
     const match = owners.find((owner) => sameFelt(owner.kind, kind) && sameFelt(ownerKey(owner.kind, owner.pubkey), key));
     return match ? match.slot : null;
+  }
+
+  /** A timelocked proposal by its id: `kind` is the op kind (`ADD_VERIFIER`, ...), `payload` the hash of its arguments. Unknown ids read as zeros. */
+  async pendingOp(opId: string): Promise<PendingOp> {
+    const [kind, payload, proposedAt, validAfter, expiresAt, executed, cancelled] = await this.call('get_pending_op', [toHex(opId)]);
+    return {
+      kind: BigInt(kind!) === 0n ? '' : shortString.decodeShortString(kind!),
+      payload: toHex(payload!),
+      proposedAt: Number(BigInt(proposedAt!)),
+      validAfter: Number(BigInt(validAfter!)),
+      expiresAt: Number(BigInt(expiresAt!)),
+      executed: BigInt(executed!) === 1n,
+      cancelled: BigInt(cancelled!) === 1n,
+    };
+  }
+
+  /**
+   * The live proposal to add `classHash` for `kind`, if one exists: proposals are numbered by the
+   * account's count, so the first `maxCount` ids are tried (`verifierOpId`). Returns the id and the
+   * op, or null when none is pending.
+   */
+  async verifierProposal(kind: string, classHash: string, maxCount = 24): Promise<{ opId: string; op: PendingOp } | null> {
+    const ids = Array.from({ length: maxCount }, (_, count) => verifierOpId(kind, classHash, count));
+    // Eight reads at a time: public nodes rate-limit `starknet_call`.
+    const ops: PendingOp[] = [];
+    for (let i = 0; i < ids.length; i += 8) ops.push(...(await Promise.all(ids.slice(i, i + 8).map((opId) => this.pendingOp(opId)))));
+    const now = Math.floor(Date.now() / 1000);
+    for (let i = ops.length - 1; i >= 0; i--) {
+      const op = ops[i]!;
+      if (op.kind === 'ADD_VERIFIER' && !op.executed && !op.cancelled && op.expiresAt > now) return { opId: ids[i]!, op };
+    }
+    return null;
   }
 
   /** The verifier class registered for `kind`; 0 when the kind is not accepted. */

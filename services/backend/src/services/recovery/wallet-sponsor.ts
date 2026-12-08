@@ -29,6 +29,7 @@ const VALID = BigInt(shortString.encodeShortString('VALID'));
 const selectors = Object.fromEntries([
   'add_or_update_session_key', 'add_or_update_scoped_session_key', 'set_spending_policy',
   'remove_spending_policy', 'revoke_session_key', 'revoke_all_sessions', 'add_owner', 'add_owner_of_kind', 'remove_owner',
+  'propose_verifier_class', 'execute_verifier_class', 'cancel_registry_op',
 ].map(name => [hash.getSelectorFromName(name), name]));
 // Mirrors `is_blocked_selector` in contracts/src/session/interface.cairo.
 const blockedScope = new Set([
@@ -51,7 +52,10 @@ function validateManagementCall(account: bigint, selector: string, calldata: str
   if (!name) bad();
   const data = calldata.map(BigInt);
   if (name === 'revoke_all_sessions') { if (data.length) bad(); return; }
-  if (name === 'revoke_session_key' || name === 'remove_owner') { if (data.length !== 1 || !data[0]) bad(); return; }
+  if (name === 'revoke_session_key' || name === 'remove_owner' || name === 'cancel_registry_op') { if (data.length !== 1 || !data[0]) bad(); return; }
+  // The verifier registry: a kind tag and a class hash, plus the op id for the execution.
+  if (name === 'propose_verifier_class') { if (data.length !== 2 || !data[0] || !data[1] || data[1]! >= CONTRACT_BOUND) bad(); return; }
+  if (name === 'execute_verifier_class') { if (data.length !== 3 || !data[0] || !data[1] || !data[2] || data[2]! >= CONTRACT_BOUND) bad(); return; }
   if (name === 'add_owner') { if (data.length !== 4 || !data[0] || data[1] !== 2n || !data[2] || !data[3]) bad(); return; }
   if (name === 'add_owner_of_kind') {
     // kind, pubkey span, acceptance span: as many felts as the spans say, a kind and a key that are not zero.
