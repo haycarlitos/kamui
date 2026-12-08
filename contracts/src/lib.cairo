@@ -7,7 +7,10 @@ pub mod owners;
 pub mod pending_ops;
 pub mod signer {
     pub mod classes;
+    pub mod eip191_secp256k1;
+    pub mod eip712_secp256k1;
     pub mod interface;
+    pub mod secp256k1;
     pub mod snip12;
     pub mod stark;
     pub mod stark_snip12;
