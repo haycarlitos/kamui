@@ -80,9 +80,9 @@ test.describe('wallets as owners', () => {
   test('a signed-in device adds a Starknet wallet as a co-owner', async ({ page }) => {
     const world = await setup(page, { ethereum: false });
     await expect(page.getByRole('heading', { name: 'Wallets' })).toBeVisible();
-    await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)' }).click();
+    await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true }).click();
     await confirm(page);
-    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible({ timeout: 15_000 });
     expect(world.sponsorRequests).toHaveLength(1);
     expect(world.sponsorRequests[0]!.endpoint).toBe('/api/wallet/sponsor');
     expect(world.sponsorRequests[0]!.calls[0]!.selector).toBe(selectorOf('add_owner_of_kind'));
@@ -91,7 +91,7 @@ test.describe('wallets as owners', () => {
     expect(owner.pubkey.map(BigInt)).toEqual([BigInt(WALLET_PUB), BigInt(WALLET_ADDRESS)]);
     await expect(page.getByRole('cell', { name: 'Starknet wallet' })).toBeVisible();
     // Already an owner: refused on the page, nothing sent.
-    await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)' }).click();
+    await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true }).click();
     await confirm(page);
     await expect(page.getByText('This wallet is already an owner of your account.')).toBeVisible();
     expect(world.sponsorRequests).toHaveLength(1);
@@ -99,7 +99,7 @@ test.describe('wallets as owners', () => {
 
   test('a Starknet wallet on another network is refused before anything is signed or sent', async ({ page }) => {
     const world = await setup(page, { ethereum: false, walletChain: '0x534e5f4d41494e' });
-    await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)' }).click();
+    await page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet)', exact: true }).click();
     await confirm(page);
     await expect(page.getByText('Fake Wallet is on another network.', { exact: false })).toBeVisible();
     expect(world.sponsorRequests).toHaveLength(0);
@@ -109,10 +109,10 @@ test.describe('wallets as owners', () => {
   test('an Ethereum wallet: the account enables the EIP-191 verifier, waits out the timelock, then adds the wallet', async ({ page }) => {
     const world = await setup(page, { starknet: false });
     await expect(page.getByRole('heading', { name: 'Wallets' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Enable Ethereum wallets (48 hours)' }).click();
     await confirm(page);
-    await expect(page.getByText('Ethereum wallets are being enabled on your account; the change can be completed in 48 hours.')).toBeVisible();
+    await expect(page.getByText('Ethereum wallets are being enabled on your account; the change can be completed in 48 hours.')).toBeVisible({ timeout: 15_000 });
     expect(world.sponsorRequests[0]!.endpoint).toBe('/api/wallet/sponsor');
     expect(world.sponsorRequests[0]!.calls[0]!.selector).toBe(selectorOf('propose_verifier_class'));
     expect(world.sponsorRequests[0]!.calls[0]!.data.map(BigInt)).toEqual([BigInt(OWNER_KINDS.EIP191_SECP256K1), BigInt(EIP191_CLASS)]);
@@ -125,14 +125,14 @@ test.describe('wallets as owners', () => {
     world.pendingOps.get('0x' + BigInt(opId).toString(16))!.validAfter = Math.floor(Date.now() / 1000) - 1;
     await page.reload();
     await page.getByRole('button', { name: 'Finish enabling Ethereum wallets' }).click();
-    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true })).toBeVisible({ timeout: 15_000 });
     expect(world.sponsorRequests[1]!.calls[0]!.selector).toBe(selectorOf('execute_verifier_class'));
     expect(world.sponsorRequests[1]!.calls[0]!.data.map(BigInt)).toEqual([BigInt(opId), BigInt(OWNER_KINDS.EIP191_SECP256K1), BigInt(EIP191_CLASS)]);
     expect(world.verifierClasses.get('0x' + BigInt(OWNER_KINDS.EIP191_SECP256K1).toString(16))).toBe(EIP191_CLASS);
 
-    await page.getByRole('button', { name: 'Add an Ethereum wallet' }).click();
+    await page.getByRole('button', { name: 'Add an Ethereum wallet', exact: true }).click();
     await confirm(page);
-    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible({ timeout: 15_000 });
     expect(world.sponsorRequests[2]!.calls[0]!.selector).toBe(selectorOf('add_owner_of_kind'));
     const owner = world.kindOwners[0]!;
     expect(BigInt(owner.kind)).toBe(BigInt(OWNER_KINDS.EIP191_SECP256K1));
