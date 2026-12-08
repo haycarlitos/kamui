@@ -16,8 +16,11 @@
 //   owners            STARK tx; add a passkey owner, passkey self-paid and sponsored tx; add a
 //                     Starknet wallet owner, wallet tx; passkey approves a session; session txs
 //   guardians-propose propose two guardians (a STARK key and the passkey) and threshold 2
-//   guardians-execute 48 hours later: execute the three proposals
-//   recovery-start    initiate a recovery with both approvals (new device key)
+//   guardians-execute 48 hours later: execute the two guardian proposals and propose threshold 2
+//   threshold-execute 48 hours later: execute threshold 2 of 2 (a change of the guardian set or
+//                     the threshold cancels a recovery in flight, so this comes first)
+//   recovery-start    initiate a recovery with both approvals (new device key); refused unless
+//                     the threshold is already 2
 //   recovery-cancel   the owner cancels it (the veto)
 //   recovery-restart  12 hours later: initiate again
 //   recovery-finalize 7 days later: finalize; the new key signs a transaction
@@ -158,8 +161,10 @@ async function record(label: string, txHash: string, account?: string) {
   if (account) {
     try {
       const trace = (await provider.getTransactionTrace(txHash)) as any;
-      const diffs: { address: string; storage_entries: unknown[] }[] = trace.state_diff?.storage_diffs ?? [];
-      writes = diffs.filter((d) => BigInt(d.address) === BigInt(account)).reduce((n, d) => n + d.storage_entries.length, 0);
+      // Only an explicit array is a measurement; a trace without storage_diffs is "not
+      // available", never zero writes.
+      const diffs = trace?.state_diff?.storage_diffs;
+      if (Array.isArray(diffs)) writes = (diffs as { address: string; storage_entries: unknown[] }[]).filter((d) => BigInt(d.address) === BigInt(account)).reduce((n, d) => n + d.storage_entries.length, 0);
     } catch { /* some providers do not serve traces */ }
   }
   const row = { phase, label, tx: txHash, writes, l2Gas: String(receipt.execution_resources?.l2_gas ?? ''), feeStrk: (Number(BigInt(receipt.actual_fee.amount)) / 1e18).toFixed(6), at: new Date().toISOString() };
@@ -337,6 +342,11 @@ switch (phase) {
   }
   case 'recovery-start':
   case 'recovery-restart': {
+    // The evidence must show a recovery under the final threshold: executing the threshold
+    // afterwards would cancel it (this happened on 6 December; the restart of 8 December is the
+    // one that counts).
+    const [threshold] = await view('get_guardian_threshold');
+    if (BigInt(threshold) !== 2n) throw new Error(`threshold is ${BigInt(threshold)}; run threshold-execute first`);
     const newKey = ec.starkCurve.getStarkKey(NEW_DEVICE_KEY);
     const expiresAt = Math.floor(Date.now() / 1000) + 3600;
     const [h] = await view('guardian_recovery_hash', [KIND_STARK, '1', newKey, felt(expiresAt)]);
@@ -372,6 +382,8 @@ const lines = [
   state.account ? `Account under test: \`${state.account}\` (DevAccount: the production owner set, sessions, spending policies, registry and guardians, bootstrapped with a plain key because a KamuiAccount needs a login proof, a pepper service and a mainnet JwkRegistry to get its first owner).` : '',
   '',
   '## Transactions',
+  '',
+  'Account writes are the storage entries of the account in the transaction trace. A blank cell means the provider served no state diff for that transaction, not zero writes (`refresh-writes` re-reads them through a provider that does).',
   '',
   '| Phase | What | Tx | Account writes | L2 gas | Fee (STRK) |',
   '|---|---|---|---:|---:|---:|',

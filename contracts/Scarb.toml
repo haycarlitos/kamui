@@ -14,6 +14,15 @@ openzeppelin_access = "4.0.1"
 alexandria_encoding = "0.10.0"
 garaga = "1.1.0"
 
+# The JwkRegistry the account class trusts is pinned per network (src/social/component.cairo), so
+# each network has its own account class hash. `scarb build` is the mainnet class;
+# `scarb build --no-default-features --features sepolia` the Sepolia one. Enabling both fails to
+# compile, which is the point.
+[features]
+default = ["mainnet"]
+mainnet = []
+sepolia = []
+
 [dev-dependencies]
 snforge_std = "0.64.0"
 assert_macros = "2.22.0"
