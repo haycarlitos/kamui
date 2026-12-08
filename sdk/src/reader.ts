@@ -111,14 +111,21 @@ export class KamuiReader {
    * op, or null when none is pending.
    */
   async verifierProposal(kind: string, classHash: string, maxCount = 24): Promise<{ opId: string; op: PendingOp } | null> {
-    const ids = Array.from({ length: maxCount }, (_, count) => verifierOpId(kind, classHash, count));
+    return this.liveOp(Array.from({ length: maxCount }, (_, count) => verifierOpId(kind, classHash, count)), 'ADD_VERIFIER');
+  }
+
+  /**
+   * The newest live proposal (not executed, cancelled or expired) among candidate ids, which are
+   * the ids of one change under successive proposal counts (`verifierOpId`, `guardianOpId`).
+   */
+  async liveOp(ids: readonly string[], opKind: string): Promise<{ opId: string; op: PendingOp } | null> {
     // Eight reads at a time: public nodes rate-limit `starknet_call`.
     const ops: PendingOp[] = [];
     for (let i = 0; i < ids.length; i += 8) ops.push(...(await Promise.all(ids.slice(i, i + 8).map((opId) => this.pendingOp(opId)))));
     const now = Math.floor(Date.now() / 1000);
     for (let i = ops.length - 1; i >= 0; i--) {
       const op = ops[i]!;
-      if (op.kind === 'ADD_VERIFIER' && !op.executed && !op.cancelled && op.expiresAt > now) return { opId: ids[i]!, op };
+      if (op.kind === opKind && !op.executed && !op.cancelled && op.expiresAt > now) return { opId: ids[i]!, op };
     }
     return null;
   }

@@ -7,7 +7,7 @@ import { installProverFake } from './prover-fake';
 import type { BrowserContext, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { OWNER_ENVELOPE_TAG, OWNER_KINDS, VERIFIER_TIMELOCK_SECONDS, accountAddressFromLogin, ownerKey, registryMessageHash, verifierOpId, type RegistryAction } from '../../sdk/src';
+import { OWNER_ENVELOPE_TAG, OWNER_KINDS, VERIFIER_TIMELOCK_SECONDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, registryMessageHash, verifierOpId, type RegistryAction } from '../../sdk/src';
 
 export const KEYCHAIN = 'http://localhost:5183';
 export const RPC = 'http://localhost:5184';
@@ -85,12 +85,17 @@ export type World = {
   walletContracts: Map<bigint, string>;
   /** Proposals made while this is set are executable at once, as if 48 hours had passed. */
   timelockElapsed?: boolean;
+  /** Guardians by id, the threshold, the recovery nonce and the recovery in flight. */
+  guardians: { kind: string; pubkey: string[]; weight: number }[];
+  guardianThreshold: number;
+  recoveryNonce: number;
+  pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; active: boolean };
 };
 
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean };
 
 export function newWorld(): World {
-  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], verifierClasses: new Map(), pendingOps: new Map(), proposalCount: 0, walletContracts: new Map() };
+  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], verifierClasses: new Map(), pendingOps: new Map(), proposalCount: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0 };
 }
 
 function ownersChanged(world: World) {
@@ -212,6 +217,22 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
       const seeded = [OWNER_KINDS.STARK, OWNER_KINDS.WEBAUTHN_P256, OWNER_KINDS.STARK_SNIP12].some((k) => same(k, kind));
       return [seeded ? '0x40e71e4c847683ac7cc83c4d102b1406f323d1556db5bf2a2c84bb0d03b192b' : world.verifierClasses.get(kind) ?? '0x0'];
     }
+    case selector('get_guardian_count'):
+      return [hex(world.guardians.length)];
+    case selector('get_guardian'): {
+      const g = world.guardians[Number(BigInt(calldata[0]!))];
+      return g ? [g.kind, hex(g.pubkey.length), ...g.pubkey, hex(g.weight)] : ['0x0', '0x0', '0x0'];
+    }
+    case selector('get_guardian_threshold'):
+      return [hex(world.guardianThreshold)];
+    case selector('get_guardians_version'):
+      return ['0x1'];
+    case selector('get_recovery_nonce'):
+      return [hex(world.recoveryNonce)];
+    case selector('get_pending_guardian_recovery'): {
+      const r = world.pendingRecovery;
+      return r && r.active ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+    }
     case selector('get_pending_op'): {
       const op = world.pendingOps.get(hex(BigInt(calldata[0]!)));
       if (!op) return ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
@@ -325,6 +346,37 @@ function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
       world.owners = world.owners.filter((o) => !same(o, call.data[0]!));
       world.kindOwners = world.kindOwners.filter((o) => !same(ownerKey(o.kind, o.pubkey), call.data[0]!));
       ownersChanged(world);
+    } else if (call.selector === selector('propose_add_guardian')) {
+      const [kind, length] = [hex(BigInt(call.data[0]!)), Number(BigInt(call.data[1]!))];
+      const pubkey = call.data.slice(2, 2 + length).map((f) => hex(BigInt(f)));
+      const weight = Number(BigInt(call.data[2 + length]!));
+      propose(world, hex(BigInt(guardianOpId({ add: { kind, pubkey, weight } }, world.proposalCount))), 'ADD_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('add'), ownerCommitment(kind, pubkey), hex(weight)]));
+    } else if (call.selector === selector('execute_add_guardian')) {
+      const [kind, length] = [hex(BigInt(call.data[1]!)), Number(BigInt(call.data[2]!))];
+      const pubkey = call.data.slice(3, 3 + length).map((f) => hex(BigInt(f)));
+      executeOp(world, hex(BigInt(call.data[0]!)));
+      world.guardians.push({ kind, pubkey, weight: Number(BigInt(call.data[3 + length]!)) });
+      if (world.guardianThreshold === 0) world.guardianThreshold = 1;
+      if (world.pendingRecovery) world.pendingRecovery.active = false;
+    } else if (call.selector === selector('propose_remove_guardian')) {
+      const id = Number(BigInt(call.data[0]!));
+      const g = world.guardians[id]!;
+      propose(world, hex(BigInt(guardianOpId({ remove: { guardianId: id, kind: g.kind, pubkey: g.pubkey } }, world.proposalCount))), 'REMOVE_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('remove'), hex(id), ownerCommitment(g.kind, g.pubkey)]));
+    } else if (call.selector === selector('execute_remove_guardian')) {
+      executeOp(world, hex(BigInt(call.data[0]!)));
+      world.guardians.splice(Number(BigInt(call.data[1]!)), 1);
+      world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.length);
+    } else if (call.selector === selector('propose_guardian_threshold')) {
+      const t = Number(BigInt(call.data[0]!));
+      propose(world, hex(BigInt(guardianOpId({ threshold: t }, world.proposalCount))), 'GUARDIAN_THRESHOLD', hash.computePoseidonHashOnElements([shortStringFelt('threshold'), hex(t)]));
+    } else if (call.selector === selector('execute_guardian_threshold')) {
+      executeOp(world, hex(BigInt(call.data[0]!)));
+      world.guardianThreshold = Number(BigInt(call.data[1]!));
+      if (world.pendingRecovery) world.pendingRecovery.active = false;
+    } else if (call.selector === selector('cancel_guardian_recovery')) {
+      if (!world.pendingRecovery?.active) throw new Error('cancel_guardian_recovery: nothing pending');
+      world.pendingRecovery.active = false;
+      world.recoveryNonce += 1;
     } else if (call.selector === selector('propose_verifier_class')) {
       // The account's registry: id from the kind, the class and the proposal count; 48 h timelock.
       const [kind, classHash] = [hex(BigInt(call.data[0]!)), hex(BigInt(call.data[1]!))];
@@ -353,6 +405,19 @@ function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
       ownersChanged(world);
     }
   }
+}
+
+/** Records a timelocked proposal the way the account's PendingOps does, 48 h unless the world says the timelock has elapsed. */
+function propose(world: World, opId: string, kind: string, payload: string) {
+  world.proposalCount++;
+  const now = Math.floor(Date.now() / 1000);
+  const validAfter = world.timelockElapsed ? now - 1 : now + VERIFIER_TIMELOCK_SECONDS;
+  world.pendingOps.set(opId, { kind: hex(BigInt(shortStringFelt(kind))), payload: hex(BigInt(payload)), proposedAt: now, validAfter, expiresAt: validAfter + 14 * 86400, executed: false, cancelled: false });
+}
+function executeOp(world: World, opId: string) {
+  const op = world.pendingOps.get(opId);
+  if (!op || op.executed || op.cancelled || op.validAfter > Math.floor(Date.now() / 1000)) throw new Error('execute: not executable');
+  op.executed = true;
 }
 
 const cors = { 'access-control-allow-origin': KEYCHAIN, 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST, OPTIONS' };

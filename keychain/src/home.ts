@@ -25,6 +25,7 @@ import { forget, loadKnownPasskeys, loadUnrecordedSessions, saveKnownPasskeys, s
 import { config, provider } from './context';
 import { isSameOwner, rpId, type Signing } from './owner';
 import { TIMELOCK_HOURS, eip191Status, ethereumProvider, ethereumWalletAcceptance, executeEip191Call, inWords, proposeEip191Call, starknetWalletAcceptance, starknetWallets } from './wallets';
+import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian } from './guardians';
 import { REGISTRY_TIMEOUT_MS, loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { ask, button, code, el, sameFelt, short, show, status, table, within } from './ui';
@@ -230,6 +231,92 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
   return nodes;
 }
 
+/** The "Guardians" part of the account page. */
+async function guardiansSection(signing: Signing, record: AccountRecord, reader: KamuiReader, resume: Resume): Promise<Node[]> {
+  const nodes: Node[] = [el('h2', 'Guardians')];
+  const wallets = await starknetWallets();
+  // Candidates this browser can name without a signature: the Starknet wallet extensions.
+  const candidates: { kind: string; pubkey: string[]; label: string }[] = [];
+  for (const wallet of wallets) {
+    try { candidates.push(await starknetWalletGuardian(wallet, record.chainId)); } catch { /* not usable as a guardian here */ }
+  }
+  const state = await readGuardians(reader, record.account, candidates);
+  const send = async (calls: Call[]) => {
+    await sendAsOwner(signing, record, calls);
+    status('');
+    await showHome(signing, record, resume);
+  };
+
+  if (state.recovery.active) {
+    nodes.push(
+      el('p', `Your guardians started a recovery of this account onto a new ${ownerKindName(state.recovery.newKind)}. It ${recoveryWords(state.recovery)}. If this is not you, cancel it: the new owner is then never added and every approval becomes worthless.`, 'warn'),
+      button('Cancel this recovery', async () => {
+        if (!(await ask('Cancel the recovery your guardians started? They can start another one after twelve hours.', 'Yes, cancel it'))) return false;
+        status('Cancelling the recovery…');
+        await send([guardianCalls.veto(record.account)]);
+      }, true),
+    );
+  }
+
+  nodes.push(el('p', `Guardians can recover this account together if you lose every owner: when enough of them approve, a new owner is added after ${RECOVERY_DAYS} days, unless you cancel. A guardian never signs for your account. Adding one takes 48 hours.`, 'note'));
+  if (state.guardians.length) {
+    nodes.push(
+      table(['', 'Key', ''], state.guardians.map((g) => [ownerKindName(g.kind), code(short(ownerKey(g.kind, g.pubkey))), button('Remove', async () => {
+        if (!(await ask(`Remove this ${ownerKindName(g.kind)} as a guardian? The removal takes 24 hours.`, 'Yes, remove it'))) return false;
+        status('Proposing the removal…');
+        await send([guardianCalls.proposeRemove(record.account, g.id)]);
+      })])),
+      el('p', `${state.threshold} of ${state.guardians.length} guardian${state.guardians.length === 1 ? '' : 's'} must approve a recovery.`, 'note'),
+    );
+    for (let t = 1; t <= state.guardians.length; t++) {
+      if (t === state.threshold || state.pending.some((p) => p.kind === 'threshold')) continue;
+      nodes.push(button(`Require ${t} of ${state.guardians.length}`, async () => {
+        if (!(await ask(`Require ${t} of ${state.guardians.length} guardians to approve a recovery? The change takes 48 hours and cancels any recovery in flight.`, 'Yes, change it'))) return false;
+        status('Proposing the threshold…');
+        await send([guardianCalls.proposeThreshold(record.account, t)]);
+      }));
+    }
+  } else {
+    nodes.push(el('p', 'Your account has no guardians.', 'note'));
+  }
+
+  for (const p of state.pending) {
+    const what = p.kind === 'add' ? `Adding ${p.label} as a guardian` : p.kind === 'remove' ? `Removing ${p.label}` : `Requiring ${p.label}`;
+    nodes.push(
+      p.ready
+        ? button(`Finish: ${what.toLowerCase()}`, async () => {
+            status('Completing the change…');
+            await send([p.execute]);
+          })
+        : el('p', `${what} is proposed; it can be completed ${inWords(p.op.validAfter)}.`, 'note'),
+    );
+  }
+
+  if (state.guardians.length < MAX_GUARDIANS) {
+    for (const c of candidates) {
+      if (state.pending.some((p) => p.kind === 'add' && p.label === c.label)) continue;
+      if (state.guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(c.kind, c.pubkey)))) continue;
+      nodes.push(button(`Add ${c.label} as a guardian`, async () => {
+        if (!(await ask(`Add ${c.label} as a guardian? It will be able to recover your account together with the other guardians, after 48 hours. It does not sign for your account.`, 'Yes, add it'))) return false;
+        status('Proposing the guardian…');
+        await send([guardianCalls.proposeAdd(record.account, c)]);
+      }));
+    }
+    if (ethereumProvider() && (await eip191Status(reader)).state === 'accepted') {
+      nodes.push(button('Add an Ethereum wallet as a guardian', async () => {
+        if (!(await ask('Add your Ethereum wallet as a guardian? It signs one message now so its key is known, and can then recover your account together with the other guardians, after 48 hours.', 'Yes, add it'))) return false;
+        status('The Ethereum wallet reveals its key…');
+        const c = await ethereumWalletGuardian(record.account);
+        if (!c) throw new Error('No Ethereum wallet was found.');
+        if (state.guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(c.kind, c.pubkey)))) throw new Error('This wallet is already a guardian.');
+        status('Proposing the guardian…');
+        await send([guardianCalls.proposeAdd(record.account, c)]);
+      }));
+    }
+  }
+  return nodes;
+}
+
 /** The row label for an owner: what it is, and whether it is the one signing here. */
 function ownerLabel(owner: OwnerRecord, signing: Signing): string {
   const mine = isSameOwner(signing.owner, owner.kind, owner.pubkey);
@@ -300,6 +387,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     }
   }
   nodes.push(...(await walletsSection(signing, record, reader, owners, anchor, resume)));
+  nodes.push(...(await guardiansSection(signing, record, reader, resume)));
   nodes.push(...(await sessionsSection(signing, record, reader, resume)));
 
   nodes.push(el('h2', 'Recovery file'));
