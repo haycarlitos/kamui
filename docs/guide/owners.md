@@ -11,8 +11,14 @@ Most apps never touch owners: they hold a session key and let the keychain deal 
 | `STARK` | A device key: the Stark key the keychain made in the browser at sign-in, or a key a recovery produced | `[pubkey]` | `[r, s]` on the Stark curve |
 | `WEBAUTHN_P256` | A passkey: a P-256 key in a platform authenticator or password manager | `[x_low, x_high, y_low, y_high]` | A WebAuthn assertion: authenticator data, client data and an ECDSA signature |
 | `STARK_SNIP12` | A Starknet wallet (Ready, Braavos) | `[stark_pubkey, wallet_address]` | `[r, s]` over the SNIP-12 `Approval` typed data |
+| `EIP191_SECP256K1` | An Ethereum wallet (MetaMask, Rabby, Coinbase Wallet) through `personal_sign` | `[x_low, x_high, y_low, y_high]` | `[r_low, r_high, s_low, s_high, y_parity]` over the EIP-191 digest of the hash |
+| `EIP712_SECP256K1` | An Ethereum wallet through `eth_signTypedData_v4` | the same point | the same five felts over the EIP-712 digest of `MessageHash(bytes32 hash)` under the Kamui domain |
+| `SECP256K1` | A raw secp256k1 signer (a server key, a hardware module) | the same point | the same five felts over the hash itself |
+| `P256` | A raw P-256 signer (a PIV card, a secure element without WebAuthn) | `[x_low, x_high, y_low, y_high]` | `[r_low, r_high, s_low, s_high]` over the hash |
+| `ED25519` | A Solana wallet (Phantom, Solflare) through `signMessage` | `[key_low, key_high]` | `R`, `s`, the 64 hex characters of the hash and the verifier's hints |
+| `JWT_ES256`, `JWT_ES256_APPLE_SUB` | An Apple ID token whose `nonce` is the hash | the token's P-256 key, plus a hash of `sub` for the second | the token's header, payload and signature |
 
-The verifier for each kind is a separate class the account calls; `KamuiReader.verifierClass(kind)` returns it, `0` for a kind the account does not accept. `OWNER_KINDS` holds the three short strings and `ownerKindName(kind)` the words an approval screen uses: "device key", "passkey", "Starknet wallet".
+The verifier for each kind is a separate class the account calls; `KamuiReader.verifierClass(kind)` returns it, `0` for a kind the account does not accept. The first three kinds are seeded when the account is deployed. The others enter an account through a timelocked proposal by the account itself: `proposeVerifierClassCall(account, kind, classHash)`, then 48 hours (`VERIFIER_TIMELOCK_SECONDS`), then `executeVerifierClassCall` with the op id the proposal's `OpProposed` event carried (`proposedOps(account, receipt)`). `OWNER_KINDS` holds the ten short strings and `ownerKindName(kind)` the words an approval screen uses: "device key", "passkey", "Starknet wallet", "Ethereum wallet", "Solana wallet", "P-256 key", "Apple ID".
 
 ## The envelope
 
@@ -63,6 +69,14 @@ A Starknet wallet becomes an owner with the pair `[stark_pubkey, wallet_address]
 <<< @/snippets/owners/wallet.ts
 
 The wallet's answer is normalised to one `[r, s]` from the registered key: a bare `[r, s]`, or the `[1, 0, pubkey, r, s]` a single-signer Argent or Ready account returns. Anything else is refused, which means a wallet with a guardian or a second signer cannot be an owner today. The selected account is compared with the registered address before and after signing when `selectedAddress` is given. Two things to tell your users: the wallet shows only the domain, the Kamui account and a hash, so the owner approves an opaque value; and the wallet must be on the Kamui account's network.
+
+## Ethereum wallets as owners
+
+An Ethereum wallet owns an account with its uncompressed secp256k1 point. The wallet never shows that point to a page, so `evmOwnerSigner` learns it from the first signature the wallet makes: sign the ownership acceptance with `signNewOwnerWith`, and `pubkey` is ready for `addOwnerOfKindCall`. Every later signature is checked to recover the same key and the address the signer was created for; a wallet with another account selected is refused.
+
+<<< @/snippets/owners/evm.ts
+
+Two kinds, chosen by `envelope`. `personal_sign` (the default, kind `EIP191_SECP256K1`) hashes our 32-byte hash behind the `\x19Ethereum Signed Message:\n32` prefix, and the wallet shows that hash as hex: the owner approves an opaque value, as with a Starknet wallet. `typed_data` (kind `EIP712_SECP256K1`) sends `eth_signTypedData_v4` with the domain `{ name: 'Kamui', version: '1', chainId, salt }` where `chainId` is the Starknet chain id as a `uint256` and `salt` the Kamui account, and the struct `MessageHash(bytes32 hash)`; the wallet shows those fields by name. MetaMask refuses a `chainId` that is not the EVM chain it is connected to, so the typed data kind is for wallets that do not enforce that. Both verifiers recompute the digest on chain from the hash the account passes them, recover the point from `[r, s, y_parity]` and compare it with the stored one; `s` is folded to low form by `parseEvmSignature` before it leaves the page.
 
 ## Adding and removing owners
 

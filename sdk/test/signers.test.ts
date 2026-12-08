@@ -429,3 +429,178 @@ describe('signers', () => {
     await expect(signer.sign(full.hash)).rejects.toThrow(/another account/);
   });
 });
+
+describe('Ethereum wallets', async () => {
+  const { secp256k1 } = await import('@noble/curves/secp256k1');
+  const { keccak_256 } = await import('@noble/hashes/sha3');
+  const {
+    EVM_KINDS,
+    SECP256K1_ORDER,
+    bytesToBigInt,
+    eip191Digest,
+    eip712Digest,
+    evmAddressOf,
+    evmOwnerSigner,
+    evmPubkeyFelts,
+    evmPublicKeyFromFelts,
+    evmSignatureFelts,
+    evmTypedData,
+    parseEvmSignature,
+    placeholderPayload,
+    recoverEvmPublicKey,
+    verifyEvmSignature,
+  } = await import('../src');
+  const HASH = '0x5bcd634c3f6a0c4b2e8d1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c';
+  const priv = hexToBytes('0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318');
+  const pub = secp256k1.getPublicKey(priv, false);
+  const key = { x: bytesToBigInt(pub.subarray(1, 33)), y: bytesToBigInt(pub.subarray(33, 65)) };
+  const address = '0x' + Buffer.from(keccak_256(pub.subarray(1)).subarray(12)).toString('hex');
+  const walletSign = (digest: Uint8Array, k = priv) => {
+    const sig = secp256k1.sign(digest, k, { lowS: true });
+    const bytes = new Uint8Array(65);
+    bytes.set(sig.toCompactRawBytes(), 0);
+    bytes[64] = 27 + sig.recovery!;
+    return '0x' + Buffer.from(bytes).toString('hex');
+  };
+  const be = (v: bigint) => hexToBytes('0x' + v.toString(16).padStart(64, '0'));
+
+  test('the address is the last 20 bytes of keccak(x || y)', () => {
+    expect(evmAddressOf(key)).toBe(address);
+    expect(evmPublicKeyFromFelts(evmPubkeyFelts(key))).toEqual(key);
+    expect(evmPubkeyFelts(key)).toHaveLength(4);
+  });
+
+  test('a 65-byte signature parses, folds to low s and refuses bad shapes', () => {
+    const digest = eip191Digest(HASH);
+    const hex = walletSign(digest);
+    const sig = parseEvmSignature(hex);
+    expect(sig.s <= SECP256K1_ORDER >> 1n).toBe(true);
+    expect(verifyEvmSignature(digest, sig, key)).toBe(true);
+    // The same signature with s replaced by n - s and the parity flipped is the high form.
+    const high = new Uint8Array(hexToBytes(hex));
+    high.set(be(SECP256K1_ORDER - sig.s), 32);
+    high[64] = 27 + (1 - sig.yParity);
+    expect(parseEvmSignature('0x' + Buffer.from(high).toString('hex'))).toEqual(sig);
+    // v given as 0 or 1 is accepted too.
+    const v01 = new Uint8Array(hexToBytes(hex));
+    v01[64] -= 27;
+    expect(parseEvmSignature('0x' + Buffer.from(v01).toString('hex'))).toEqual(sig);
+    expect(() => parseEvmSignature(hex.slice(0, -2))).toThrow('65 bytes');
+    const badV = new Uint8Array(hexToBytes(hex));
+    badV[64] = 5;
+    expect(() => parseEvmSignature('0x' + Buffer.from(badV).toString('hex'))).toThrow('recovery byte');
+    const zeroR = new Uint8Array(hexToBytes(hex));
+    zeroR.fill(0, 0, 32);
+    expect(() => parseEvmSignature('0x' + Buffer.from(zeroR).toString('hex'))).toThrow('out of range');
+    expect(evmSignatureFelts(sig)).toHaveLength(5);
+    expect(evmSignatureFelts(sig)[4]).toBe(sig.yParity === 1 ? '0x1' : '0x0');
+  });
+
+  test('the EIP-191 digest is keccak of the prefix and the 32-byte hash', () => {
+    const prefix = new TextEncoder().encode('\x19Ethereum Signed Message:\n32');
+    const expected = keccak_256(new Uint8Array([...prefix, ...be(BigInt(HASH))]));
+    expect(Buffer.from(eip191Digest(HASH)).toString('hex')).toBe(Buffer.from(expected).toString('hex'));
+  });
+
+  test('the EIP-712 digest follows the Kamui domain with chain id and salt', () => {
+    const account = ACCOUNT;
+    const chainId = '0x534e5f4d41494e';
+    const h = (s: string) => keccak_256(new TextEncoder().encode(s));
+    const cat = (...parts: Uint8Array[]) => new Uint8Array(parts.flatMap((p) => [...p]));
+    const domain = keccak_256(cat(h('EIP712Domain(string name,string version,uint256 chainId,bytes32 salt)'), h('Kamui'), h('1'), be(BigInt(chainId)), be(BigInt(account))));
+    const struct = keccak_256(cat(h('MessageHash(bytes32 hash)'), be(BigInt(HASH))));
+    const expected = keccak_256(cat(new Uint8Array([0x19, 0x01]), domain, struct));
+    expect(Buffer.from(eip712Digest(chainId, account, HASH)).toString('hex')).toBe(Buffer.from(expected).toString('hex'));
+    const typed = evmTypedData(chainId, account, HASH);
+    expect(typed.domain.name).toBe('Kamui');
+    expect(typed.domain.chainId).toBe(BigInt(chainId).toString());
+    expect(typed.domain.salt).toBe('0x' + BigInt(account).toString(16).padStart(64, '0'));
+    expect(typed.primaryType).toBe('MessageHash');
+  });
+
+  test('a signer learns the key from personal_sign, checks the address and refuses another key', async () => {
+    const calls: unknown[][] = [];
+    const provider = {
+      async request({ method, params }: { method: string; params?: unknown[] }) {
+        calls.push([method, ...(params ?? [])]);
+        if (method !== 'personal_sign') throw new Error(method);
+        return walletSign(eip191Digest(params![0] as string));
+      },
+    };
+    const signer = evmOwnerSigner({ provider, address: address.toUpperCase().replace('0X', '0x') });
+    expect(signer.kind).toBe(OWNER_KINDS.EIP191_SECP256K1);
+    expect(() => signer.pubkey).toThrow('not signed yet');
+    const payload = await signer.sign(HASH);
+    expect(payload).toHaveLength(5);
+    expect(calls[0]).toEqual(['personal_sign', '0x' + BigInt(HASH).toString(16).padStart(64, '0'), address]);
+    expect(signer.pubkey).toEqual(evmPubkeyFelts(key));
+    expect(signer.publicKey()).toEqual(key);
+    expect(verifyEvmSignature(eip191Digest(HASH), parseEvmSignature(walletSign(eip191Digest(HASH))), evmPublicKeyFromFelts(signer.pubkey))).toBe(true);
+
+    const other = secp256k1.utils.randomPrivateKey();
+    const impostor = evmOwnerSigner({
+      provider: { request: async ({ params }) => walletSign(eip191Digest(params![0] as string), other) },
+      address,
+    });
+    await expect(impostor.sign(HASH)).rejects.toThrow('not from the wallet address');
+    const pinned = evmOwnerSigner({ provider, address, publicKey: key });
+    expect(pinned.pubkey).toEqual(evmPubkeyFelts(key));
+    expect(() => evmOwnerSigner({ provider, address: '0x' + '11'.repeat(20), publicKey: key })).toThrow('not the address given');
+    expect(() => evmOwnerSigner({ provider, address: 'bob' })).toThrow('not an Ethereum address');
+  });
+
+  test('the typed data envelope signs the EIP-712 digest under the EIP712 kind', async () => {
+    const chainId = '0x534e5f4d41494e';
+    const provider = {
+      async request({ method, params }: { method: string; params?: unknown[] }) {
+        expect(method).toBe('eth_signTypedData_v4');
+        expect(params![0]).toBe(address);
+        const data = JSON.parse(params![1] as string);
+        expect(data.domain.name).toBe('Kamui');
+        return walletSign(eip712Digest(chainId, ACCOUNT, data.message.hash));
+      },
+    };
+    const signer = evmOwnerSigner({ provider, address, envelope: 'typed_data', chainId, account: ACCOUNT });
+    expect(signer.kind).toBe(OWNER_KINDS.EIP712_SECP256K1);
+    const payload = await signer.sign(HASH);
+    expect(verifyEvmSignature(eip712Digest(chainId, ACCOUNT, HASH), parseEvmSignature(walletSign(eip712Digest(chainId, ACCOUNT, HASH))), evmPublicKeyFromFelts(signer.pubkey))).toBe(true);
+    expect(payload[4]).toMatch(/^0x[01]$/);
+    expect(() => evmOwnerSigner({ provider, address, envelope: 'typed_data' })).toThrow('needs the chain id');
+  });
+
+  test('names, gas and placeholders cover the registry kinds', () => {
+    for (const kind of EVM_KINDS) expect(ownerKindName(kind)).toBe('Ethereum wallet');
+    expect(ownerKindName(OWNER_KINDS.ED25519)).toBe('Solana wallet');
+    expect(ownerKindName(OWNER_KINDS.JWT_ES256_APPLE_SUB)).toBe('Apple ID');
+    expect(ownerKindName(OWNER_KINDS.P256)).toBe('P-256 key');
+    for (const kind of Object.values(OWNER_KINDS)) expect(OWNER_VALIDATE_GAS[kind]).toBeGreaterThan(0n);
+    expect(placeholderPayload(OWNER_KINDS.EIP191_SECP256K1)).toHaveLength(5);
+    expect(placeholderPayload(OWNER_KINDS.P256)).toHaveLength(4);
+    expect(recoverEvmPublicKey(new Uint8Array(32), { r: 1n, s: 1n, yParity: 0 })).not.toBeUndefined();
+  });
+});
+
+describe('verifier registry calls', async () => {
+  const { VERIFIER_TIMELOCK_SECONDS, cancelRegistryOpCall, executeVerifierClassCall, proposeVerifierClassCall, proposedOps } = await import('../src');
+  const { hash, shortString } = await import('starknet');
+  test('build the account calls and read the proposal id from the receipt', () => {
+    const classHash = '0xabc';
+    expect(proposeVerifierClassCall(ACCOUNT, OWNER_KINDS.EIP191_SECP256K1, classHash)).toEqual({
+      contractAddress: ACCOUNT,
+      entrypoint: 'propose_verifier_class',
+      calldata: [OWNER_KINDS.EIP191_SECP256K1, classHash],
+    });
+    expect(executeVerifierClassCall(ACCOUNT, '0x77', OWNER_KINDS.EIP191_SECP256K1, classHash).calldata).toEqual(['0x77', OWNER_KINDS.EIP191_SECP256K1, classHash]);
+    expect(cancelRegistryOpCall(ACCOUNT, '0x77').entrypoint).toBe('cancel_registry_op');
+    expect(VERIFIER_TIMELOCK_SECONDS).toBe(172_800);
+    const receipt = {
+      events: [
+        { from_address: '0x999', keys: [hash.getSelectorFromName('OpProposed'), '0x1', shortString.encodeShortString('ADD_VERIFIER')], data: ['0x2', '0x3'] },
+        { from_address: ACCOUNT, keys: [hash.getSelectorFromName('OpExecuted'), '0x1'], data: [] },
+        { from_address: ACCOUNT, keys: [hash.getSelectorFromName('OpProposed'), '0x77', shortString.encodeShortString('ADD_VERIFIER')], data: ['0x5', '0x6a4f'] },
+      ],
+    };
+    expect(proposedOps(ACCOUNT, receipt)).toEqual([{ opId: '0x77', kind: 'ADD_VERIFIER', payload: '0x5', validAfter: 0x6a4f }]);
+    expect(proposedOps(ACCOUNT, {})).toEqual([]);
+  });
+});

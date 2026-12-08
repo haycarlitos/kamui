@@ -43,6 +43,8 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
+    "@noble/curves": ">=1.7.0",
+    "@noble/hashes": ">=1.6.0",
     "@starknet-io/get-starknet-core": ">=6.0.0",
     "@starknetfoundation/starknet-start-react": ">=2.0.0",
     "react": ">=19.0.0",
@@ -60,6 +62,8 @@
     }
   },
   "devDependencies": {
+    "@noble/curves": "~1.7.0",
+    "@noble/hashes": "~1.6.0",
     "@starknet-io/get-starknet-core": "6.1.0",
     "@starknet-io/get-starknet-modal": "6.1.0",
     "@starknet-io/get-starknet-wallet-standard": "6.1.1",
