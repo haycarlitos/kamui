@@ -1,0 +1,190 @@
+// Guardian recovery, from the device that wants back in: the user names the account, this
+// browser finds which of its guardians are here (a Starknet wallet extension, an Ethereum
+// wallet), they approve a recovery onto a fresh key made here, the backend relays the
+// initiation, and seven days later this device completes it and signs in with that key.
+// Approvals from guardians on other devices are not combined here yet: the guardians present
+// must reach the threshold on their own.
+import {
+  KamuiReader,
+  OWNER_KINDS,
+  evmOwnerSigner,
+  newKeyPair,
+  ownerKey,
+  ownerKindName,
+  readStarkPublicKey,
+  signGuardianApprovalWith,
+  walletOwnerSigner,
+  type GuardianApproval,
+  type GuardianRecord,
+  type OwnerSigner,
+} from '../../sdk/src';
+import type { TypedData } from 'starknet';
+import { config, provider } from './context';
+import { storedStarkOwner } from './owner';
+import { button, code, el, sameFelt, short, show, status } from './ui';
+import { clearPendingGuardianRecovery, loadPendingGuardianRecovery, saveLogin, savePendingGuardianRecovery, type PendingGuardianRecoveryRecord } from './vault';
+import { ethereumProvider, inWords, starknetWallets } from './wallets';
+
+type Resume = () => Promise<void>;
+type Present = { guardian: GuardianRecord; signer: OwnerSigner; label: string };
+const HEX = /^0x[0-9a-fA-F]{1,64}$/;
+
+async function relay(body: Record<string, unknown>): Promise<string> {
+  const res = await fetch(`${config.apiUrl}/recovery/guardian`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const answer = (await res.json().catch(() => ({}))) as { transaction_hash?: string; error?: string };
+  if (!res.ok || !answer.transaction_hash) throw new Error(`Kamui could not send the recovery (${answer.error ?? res.status}).`);
+  return answer.transaction_hash;
+}
+
+/** The guardians of `account` this browser can sign for. */
+async function presentGuardians(account: string, chainId: string, guardians: GuardianRecord[]): Promise<Present[]> {
+  const present: Present[] = [];
+  for (const wallet of await starknetWallets()) {
+    try {
+      const [address] = (await wallet.request({ type: 'wallet_requestAccounts' })) as string[];
+      if (!address || !sameFelt((await wallet.request({ type: 'wallet_requestChainId' })) as string, chainId)) continue;
+      const starkPublicKey = await readStarkPublicKey(provider, address);
+      if (!starkPublicKey) continue;
+      const guardian = guardians.find((g) => sameFelt(g.kind, OWNER_KINDS.STARK_SNIP12) && sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(OWNER_KINDS.STARK_SNIP12, [starkPublicKey, address])));
+      if (!guardian) continue;
+      present.push({
+        guardian,
+        label: `${wallet.name} (Starknet wallet)`,
+        signer: walletOwnerSigner({ account, chainId, starkPublicKey, walletAddress: address, signTypedData: (data: TypedData) => wallet.request({ type: 'wallet_signTypedData', params: data }) as Promise<string[]> }),
+      });
+    } catch { /* this wallet is not usable here */ }
+  }
+  const ethereum = ethereumProvider();
+  if (ethereum && guardians.some((g) => sameFelt(g.kind, OWNER_KINDS.EIP191_SECP256K1))) {
+    try {
+      const [address] = (await ethereum.request({ method: 'eth_requestAccounts' })) as string[];
+      if (address) {
+        const signer = evmOwnerSigner({ provider: ethereum, address });
+        // The key is only known from a signature: sign a statement bound to the account once.
+        await signer.sign(account);
+        const guardian = guardians.find((g) => sameFelt(g.kind, OWNER_KINDS.EIP191_SECP256K1) && sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(signer.kind, signer.pubkey)));
+        if (guardian) present.push({ guardian, label: 'Ethereum wallet', signer });
+      }
+    } catch { /* no Ethereum guardian here */ }
+  }
+  return present;
+}
+
+/** The sign-in page's "Recover with a guardian". */
+export async function showGuardianRecovery(resume: Resume): Promise<void> {
+  const record = await loadPendingGuardianRecovery();
+  if (record) return showRecoveryStatus(record, resume);
+  const input = el('input');
+  input.id = 'recover-account';
+  input.placeholder = '0x…';
+  const label = el('label', 'Account address');
+  label.htmlFor = input.id;
+  const result = el('div');
+  show(
+    el('h2', 'Recover with a guardian'),
+    el('p', 'If every owner of your account is gone, its guardians can give you a new one. Name the account; this browser then looks for its guardians here: a Starknet wallet extension or an Ethereum wallet. When enough of them approve, a new key made on this device becomes an owner after seven days, unless a remaining owner cancels.', 'note'),
+    label,
+    input,
+    button('Find the guardians', async (): Promise<false | void> => {
+      const account = input.value.trim();
+      if (!HEX.test(account) || BigInt(account) === 0n) throw new Error('That is not a Starknet address.');
+      status('Reading the account…');
+      let classHash: string;
+      try { classHash = await provider.getClassHashAt(account); } catch { throw new Error('No account is deployed at that address on this network.'); }
+      if (!sameFelt(classHash, config.classHash)) throw new Error('That account runs another version of Kamui and cannot be recovered here.');
+      const chainId = await provider.getChainId();
+      const reader = new KamuiReader(provider, account);
+      const [guardians, threshold, pending] = await Promise.all([reader.guardians(), reader.guardianThreshold(), reader.pendingGuardianRecovery()]);
+      status('');
+      result.replaceChildren();
+      if (pending.active) {
+        result.append(el('p', `A recovery of this account is already in flight; it ${pending.readyAt <= Math.floor(Date.now() / 1000) ? 'can be completed now' : `can be completed ${inWords(pending.readyAt)}`}. Only the device that started it holds the new key.`, 'warn'));
+        return false;
+      }
+      if (!guardians.length) {
+        result.append(el('p', 'This account has no guardians, so it cannot be recovered this way. Sign in with Google or Apple instead if the account was made that way.', 'warn'));
+        return false;
+      }
+      status('Looking for the guardians in this browser…');
+      const present = await presentGuardians(account, chainId, guardians);
+      status('');
+      const weight = present.reduce((n, p) => n + p.guardian.weight, 0);
+      result.append(
+        el('p', `${guardians.length} guardian${guardians.length === 1 ? '' : 's'}; ${threshold} must approve.`, 'note'),
+        ...guardians.map((g) => {
+          const here = present.find((p) => p.guardian.id === g.id);
+          return el('p', `Guardian ${g.id + 1}: ${ownerKindName(g.kind)} ${here ? `(${here.label}, in this browser)` : '(not in this browser)'}`);
+        }),
+      );
+      if (weight < threshold) {
+        result.append(el('p', `The guardians in this browser cannot approve on their own: ${threshold - weight} more approval${threshold - weight === 1 ? '' : 's'} would be needed from guardians on other devices, and Kamui does not combine approvals across devices yet. Open this page where the other guardians are.`, 'warn'));
+        return false;
+      }
+      result.append(
+        button('Approve and start the recovery', async () => {
+          status('Making a key for this device…');
+          const device = newKeyPair();
+          const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+          const recoveryHash = await reader.guardianRecoveryHash(OWNER_KINDS.STARK, [device.publicKey], expiresAt);
+          const approvals: GuardianApproval[] = [];
+          for (const p of present) {
+            status(`${p.label} approves…`);
+            approvals.push({ guardianId: p.guardian.id, signature: await signGuardianApprovalWith(p.signer, recoveryHash) });
+          }
+          status('Starting the recovery…');
+          const tx = await relay({ account, action: 'initiate', newKind: OWNER_KINDS.STARK, newPubkey: [device.publicKey], expiresAt, approvals });
+          await provider.waitForTransaction(tx);
+          const started = await reader.pendingGuardianRecovery();
+          if (!started.active) throw new Error('The recovery was sent but the account does not show it. Try again.');
+          const saved: PendingGuardianRecoveryRecord = { account, chainId, classHash, device, readyAt: started.readyAt };
+          await savePendingGuardianRecovery(saved);
+          status('');
+          await showRecoveryStatus(saved, resume);
+        }, true),
+      );
+      return false;
+    }, true),
+    result,
+    button('Back', () => resume()),
+  );
+}
+
+/** Where a recovery this device started stands, and the button that completes it. */
+export async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume: Resume): Promise<void> {
+  const reader = new KamuiReader(provider, record.account);
+  const nodes: Node[] = [el('h2', 'Recovery in progress'), el('p', `Account ${short(record.account)}, new key for this device ${short(record.device.publicKey)}.`, 'note')];
+  const [pending, alreadyOwner] = await Promise.all([reader.pendingGuardianRecovery(), reader.isOwner(record.device.publicKey)]);
+  const finish = async () => {
+    await saveLogin(storedStarkOwner(record.device), { account: record.account, chainId: record.chainId, classHash: record.classHash });
+    await clearPendingGuardianRecovery();
+    status('');
+    await resume();
+  };
+  if (alreadyOwner) {
+    nodes.push(el('p', 'The recovery is complete: this device\'s key is an owner of the account.'), button('Open the account', finish, true));
+  } else if (!pending.active) {
+    nodes.push(
+      el('p', 'This recovery is no longer in flight: an owner cancelled it, or it expired. The key made here was never added.', 'warn'),
+      button('Start over', async () => { await clearPendingGuardianRecovery(); await showGuardianRecovery(resume); }),
+    );
+  } else if (pending.readyAt > Math.floor(Date.now() / 1000)) {
+    nodes.push(
+      el('p', `The guardians approved. The recovery can be completed ${inWords(pending.readyAt)}; keep this browser's storage until then, the new key lives only here. A remaining owner of the account can still cancel it.`, 'note'),
+      button('Check again', () => showRecoveryStatus(record, resume)),
+    );
+  } else {
+    nodes.push(
+      el('p', 'The waiting time has passed. Completing the recovery adds this device\'s key as an owner and ends every session on the account.'),
+      button('Complete the recovery', async () => {
+        status('Completing the recovery…');
+        const tx = await relay({ account: record.account, action: 'finalize', newKind: OWNER_KINDS.STARK, newPubkey: [record.device.publicKey] });
+        await provider.waitForTransaction(tx);
+        if (!(await reader.isOwner(record.device.publicKey))) throw new Error('The recovery was sent but the account does not list the new key yet. Check again in a moment.');
+        await finish();
+      }, true),
+    );
+  }
+  nodes.push(button('Give up this recovery', async () => { await clearPendingGuardianRecovery(); await resume(); }));
+  show(...nodes);
+  void code;
+}

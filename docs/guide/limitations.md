@@ -25,6 +25,7 @@ Kamui is a **development preview**. Read this page before you plan a launch on i
 - **An Ethereum wallet owns an account through `personal_sign`.** The typed data kind exists, but MetaMask refuses a domain `chainId` that is not the EVM chain it is connected to, and the Starknet chain id never is. The wallet shows a hex hash, not what it means; see [Owners](/guide/owners#ethereum-wallets-as-owners).
 - **Solana wallets have a verifier class and no client signer yet.** The `ED25519` payload carries proof hints that take a dedicated library to compute in the browser; the SDK does not include it.
 - **A kind beyond the first three takes 48 hours to enter an account.** The account proposes the verifier class and executes it after the timelock; until then `verifierClass(kind)` is `0` and `add_owner_of_kind` for that kind fails.
+- **Guardian approvals are not combined across devices.** The keychain's recovery works when the guardians present in one browser reach the threshold on their own; a threshold that needs guardians on several devices has no flow yet. The device that starts a recovery must keep its browser storage for the seven days, since the new key lives only there. See [Guardians](/guide/guardians).
 - **No native SDKs** and no mobile support. See [Native](/native/overview).
 
 ### Sponsorship

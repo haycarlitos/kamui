@@ -7,7 +7,7 @@ import { installProverFake } from './prover-fake';
 import type { BrowserContext, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { OWNER_ENVELOPE_TAG, OWNER_KINDS, VERIFIER_TIMELOCK_SECONDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, registryMessageHash, verifierOpId, type RegistryAction } from '../../sdk/src';
+import { GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_ENVELOPE_TAG, OWNER_KINDS, VERIFIER_TIMELOCK_SECONDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, registryMessageHash, verifierOpId, type RegistryAction } from '../../sdk/src';
 
 export const KEYCHAIN = 'http://localhost:5183';
 export const RPC = 'http://localhost:5184';
@@ -89,13 +89,17 @@ export type World = {
   guardians: { kind: string; pubkey: string[]; weight: number }[];
   guardianThreshold: number;
   recoveryNonce: number;
-  pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; active: boolean };
+  pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
+  /** Every request to /api/recovery/guardian, accepted or not. */
+  guardianRecoveryRequests: any[];
+  /** A recovery started while this is set is finalizable at once, as if seven days had passed. */
+  recoveryDelayElapsed?: boolean;
 };
 
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean };
 
 export function newWorld(): World {
-  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], verifierClasses: new Map(), pendingOps: new Map(), proposalCount: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0 };
+  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], verifierClasses: new Map(), pendingOps: new Map(), proposalCount: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, guardianRecoveryRequests: [] };
 }
 
 function ownersChanged(world: World) {
@@ -229,6 +233,8 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
       return ['0x1'];
     case selector('get_recovery_nonce'):
       return [hex(world.recoveryNonce)];
+    case selector('guardian_recovery_hash'):
+      return [hash.computePoseidonHashOnElements([shortStringFelt('recovery'), hex(world.anchor), hex(world.recoveryNonce), ...calldata.map((f) => hex(BigInt(f)))])];
     case selector('get_pending_guardian_recovery'): {
       const r = world.pendingRecovery;
       return r && r.active ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
@@ -512,6 +518,32 @@ export async function installFakes(context: BrowserContext, world: World) {
     world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, calls, signature: outsideSignature(request.calldata) });
     applySponsored(world, calls);
     return json(route, { transaction_hash: '0xbbb' });
+  });
+
+  // The backend's guardian recovery route: anyone's call, relayed; the fake account checks the
+  // threshold and the approvals' shapes and moves the recovery the way the contract would.
+  await context.route(`${KEYCHAIN}/api/recovery/guardian`, async (route) => {
+    const body = route.request().postDataJSON();
+    world.guardianRecoveryRequests.push(body);
+    const now = Math.floor(Date.now() / 1000);
+    if (body.action === 'initiate') {
+      const weight = (body.approvals as { guardianId: number; signature: string[] }[]).reduce((n, a) => n + (world.guardians[a.guardianId]?.weight ?? 0), 0);
+      if (weight < world.guardianThreshold || !body.approvals.every((a: any) => Array.isArray(a.signature) && a.signature.length >= 2)) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+      world.pendingRecovery = { readyAt: world.recoveryDelayElapsed ? now - 1 : now + GUARDIAN_RECOVERY_DELAY_SECONDS, newKind: hex(BigInt(body.newKind)), newCommitment: ownerCommitment(body.newKind, body.newPubkey), newPubkey: body.newPubkey, active: true };
+      world.recoveryNonce += 1;
+      return json(route, { transaction_hash: '0xccc' });
+    }
+    if (body.action === 'finalize') {
+      const r = world.pendingRecovery;
+      if (!r?.active || r.readyAt > now || !same(r.newCommitment, ownerCommitment(body.newKind, body.newPubkey))) return json(route, { error: 'GUARDIAN_REFUSED' }, 400);
+      r.active = false;
+      world.recoveryNonce += 1;
+      if (same(body.newKind, OWNER_KINDS.STARK)) world.owners.push(hex(BigInt(body.newPubkey[0])));
+      else world.kindOwners.push({ kind: hex(BigInt(body.newKind)), pubkey: body.newPubkey.map((f: string) => hex(BigInt(f))) });
+      ownersChanged(world);
+      return json(route, { transaction_hash: '0xddd' });
+    }
+    return json(route, { error: 'GUARDIAN_BAD_REQUEST' }, 400);
   });
 
   const registry = (path: string, action: RegistryAction, handle: (body: any) => unknown, subjectOf: (body: any) => string | undefined) =>

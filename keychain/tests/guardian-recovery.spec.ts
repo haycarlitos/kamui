@@ -1,0 +1,98 @@
+// Guardian recovery from a device that lost every owner: a Starknet wallet extension that is the
+// account's only guardian approves a recovery onto a key made here, the backend relays it, and
+// after the delay this device completes it and is signed in with the new key.
+import { expect, test, type Page } from '@playwright/test';
+import { ec, typedData as snip12 } from 'starknet';
+import { OWNER_KINDS } from '../../sdk/src';
+import { ACCOUNT, CHAIN_ID, KEYCHAIN, installFakes, newWorld, type World } from './fakes';
+
+const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
+const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
+const WALLET_PUB = ec.starkCurve.getStarkKey(WALLET_KEY);
+
+test.describe('guardian recovery', () => {
+  async function setup(page: Page): Promise<World> {
+    const world = newWorld();
+    // The account exists, owned by a key this browser never had; the wallet is its one guardian.
+    world.deployed = true;
+    world.owners = ['0x5151'];
+    world.guardians = [{ kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x' + BigInt(WALLET_PUB).toString(16), '0x' + BigInt(WALLET_ADDRESS).toString(16)], weight: 1 }];
+    world.guardianThreshold = 1;
+    world.walletContracts.set(BigInt(WALLET_ADDRESS), WALLET_PUB);
+    await installFakes(page.context(), world);
+    await page.context().route(`${KEYCHAIN}/__fake/stark-sign`, async (route) => {
+      const data = route.request().postDataJSON();
+      const { r, s } = ec.starkCurve.sign(snip12.getMessageHash(data, WALLET_ADDRESS), WALLET_KEY);
+      await route.fulfill({ json: ['0x1', '0x0', WALLET_PUB, '0x' + r.toString(16), '0x' + s.toString(16)] });
+    });
+    await page.context().addInitScript(
+      ({ walletAddress, walletChain }) => {
+        (window as any).starknet_fakewallet = {
+          id: 'fakewallet', name: 'Fake Wallet', version: '1',
+          async request({ type, params }: { type: string; params?: unknown }) {
+            if (type === 'wallet_requestAccounts') return [walletAddress];
+            if (type === 'wallet_requestChainId') return walletChain;
+            if (type === 'wallet_signTypedData') return (await fetch('/__fake/stark-sign', { method: 'POST', body: JSON.stringify(params) })).json();
+            throw new Error(`unsupported ${type}`);
+          },
+        };
+      },
+      { walletAddress: WALLET_ADDRESS, walletChain: CHAIN_ID },
+    );
+    await page.goto('/');
+    return world;
+  }
+
+  test('the guardian in this browser approves, the backend relays, and after the delay the device signs in with its new key', async ({ page }) => {
+    const world = await setup(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await expect(page.getByText('1 guardian; 1 must approve.')).toBeVisible();
+    await expect(page.getByText('Guardian 1: Starknet wallet (Fake Wallet (Starknet wallet), in this browser)')).toBeVisible();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await expect(page.getByRole('heading', { name: 'Recovery in progress' })).toBeVisible();
+    await expect(page.getByText('The guardians approved. The recovery can be completed in 168 hours', { exact: false })).toBeVisible();
+    const started = world.guardianRecoveryRequests[0]!;
+    expect(started.action).toBe('initiate');
+    expect(BigInt(started.newKind)).toBe(BigInt(OWNER_KINDS.STARK));
+    expect(started.approvals).toHaveLength(1);
+    expect(started.approvals[0].guardianId).toBe(0);
+    expect(started.approvals[0].signature).toHaveLength(2);
+    expect(started.expiresAt).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    const newKey = started.newPubkey[0] as string;
+    // The wallet signed the recovery hash wrapped in Kamui's Approval typed data; its key is a Stark key.
+    expect(BigInt(newKey)).not.toBe(BigInt(WALLET_PUB));
+
+    // Nothing to complete yet; the sign-in page remembers the recovery.
+    await page.reload();
+    await expect(page.getByText(`A guardian recovery of the account`, { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Continue the guardian recovery' }).click();
+    await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Complete the recovery' })).toHaveCount(0);
+
+    // Seven days later.
+    world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await page.getByRole('button', { name: 'Complete the recovery' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    expect(world.guardianRecoveryRequests[1]!.action).toBe('finalize');
+    expect(world.owners.map(BigInt)).toContain(BigInt(newKey));
+    await expect(page.getByRole('cell', { name: 'this device' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+  });
+
+  test('an account without guardians, or with guardians elsewhere, is told so and nothing is sent', async ({ page }) => {
+    const world = await setup(page);
+    world.guardians = [{ kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x9999', '0x8888'], weight: 1 }];
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await expect(page.getByText('1 more approval would be needed from guardians on other devices', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve and start the recovery' })).toHaveCount(0);
+    world.guardians = [];
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await expect(page.getByText('This account has no guardians', { exact: false })).toBeVisible();
+    expect(world.guardianRecoveryRequests).toHaveLength(0);
+  });
+});

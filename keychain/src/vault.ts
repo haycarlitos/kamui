@@ -29,6 +29,9 @@ export type AccountRecord = {
   pepperFile?: PepperFile;
 };
 
+/** A guardian recovery this device started onto a fresh key of its own, until it completes or is given up. */
+export type PendingGuardianRecoveryRecord = { account: string; chainId: string; classHash: string; device: KeyPair; readyAt: number };
+
 /** A passkey added to the account from this device, so a second registration can exclude it. */
 export type KnownPasskey = { credentialId: string; publicKey: { x: string; y: string } };
 
@@ -80,6 +83,18 @@ async function unseal<T>(sealed: Sealed | undefined): Promise<T | null> {
 }
 
 /** A key waiting for its login to finish. It replaces any earlier pending key. */
+export async function savePendingGuardianRecovery(record: PendingGuardianRecoveryRecord): Promise<void> {
+  await put('pending-guardian-recovery', await seal(record));
+}
+
+export async function loadPendingGuardianRecovery(): Promise<PendingGuardianRecoveryRecord | null> {
+  return unseal<PendingGuardianRecoveryRecord>(await get<Sealed>('pending-guardian-recovery'));
+}
+
+export async function clearPendingGuardianRecovery(): Promise<void> {
+  await remove('pending-guardian-recovery');
+}
+
 export async function savePendingDevice(device: KeyPair): Promise<void> {
   await put('pending-device', await seal(device));
 }
@@ -165,6 +180,7 @@ export async function forget(): Promise<void> {
   await remove('owner');
   await remove('account');
   await remove('pending-device');
+  await remove('pending-guardian-recovery');
   await remove('pending-pepper-file');
   await remove('unrecorded-sessions');
 }

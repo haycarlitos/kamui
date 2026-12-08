@@ -26,7 +26,8 @@ import {
   type Pepper,
   type PepperFile,
 } from '../../sdk/src';
-import { loadLogin, loadPendingDevice, saveLogin, savePendingDevice, savePendingPepperFile, takePendingPepperFile } from './vault';
+import { loadLogin, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingDevice, savePendingPepperFile, takePendingPepperFile } from './vault';
+import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
@@ -196,6 +197,21 @@ export function showSignIn(resume: Resume, reason = '') {
     passkeyNote.hidden = !available;
   });
   if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
+  const guardianNote = el('p', '', 'note');
+  const guardianButton = button('Recover with a guardian', () => showGuardianRecovery(resume));
+  guardianNote.hidden = true;
+  nodes.push(
+    el('h2', 'Lost every owner?'),
+    el('p', 'If the account has guardians (a Starknet or Ethereum wallet you named), they can give this device a new key after seven days.', 'note'),
+    guardianNote,
+    guardianButton,
+  );
+  void loadPendingGuardianRecovery().then((record) => {
+    if (!record) return;
+    guardianNote.textContent = `A guardian recovery of the account ${short(record.account)} is in progress from this device.`;
+    guardianNote.hidden = false;
+    guardianButton.textContent = 'Continue the guardian recovery';
+  });
   nodes.push(
     el('h2', 'Using a recovery file'),
     el('p', 'If you kept a recovery file, you can choose it here before you continue. You still sign in as usual; the file only replaces Kamui\'s lookup service, in case it cannot be reached.', 'note'),
