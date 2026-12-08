@@ -54,10 +54,9 @@ export function ownerKindName(kind: string): string {
  * without the signature (an estimate with the real signature would prompt the user twice). Taken
  * from devnet receipts: a passkey transaction validates in about 89M L2 gas, a Starknet wallet
  * owner in 1.5M, a device key in 1.4M. The devnet test checks these still cover the receipts.
- * The kinds added through the registry carry snforge measurements of Kamui's classes doubled
- * (a devnet receipt ran about twice snforge's figure for the passkey): secp256k1 kinds 18M to
- * 25M per validate, Ed25519 about 20M, raw P-256 and the JWT kinds not isolated yet, until the
- * devnet test measures them.
+ * The kinds added through the registry: an EIP-191 owner's whole transaction took 25.6M L2 gas
+ * on devnet (the devnet test prints it), so the three secp256k1 kinds get 60M; Ed25519 and raw
+ * P-256 carry snforge figures doubled; the JWT kinds are provisional until measured on devnet.
  */
 export const OWNER_VALIDATE_GAS: Record<OwnerKind, bigint> = {
   [OWNER_KINDS.STARK]: 2_000_000n,

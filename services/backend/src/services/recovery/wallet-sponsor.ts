@@ -30,6 +30,8 @@ const selectors = Object.fromEntries([
   'add_or_update_session_key', 'add_or_update_scoped_session_key', 'set_spending_policy',
   'remove_spending_policy', 'revoke_session_key', 'revoke_all_sessions', 'add_owner', 'add_owner_of_kind', 'remove_owner',
   'propose_verifier_class', 'execute_verifier_class', 'cancel_registry_op',
+  'propose_add_guardian', 'execute_add_guardian', 'propose_remove_guardian', 'execute_remove_guardian',
+  'propose_guardian_threshold', 'execute_guardian_threshold', 'cancel_guardians_op', 'cancel_guardian_recovery',
 ].map(name => [hash.getSelectorFromName(name), name]));
 // Mirrors `is_blocked_selector` in contracts/src/session/interface.cairo.
 const blockedScope = new Set([
@@ -51,11 +53,26 @@ function validateManagementCall(account: bigint, selector: string, calldata: str
   const name = selectors['0x' + BigInt(selector).toString(16)];
   if (!name) bad();
   const data = calldata.map(BigInt);
-  if (name === 'revoke_all_sessions') { if (data.length) bad(); return; }
+  if (name === 'revoke_all_sessions' || name === 'cancel_guardian_recovery') { if (data.length) bad(); return; }
   if (name === 'revoke_session_key' || name === 'remove_owner' || name === 'cancel_registry_op') { if (data.length !== 1 || !data[0]) bad(); return; }
   // The verifier registry: a kind tag and a class hash, plus the op id for the execution.
   if (name === 'propose_verifier_class') { if (data.length !== 2 || !data[0] || !data[1] || data[1]! >= CONTRACT_BOUND) bad(); return; }
   if (name === 'execute_verifier_class') { if (data.length !== 3 || !data[0] || !data[1] || !data[2] || data[2]! >= CONTRACT_BOUND) bad(); return; }
+  // Guardians: proposals and executions through the same timelocked registry, and the owner's veto.
+  if (name === 'propose_add_guardian' || name === 'execute_add_guardian') {
+    // [op_id,] kind, pubkey span, weight (u8, non-zero)
+    const d = name === 'execute_add_guardian' ? data.slice(1) : data;
+    if (name === 'execute_add_guardian' && !data[0]) bad();
+    if (d.length < 3 || !d[0] || !uint(d[1]!, 8, true) || d[1]! > BigInt(MAX_PUBKEY_FELTS)) bad();
+    const keyLength = Number(d[1]);
+    if (d.length !== 3 + keyLength || d.slice(2, 2 + keyLength).every(v => !v) || !uint(d[2 + keyLength]!, 8, true)) bad();
+    return;
+  }
+  if (name === 'propose_remove_guardian') { if (data.length !== 1 || !uint(data[0]!, 32)) bad(); return; }
+  if (name === 'execute_remove_guardian') { if (data.length !== 2 || !data[0] || !uint(data[1]!, 32)) bad(); return; }
+  if (name === 'propose_guardian_threshold') { if (data.length !== 1 || !uint(data[0]!, 8, true)) bad(); return; }
+  if (name === 'execute_guardian_threshold') { if (data.length !== 2 || !data[0] || !uint(data[1]!, 8, true)) bad(); return; }
+  if (name === 'cancel_guardians_op') { if (data.length !== 1 || !data[0]) bad(); return; }
   if (name === 'add_owner') { if (data.length !== 4 || !data[0] || data[1] !== 2n || !data[2] || !data[3]) bad(); return; }
   if (name === 'add_owner_of_kind') {
     // kind, pubkey span, acceptance span: as many felts as the spans say, a kind and a key that are not zero.

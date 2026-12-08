@@ -1,6 +1,7 @@
 // Read-only view of a Kamui account.
 import { hash, shortString, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
 import { MAX_OWNERS } from './constants.js';
+import { type GuardianRecord, type PendingGuardianRecovery } from './guardians.js';
 import { verifierOpId } from './owners.js';
 import { ownerKey } from './signers.js';
 import { sameFelt, toHex } from './utils.js';
@@ -125,6 +126,40 @@ export class KamuiReader {
   /** The verifier class registered for `kind`; 0 when the kind is not accepted. */
   verifierClass(kind: string): Promise<string> {
     return this.felt('get_verifier_class', [toHex(kind)]);
+  }
+
+  /** Every guardian with its id, kind, key and weight. */
+  async guardians(): Promise<GuardianRecord[]> {
+    const count = Number(BigInt(await this.felt('get_guardian_count')));
+    const records = await Promise.all(Array.from({ length: count }, async (_, id) => {
+      const [kind, length, ...rest] = await this.call('get_guardian', [toHex(id)]);
+      const n = Number(BigInt(length!));
+      return { id, kind: toHex(kind!), pubkey: rest.slice(0, n).map((f) => toHex(f)), weight: Number(BigInt(rest[n]!)) };
+    }));
+    return records.filter((g) => BigInt(g.kind) !== 0n);
+  }
+
+  async guardianThreshold(): Promise<number> {
+    return Number(BigInt(await this.felt('get_guardian_threshold')));
+  }
+
+  async guardiansVersion(): Promise<number> {
+    return Number(BigInt(await this.felt('get_guardians_version')));
+  }
+
+  async recoveryNonce(): Promise<number> {
+    return Number(BigInt(await this.felt('get_recovery_nonce')));
+  }
+
+  /** The recovery in flight, if any (`active`), with when it can be finalized. */
+  async pendingGuardianRecovery(): Promise<PendingGuardianRecovery> {
+    const [readyAt, newKind, newCommitment, anchor, version, active] = await this.call('get_pending_guardian_recovery');
+    return { readyAt: Number(BigInt(readyAt!)), newKind: toHex(newKind!), newCommitment: toHex(newCommitment!), anchorAtInitiation: toHex(anchor!), guardiansVersionAtInitiation: Number(BigInt(version!)), active: BigInt(active!) === 1n };
+  }
+
+  /** What a guardian signs to approve a recovery onto `(newKind, newPubkey)` that expires at `expiresAt`, at the current anchor, version and nonce. */
+  guardianRecoveryHash(newKind: string, newPubkey: readonly string[], expiresAt: number): Promise<string> {
+    return this.felt('guardian_recovery_hash', [toHex(newKind), toHex(newPubkey.length), ...newPubkey.map((f) => toHex(f)), toHex(expiresAt)]);
   }
 
   /** Changes whenever the owners change. New-owner signatures and recovery proofs bind to it. */

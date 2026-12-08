@@ -12,6 +12,7 @@ export * from './registry.js';
 export * from './sessionAccount.js';
 export * from './sessions.js';
 export * from './signers.js';
+export * from './guardians.js';
 export * from './ownerAccount.js';
 export * from './tokens.js';
 export * from './watch.js';

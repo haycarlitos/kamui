@@ -193,3 +193,27 @@ test('the verifier registry calls are management calls: propose, execute and can
   // A proposal aimed at another contract is refused like any other management call.
   expect(()=>parseWalletManagement(signed([{contractAddress:'0x999',entrypoint:'propose_verifier_class',calldata:[kind,classHash]}]),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
 });
+
+test('the guardian set and the veto are management calls; recovery initiation and finalization are not',()=>{
+  const kind=OWNER_KINDS.STARK_SNIP12, pubkey=['0x11','0x22'], opId='0x77';
+  const ok:Call[]=[
+    {contractAddress:account,entrypoint:'propose_add_guardian',calldata:[kind,'0x2',...pubkey,'0x1']},
+    {contractAddress:account,entrypoint:'execute_add_guardian',calldata:[opId,kind,'0x2',...pubkey,'0x1']},
+    {contractAddress:account,entrypoint:'propose_remove_guardian',calldata:['0x0']},
+    {contractAddress:account,entrypoint:'execute_remove_guardian',calldata:[opId,'0x3']},
+    {contractAddress:account,entrypoint:'propose_guardian_threshold',calldata:['0x2']},
+    {contractAddress:account,entrypoint:'execute_guardian_threshold',calldata:[opId,'0x2']},
+    {contractAddress:account,entrypoint:'cancel_guardians_op',calldata:[opId]},
+    {contractAddress:account,entrypoint:'cancel_guardian_recovery',calldata:[]},
+  ];
+  expect(parseWalletManagement(signed(ok),chainId,now).request.account).toBe(account);
+  const badCalldata:[string,string[]][]=[
+    ['propose_add_guardian',[kind,'0x2',...pubkey]],['propose_add_guardian',[kind,'0x2',...pubkey,'0x0']],['propose_add_guardian',[kind,'0x2','0x0','0x0','0x1']],['propose_add_guardian',['0x0','0x2',...pubkey,'0x1']],['propose_add_guardian',[kind,'0x9',...pubkey,'0x1']],['propose_add_guardian',[kind,'0x2',...pubkey,'0x100']],
+    ['execute_add_guardian',[kind,'0x2',...pubkey,'0x1']],['execute_add_guardian',['0x0',kind,'0x2',...pubkey,'0x1']],
+    ['propose_remove_guardian',[]],['propose_remove_guardian',['0x1','0x2']],['execute_remove_guardian',['0x0','0x1']],['execute_remove_guardian',[opId]],
+    ['propose_guardian_threshold',['0x0']],['propose_guardian_threshold',['0x100']],['execute_guardian_threshold',[opId,'0x0']],['execute_guardian_threshold',['0x0','0x2']],
+    ['cancel_guardians_op',[]],['cancel_guardians_op',['0x0']],['cancel_guardian_recovery',['0x1']],
+    ['initiate_guardian_recovery',[kind,'0x1','0x5','0x6a4f','0x0']],['finalize_guardian_recovery',[kind,'0x1','0x5']],['clear_expired_guardian_recovery',[]],
+  ];
+  for(const [entrypoint,calldata] of badCalldata) expect(()=>parseWalletManagement(signed([{contractAddress:account,entrypoint,calldata}]),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
+});
