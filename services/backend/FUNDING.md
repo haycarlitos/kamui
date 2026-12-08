@@ -28,7 +28,7 @@ Timeouts, bad responses and accepted reverts remain debited. There are no automa
 
 The legacy in-memory sponsor count preflight is an additional restriction; PostgreSQL is the durable count/fee authority. Generic HTTP attempt limits remain in memory and can reset after restart. These application controls do not cap bandwidth bills, protect a server against upstream denial of service, or establish an absolute AWS spending ceiling.
 
-AVNU cannot carry Kamui's signed resource bounds through the current adapter. External sponsorship is refused unless `allowExternalPaymaster` is explicitly enabled after external-controls review. The recorded AVNU fee debit is a **preflight allowance**, not a bound on AVNU's actual final charge. Separately verify its operator spending limits, authorization and terms. No local fallback after external uncertainty.
+AVNU cannot carry Kamui's signed resource bounds through the current adapter. External sponsorship is refused unless `allowExternalPaymaster` is explicitly enabled after external-controls review. The recorded AVNU fee debit is a **preflight allowance**, not a bound on AVNU's actual final charge. Separately verify its operator spending limits, authorization and terms. No local fallback after external uncertainty. The 8 December 2026 mainnet run of `/wallet/sponsor` through an external service ([PAYMASTER.md](PAYMASTER.md), "Wallet management route") is evidence for that review, not the review itself: one debit there stayed spent for a request the service refused, and the preflight allowance for a passkey owner was 35 times the one for a Stark owner's signature on the same call.
 
 ## Pause, resume and incidents
 
