@@ -21,6 +21,7 @@ Kamui is a **development preview**. Read this page before you plan a launch on i
 - **Redirects by default.** Your page reloads on every connect and one-off approval unless you opt in to [popup mode](/guide/popup), which has been tested in Chromium only and has [limits of its own](/guide/popup#limits). There is no iframe mode.
 - **One-off approvals fail on hosted Sepolia.** The keychain's `/execute` page posts the user's transaction to the sponsor endpoint without app credentials, and the hosted backend refuses it with `APP_AUTH_REQUIRED`.
 - **Message signing is not on hosted Sepolia yet.** `sessionSignTypedData` works against any deployed account. The keychain's `/sign` page (`beginSignMessage`) is in the code but only reaches the hosted keychain with its next release.
+- **A Starknet wallet can own an account only as a single signer.** A wallet with a guardian or a second signer returns two signatures, and the verifier needs exactly one from the registered key; see [Owners](/guide/owners#starknet-wallets-as-owners).
 - **No native SDKs** and no mobile support. See [Native](/native/overview).
 
 ### Sponsorship
@@ -32,7 +33,8 @@ Kamui is a **development preview**. Read this page before you plan a launch on i
 
 - **First sign-in on a device needs desktop Chromium.** The login proof is made in the browser and needs memory64 and several GB of memory. Firefox, Safari and mobile browsers cannot complete it today; there is no server fallback. Returning users on a device that already owns the account need no proof.
 - **The first sign-in takes tens of seconds** while the proof runs.
-- **Adding a device ends every session.** Your app is told by [`watchSession`](/guide/sessions#being-told-when-it-ends) (reason `owners-changed`), or sees `isConnectionAlive` turn false, and must ask again.
+- **Adding or removing an owner ends every session**, whether it is a device key, a passkey or a Starknet wallet. Your app is told by [`watchSession`](/guide/sessions#being-told-when-it-ends) (reason `owners-changed`), or sees `isConnectionAlive` turn false, and must ask again.
+- **Passkey flows are not on hosted Sepolia yet.** Adding a passkey, replacing the device key with one and signing in with one are in the code (tested in Chrome, Firefox and WebKit) and reach the hosted keychain with its next release. Signing in with a passkey needs a resident, user-verified passkey; one made without those is refused.
 - **Safari may clear the keychain's storage** after seven days of Safari use without visiting it. The user then signs in as on a new device.
 - **Referrer settings.** Browsers or extensions that strip referrers make the keychain refuse every request.
 - **Kamui keeps no token list.** Approval screens show the symbol and decimals a token's contract gives, next to its address. Only STRK is built in. A token can give itself any name, so the address is what identifies it.

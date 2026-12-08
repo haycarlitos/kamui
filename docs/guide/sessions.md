@@ -101,7 +101,7 @@ A session stops working when:
 
 - it reaches `validUntil`;
 - the user revokes it, or revokes all sessions, from the keychain's account page;
-- **the user adds or removes a device.** Any change of owners revokes every session on the account, including signing in on a new phone or laptop.
+- **the user adds or removes an owner**: a device key, a passkey or a Starknet wallet. Any change of owners revokes every session on the account, including signing in on a new phone or laptop.
 
 Check before you rely on a stored session, and offer to reconnect when it is gone:
 
@@ -138,7 +138,7 @@ How it knows:
 | `validUntil` passed | A local timer. No network. | `expired` |
 | The user revoked this session | The account's `SessionKeyRevoked` event, keyed by the session key | `revoked` |
 | The user revoked all sessions | The account's `AllSessionsRevoked` event | `all-revoked` |
-| The user added or removed a device | `AllSessionsRevoked` in a transaction that also emitted `OwnerAdded` or `OwnerRemoved` | `owners-changed` |
+| The user added or removed an owner | `AllSessionsRevoked` in a transaction that also emitted `OwnerAdded` or `OwnerRemoved` | `owners-changed` |
 | The same key was approved again with another expiry | The account's `SessionKeySet` event | `replaced` |
 | It ended before the watcher started | One read of the account at the start | `gone` (or `replaced`) |
 

@@ -27,6 +27,7 @@ export default defineConfig({
           { text: 'Introduction', link: '/guide/introduction' },
           { text: 'Quickstart', link: '/guide/quickstart' },
           { text: 'Sessions', link: '/guide/sessions' },
+          { text: 'Owners', link: '/guide/owners' },
           { text: 'Sponsorship', link: '/guide/sponsorship' },
           { text: 'Popup mode', link: '/guide/popup' },
           { text: 'Status and limitations', link: '/guide/limitations' },

@@ -112,7 +112,7 @@ Send the user to `GET {keychainUrl}/sign#kamui=<payload>`:
 | Message | Every value of `message` must be declared by its type, and every declared value present. |
 | Never signed | A message whose domain name is `Account.execute_from_outside` (an outside execution): that is a transaction. Use [execute](#execute). |
 
-The user is shown the requesting origin, the domain, and every value of the message with its type. The answer is `{ v, id, ok: true, account, chainId, signature }` or `{ v, id, ok: false, error }`. `signature` is `[r, s]` from one of the account's owner keys, over the SNIP-12 message hash for `account`.
+The user is shown the requesting origin, the domain, and every value of the message with its type. The answer is `{ v, id, ok: true, account, chainId, signature }` or `{ v, id, ok: false, error }`. `signature` is over the SNIP-12 message hash for `account`: `[r, s]` from a device key, or an owner envelope of 5 to 128 felts starting with the short string `KAMUI_SIGNER_V1` when a passkey or a Starknet wallet signed (see [Owners](/guide/owners#the-envelope)).
 
 The answer comes back through the browser, so verify it where it matters: call `is_valid_signature(hash, signature)` on `account` and expect `'VALID'` (`0x56414c4944`).
 

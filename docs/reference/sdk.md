@@ -1,6 +1,6 @@
 # SDK reference (app side)
 
-The functions an app uses, from `@kamui/sdk` ([`sdk/src/keychain.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/keychain.ts) and neighbours). The SDK also holds the keychain's own helpers (login, owners, registry, pepper); apps don't need those.
+The functions an app uses, from `@kamui/sdk` ([`sdk/src/keychain.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/keychain.ts) and neighbours). The SDK also holds the keychain's own helpers (login, registry, pepper); apps don't need those. [Owners and signers](#owners-and-signers) sit in between: an app that lets a user act as an owner, with a passkey or a Starknet wallet, uses them.
 
 ## Connecting
 
@@ -139,7 +139,7 @@ Stores the pending request (`kamui.pending.sign`) and returns the keychain URL t
 
 ### `finishSignMessage(fragment, store): { account, chainId, signature } | null`
 
-Reads the answer. `signature` is the owner's `[r, s]`. Throws if the user denied or the keychain reported an error.
+Reads the answer. `signature` is `[r, s]` from a device key, or an owner envelope of 5 to 128 felts from a passkey or a Starknet wallet (see [Owners](/guide/owners#the-envelope)). Treat it as opaque and verify it with `verifyMessageSignature`. Throws if the user denied or the keychain reported an error.
 
 ### `verifyMessageSignature(provider, account, typedData, signature): Promise<boolean>`
 
@@ -236,6 +236,90 @@ Call first on the page `redirectUri` names. Returns `true` when the page is the 
 
 Thrown when a popup request ends without an answer. `code` is `'blocked'`, `'closed'`, `'timeout'` or `'aborted'`.
 
+## Owners and signers
+
+Owners of several kinds, from [`sdk/src/signers.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/signers.ts) and [`sdk/src/ownerAccount.ts`](https://github.com/starknet-innovation/kamui/blob/main/sdk/src/ownerAccount.ts). The concepts are in [Owners](/guide/owners).
+
+### `OwnerSigner`
+
+`{ kind, pubkey: string[], sign(messageHash): Promise<string[]> }`. `sign` returns the kind's bare payload; `ownerEnvelope` wraps it.
+
+### `starkOwnerSigner(privateKey): OwnerSigner`
+
+A device key. Payload `[r, s]`, the same signature the account accepts untagged.
+
+### `passkeyOwnerSigner({ credentialId, publicKey, rpId, origin?, timeoutMs?, onSignCount? }): OwnerSigner`
+
+A passkey. `sign` asks the authenticator for an assertion over the hash and returns the verifier's payload after checking it locally: for `rpId` and `origin`, by the named credential, user-verified, within the verifier's size bounds, strict DER, low-s, and verifying under `publicKey`. `onSignCount` receives the authenticator's counter after each signature.
+
+### `walletOwnerSigner({ account, chainId, starkPublicKey, walletAddress, signTypedData, selectedAddress? }): OwnerSigner`
+
+A Starknet wallet. Pubkey `[starkPublicKey, walletAddress]`; payload `[r, s]` over `approvalTypedData`, obtained through `signTypedData` (the app's `wallet_signTypedData`) and normalised with `normalizeWalletSignature`. With `selectedAddress`, the wallet's selected account is checked against `walletAddress` before and after signing.
+
+### `createOwnerAccount({ provider, address, owner, slot, validateGas? }): OwnerAccount`
+
+A starknet.js `Account` that signs the envelope for `owner` in `slot`. Its fee estimate uses a placeholder signature with validation skipped and adds `validateGas` (default `OWNER_VALIDATE_GAS[kind]`) to the L2 gas bounds, so the owner is asked to sign once, at `execute`.
+
+### `registerPasskey({ rpId, rpName, account, label, excludeCredentialIds?, timeoutMs? }): Promise<PasskeyRecord>`
+
+Registers a passkey for `account`: ES256 only, resident, user-verified, no attestation, the account address as user handle. Returns `{ credentialId, publicKey, discoverable, transports }`. Nothing is sent to the chain.
+
+### `discoverPasskey({ rpId, timeoutMs? }): Promise<DiscoveredPasskey>`
+
+Asks the authenticator for any passkey it holds for `rpId`. Returns `{ credentialId, account, assertion, challengeHash }`; `account` comes from the user handle and is `null` when the handle is not an address.
+
+### `findPasskeyOwner(candidates, assertion): Promise<{ slot, pubkey, publicKey } | null>`
+
+Which of the account's passkey owners (`{ slot, pubkey }` from `ownersDetailed`) produced `assertion`: the first it verifies against, or `null`.
+
+### `passkeysAvailable(): Promise<boolean>`
+
+Whether this browser can register and use a platform passkey with user verification.
+
+### `approvalTypedData(chainId, account, messageHash): TypedData`
+
+What a wallet signs to act for `account`: `Approval { Wallet, Hash }` under the domain `{ Kamui, 1, chainId, 1 }`.
+
+### `normalizeWalletSignature(signature, messageHash, publicKey): [r, s]`
+
+`[r, s]` out of a wallet's answer, verified against `publicKey`: a bare `[r, s]` or the `[1, 0, pubkey, r, s]` of a single-signer Argent or Ready account. Anything else is refused.
+
+### `ownerEnvelope(slot, kind, payload): string[]`, `isOwnerEnvelope(signature): boolean`
+
+The envelope `['KAMUI_SIGNER_V1', slot, kind, ...payload]`, 5 to 128 felts, slot 0 to 4; and whether an array is one, by its tag.
+
+### `ownerCommitment(kind, pubkey): string`, `ownerKey(kind, pubkey): string`
+
+`poseidon(kind, ...pubkey)`; and the felt the account lists an owner under: the key itself for a device key, the commitment otherwise.
+
+### `ownerKindName(kind): string`
+
+"device key", "passkey", "Starknet wallet" or "unknown signer".
+
+### `signNewOwnerWith(signer, account, anchor): Promise<string[]>`
+
+The new owner's acceptance for `add_owner_of_kind`: the bare payload over `newOwnerMessageHash(account, anchor)`.
+
+### `addOwnerOfKindCall(account, kind, pubkey, acceptance): Call`, `removeOwnerOfKindCall(account, kind, pubkey): Call`
+
+Add an owner of any kind, or remove one by its `ownerKey`. Both must be sent by the account itself, signed by an existing owner; both revoke every session. The last owner cannot be removed.
+
+### `ownerOutsideExecutionWith({ chainId, account, calls, signer, slot, window, nonce? }): Promise<Call>`
+
+A sponsored call signed by an owner of any kind, as the envelope. Any unused nonce works; `window` is `{ caller?, executeAfter?, executeBefore }`.
+
+### `ownerSignTypedDataWith(typedData, account, signer, slot): Promise<string[]>`
+
+Typed data signed by an owner of any kind, as the envelope. `is_valid_signature` accepts it like an owner's `[r, s]`.
+
+### `signRegistryRequestWith(request, signer, slot): Promise<string[]>`
+
+An owner's envelope signature for a session registry request; `registryClient` takes it through its `sign` option.
+
+### Lower-level helpers
+
+The WebAuthn and P-256 pieces the signers are built from are exported for tests and other clients: `webauthnChallenge`, `parseAuthenticatorData`, `checkClientData`, `webauthnPayload`, `verifyWebauthnAssertion`, `assertionIsForRpId`, `parseDerSignature`, `parseRawP256Signature`, `normalizeP256Signature`, `p256SignatureFelts`, `checkP256PublicKey`, `p256PubkeyFelts`, `p256PublicKeyFromFelts`, `passkeyPublicKeyFromSpki`, `passkeyPublicKeyFromAttestation`, `placeholderPayload`, and the byte helpers `be32`, `u256Felts`, `byteArrayFelts`, `toBase64Url`, `fromBase64Url`, `sha256`. `WEBAUTHN_LIMITS` holds the verifier's size bounds.
+
 ## Reading an account
 
 ### `new KamuiReader(provider, account)`
@@ -245,7 +329,12 @@ Thrown when a popup request ends without an answer. `code` is `'blocked'`, `'clo
 | `session(publicKey)` | `{ exists, validUntil, maxCalls, maxFeePerTx, … }` |
 | `isSessionCallAllowed(publicKey, to, entrypoint)` | Whether the scope allows that call |
 | `spendingPolicy(publicKey, token)` | The limit and what has been spent in the current window |
-| `owners()` | The device keys that own the account |
+| `owners()` | The keys the account lists its owners under (`ownerKey`), oldest first |
+| `ownersDetailed()` | Every owner as `{ slot, kind, pubkey }` |
+| `ownerAt(slot)` | The owner in that slot, or `null` |
+| `ownerSlot(kind, pubkey)` | The slot an owner occupies, or `null`; read it right before signing an envelope |
+| `ownersAnchor()` | Changes with every change of owners; new-owner acceptances bind to it |
+| `verifierClass(kind)` | The verifier class for a kind, `0` when the account does not accept it |
 
 ## Tokens
 
@@ -262,3 +351,8 @@ Symbol and exact amounts for display. The symbol and decimals are read from the 
 | `MAX_EXECUTE_CALLDATA` | `100` |
 | `MAX_SESSION_SCOPE_ENTRIES` | `64` |
 | `SPENDING_ENTRYPOINTS` | `transfer`, `approve`, `increase_allowance`, `increaseAllowance` |
+| `MAX_OWNERS` | `5` |
+| `OWNER_KINDS` | `STARK`, `WEBAUTHN_P256`, `STARK_SNIP12`, as short strings |
+| `OWNER_ENVELOPE_TAG` | `KAMUI_SIGNER_V1` as a short string |
+| `OWNER_ENVELOPE_MIN_LEN`, `OWNER_ENVELOPE_MAX_LEN` | `5`, `128` |
+| `OWNER_VALIDATE_GAS` | L2 gas added to an estimate per kind: `2000000`, `100000000`, `3000000` |

@@ -61,4 +61,4 @@ bun run main.ts
 
 ## No headless mode
 
-There is no way to get a session without a user approving it in the keychain, and no app-managed owner keys. Every Kamui account belongs to a person who signed in with Google.
+There is no way to get a session without a user approving it in the keychain, and no app-managed owner keys. Every Kamui account belongs to a person who signed in with Google, or who holds a passkey or a Starknet wallet that owns it.
