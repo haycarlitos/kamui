@@ -201,6 +201,7 @@ pub mod OwnersComponent {
         pub const STARK_IS_FIXED: felt252 = 'Owners: STARK is fixed';
         pub const ZERO_CLASS: felt252 = 'Owners: zero class';
         pub const UNKNOWN_OP: felt252 = 'Owners: unknown op';
+        pub const IS_GUARDIAN: felt252 = 'Owners: is a guardian';
     }
 
     /// What the embedding account tells the owner set.
@@ -210,6 +211,11 @@ pub mod OwnersComponent {
         /// Whether anything outside the owner set (a guardian) still uses `kind`, so its verifier
         /// class cannot be removed.
         fn kind_in_use_elsewhere(self: @ComponentState<TContractState>, kind: felt252) -> bool;
+        /// Whether `(kind, pubkey)` is taken by something outside the owner set (a guardian), so
+        /// it cannot become an owner through any path.
+        fn owner_reserved_elsewhere(
+            self: @ComponentState<TContractState>, kind: felt252, pubkey: Span<felt252>,
+        ) -> bool;
     }
 
     #[embeddable_as(OwnersImpl)]
@@ -683,6 +689,12 @@ pub mod OwnersComponent {
             let new_owner = self.key_of(kind, pubkey);
             assert(new_owner != 0, Errors::ZERO_KEY);
             assert(!self.is_owner_key(new_owner), Errors::ALREADY_OWNER);
+            // A guardian never becomes an owner, whichever path adds the key: `add_owner`,
+            // `add_owner_of_kind`, a login or a guardian recovery.
+            assert(
+                !OwnersHooksTrait::owner_reserved_elsewhere(@self, kind, pubkey),
+                Errors::IS_GUARDIAN,
+            );
 
             // The new key must exist: it signs the account and the current anchor.
             if require_acceptance {

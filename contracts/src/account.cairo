@@ -13,6 +13,7 @@
 #[starknet::contract(account)]
 pub mod KamuiAccount {
     use GuardiansComponent::InternalTrait as GuardiansInternalTrait;
+    use PendingOpsComponent::InternalTrait as PendingInternalTrait;
     use SocialComponent::InternalSocialComponentTrait;
     use openzeppelin_introspection::src5::SRC5Component;
     use crate::core::KamuiCoreComponent;
@@ -22,6 +23,7 @@ pub mod KamuiAccount {
     use crate::session::component::SessionKeyComponent;
     use crate::session::interface::HasAccountOwner;
     use crate::session::spending::SpendingPolicyComponent;
+    use crate::signer::interface::owner_commitment;
     use crate::social::component::{RecoveryTarget, SocialComponent};
 
     component!(path: OwnersComponent, storage: owners, event: OwnersEvent);
@@ -136,12 +138,22 @@ pub mod KamuiAccount {
             contract.session.bump_session_epoch();
             // A pending guardian recovery was approved against the previous owner set.
             contract.guardians.on_owners_changed();
+            // Every pending registry or guardian proposal was made by the previous owner set.
+            contract.pending.on_owners_changed();
         }
 
         fn kind_in_use_elsewhere(
             self: @OwnersComponent::ComponentState<ContractState>, kind: felt252,
         ) -> bool {
             self.get_contract().guardians.uses_kind(kind)
+        }
+
+        fn owner_reserved_elsewhere(
+            self: @OwnersComponent::ComponentState<ContractState>,
+            kind: felt252,
+            pubkey: Span<felt252>,
+        ) -> bool {
+            self.get_contract().guardians.is_guardian(owner_commitment(kind, pubkey))
         }
     }
 

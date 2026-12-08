@@ -44,6 +44,7 @@ pub mod Target {
 #[starknet::contract(account)]
 pub mod DevAccount {
     use GuardiansComponent::InternalTrait as GuardiansInternalTrait;
+    use PendingOpsComponent::InternalTrait as PendingInternalTrait;
     use openzeppelin_introspection::src5::SRC5Component;
     use crate::core::KamuiCoreComponent;
     use crate::guardians::GuardiansComponent;
@@ -52,6 +53,7 @@ pub mod DevAccount {
     use crate::session::component::SessionKeyComponent;
     use crate::session::interface::HasAccountOwner;
     use crate::session::spending::SpendingPolicyComponent;
+    use crate::signer::interface::owner_commitment;
 
     component!(path: OwnersComponent, storage: owners, event: OwnersEvent);
     component!(path: SRC5Component, storage: src5, event: SRC5Event);
@@ -150,12 +152,21 @@ pub mod DevAccount {
             let mut contract = self.get_contract_mut();
             contract.session.bump_session_epoch();
             contract.guardians.on_owners_changed();
+            contract.pending.on_owners_changed();
         }
 
         fn kind_in_use_elsewhere(
             self: @OwnersComponent::ComponentState<ContractState>, kind: felt252,
         ) -> bool {
             self.get_contract().guardians.uses_kind(kind)
+        }
+
+        fn owner_reserved_elsewhere(
+            self: @OwnersComponent::ComponentState<ContractState>,
+            kind: felt252,
+            pubkey: Span<felt252>,
+        ) -> bool {
+            self.get_contract().guardians.is_guardian(owner_commitment(kind, pubkey))
         }
     }
 }

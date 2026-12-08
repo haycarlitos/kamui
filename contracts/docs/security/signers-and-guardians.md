@@ -18,7 +18,8 @@ spending policies, social login and override recovery are unchanged and document
   it, which adds the new owner the way a login does. Any owner cancels at once. Changes to the
   guardian set and threshold are timelocked (48 hours add and threshold, 24 remove).
 - Owner add and remove stay immediate (plan D4). Every owner change still revokes every session
-  and drops a pending override (D5), and now also drops a pending guardian recovery.
+  and drops a pending override (D5), and now also drops a pending guardian recovery and every
+  pending registry or guardian proposal (section 4).
 
 Source: haycarlitos/shhh-wallet-cairo (MIT, main `ab9a9e9`), live on Starknet mainnet since
 April 2026 and the reference implementation of the pluggable-signer SNIP draft. Nothing is
@@ -69,6 +70,16 @@ their hashes and a test compares them with the constants.
 That proves the class is declared on this chain and claims the kind; it proves nothing about
 its behaviour.
 
+A proposal belongs to the owner set that made it. `PendingOpsComponent` keeps a generation
+counter that the account bumps on every change of the owner set (a key added, removed or
+replaced, by an owner, a login or a guardian recovery), and every proposal records the
+generation it was made in. Executing a proposal from an older generation fails with
+`'Ops: owners changed'`, and such a proposal no longer counts as pending, so the surviving
+owners can propose the same change again. In particular a verifier class proposed by a key that
+was then removed as compromised never enters the registry on that key's say-so; the two-day
+timelock is what gives the other owners the time to remove it. The same holds for guardian and
+threshold proposals.
+
 ## 5. Reentrancy
 
 `Owners_inside_verifier` is set around every `verify`, `validate_pubkey` and `kind` dispatch on
@@ -101,12 +112,24 @@ Invariants, each with a test:
 - `RecoveryNonce` moves on initiate, cancel, finalize and clear; `GuardiansVersion` moves on
   every guardian or threshold change; the pending record snapshots the anchor and the version
   and finalize re-checks both. Owner changes cancel through the owners hook.
-- The new owner is a valid key of an accepted kind, not an owner, not a guardian, both at
-  initiation and (through `add_recovered_owner_of_kind`) at finalization. A full set replaces
-  the oldest key, as a login does.
-- A guardian is never an owner; a guardian's kind cannot leave the registry while it is one.
+- The new owner is a valid key of an accepted kind, of 1 to `MAX_PUBKEY_FELTS` felts (checked
+  at initiation, `'Guardians: invalid new key'`, so a recovery the owner set could never store
+  does not wait seven days to fail), not an owner, not a guardian, both at initiation and
+  (through `add_recovered_owner_of_kind`) at finalization. A full set replaces the oldest key,
+  as a login does.
+- A guardian is never an owner, in both directions: a guardian proposal for an owner's key is
+  refused (`'Guardians: is an owner'`), and every path that adds an owner (`add_owner`,
+  `add_owner_of_kind`, a login, a guardian recovery) refuses a guardian's `(kind, pubkey)`
+  through the `owner_reserved_elsewhere` hook (`'Owners: is a guardian'`).
+- A guardian's kind cannot leave the registry while it is one, and a pending recovery pins the
+  kind of the owner it will add (`uses_kind`, `'Owners: kind in use'`) for as long as it is
+  pending; the owner's veto releases it. Without this the class could be removed during the
+  seven days and the recovery would fail at finalization.
 - Timelocked proposals: one live proposal per change, 14-day expiry, boundary tests at
-  `valid_after` exactly and one second before.
+  `valid_after` exactly and one second before. Every proposal dies with any change of the
+  owner set (section 4). Executing or cancelling a proposal clears the "live" pointer for its
+  change only while the pointer still names it, so cancelling an expired proposal does not drop
+  the newer one proposed in its place.
 
 Product rule, not enforced by the contract: a guardian operated by the Foundation or by Chipi
 Pay must never reach the threshold alone (threshold 2, or pair it with a user-held guardian).
@@ -140,6 +163,9 @@ scoring only), backup flags.
 - WebAuthn: UV flag, r/s range, low-s, fixed challenge position, closing quote and comma, size
   bounds added; `challenge_offset` and `y_parity` removed from the envelope.
 - Owner threshold (SHHH V8.5's N-of-M for owners) is not ported: owners stay 1-of-N as in Kamui.
+- SHHH's timelocked proposals survive changes of the owner set; Kamui's record the owner set
+  generation and die with it (section 4), and Kamui refuses a guardian's key as an owner on
+  every path, not only an owner's key as a guardian.
 
 ## 9. Open items
 
@@ -148,4 +174,6 @@ scoring only), backup flags.
 - `is_valid_signature` without the flag (section 5).
 - The fee meter for Sierra 1.7 classes prices L2 gas differently from the snforge resource
   meter; the devnet profile in the README has receipt figures.
-- No third-party audit of any of this, nor of the source.
+- No third-party audit of any of this, nor of the source. The review of #50 (proposals
+  surviving owner changes, guardians as owners, oversized recovery keys, an unpinned recovery
+  kind, the live pointer on cancel) is addressed and tested; see sections 4 and 6.
