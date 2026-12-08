@@ -14,6 +14,14 @@ Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.t
 | DevAccount | `0x4060536105847336e0393ef03970993048a9a16b858bbbe24bffbb0fcad95c1` |
 | KamuiAccount | `0xfb13343f87c1046ee600e76c346736fdae63b23ed3645b1d0c5208312b3eb9` |
 | Target | `0x3580497313b50346c501b3c172e1e33c4b5cff85cc89c5a3fc11c90ac071a35` |
+| Secp256k1Verifier | `0x4dd2895c35c1b83a7188cabe5be4cdce21e0a4a4d9c8803ca4de0092585b2bf` |
+| EIP191Secp256k1Verifier | `0x74cd43934f9bf7380ee7ad40a2693fe48926fd06c4f94cb3f810d7ac9556c04` |
+| EIP712Secp256k1Verifier | `0x16ae58f08ddcdac9e49e822ec2c3d6ceb5f132fafd0809567ead2624a9d6ab2` |
+| P256Verifier | `0x6c6bb169fcc0e3aef61ac7ee4d983c926eb075860cac4f21c4aaa0940864e6e` |
+| Ed25519Verifier | `0x79417bddb5f7d5b2ed5b3e7edfd3ce8e6b301fa3ef0933d7e8211248224fdd1` |
+| JwtES256AppleVerifier | `0x4f73cf7b0e095542d4fa3ba9bd1358faa2662eb6df8232bca190101c8f6c755` |
+| JwtES256AppleSubVerifier | `0x5b902f45bfea4d6811afdbbf2762d3172899a35295d58535054a6f82a9f19d4` |
+| KmsK1Admin | `0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0` |
 
 Account under test: `0x5dfd1daa10b20cd7a50b1d321b435451e7685abf95f0fc668418c265f72f787` (DevAccount: the production owner set, sessions, spending policies, registry and guardians, bootstrapped with a plain key because a KamuiAccount needs a login proof, a pepper service and a mainnet JwkRegistry to get its first owner).
 
@@ -54,3 +62,12 @@ Account under test: `0x5dfd1daa10b20cd7a50b1d321b435451e7685abf95f0fc668418c265f
 | recovery-cancel | the owner cancels the pending recovery at once (veto) | [0x20e64e40...](https://voyager.online/tx/0x20e64e40499bffc17f574e65f11d69e307f68955d86b0189eb67efbbc4d8c26) | 0 | 1745165 | 0.045604 |
 | recovery-restart | recovery-restart: two guardians approve a recovery onto a new device key (7-day delay) | [0x4eb2a9c5...](https://voyager.online/tx/0x4eb2a9c5b968b6641fcfb1e67a9740a45c4e984fc5e71690383aa45a4a1d42f) | 0 | 92281440 | 2.085692 |
 | threshold-execute | execute: threshold 2 of 2 | [0x430dfa92...](https://voyager.online/tx/0x430dfa92f8fe5586b04f60c4a1f3ac6a0e8a8f091b2339edb43f8e252b3183c) | 0 | 4024400 | 0.053000 |
+| recovery-restart | recovery-restart: two guardians approve a recovery onto a new device key (7-day delay) | [0x171bcec1...](https://voyager.online/tx/0x171bcec1d79fdfb5d5fdacb1e721b2bb47a99bdaf0cf53ccea9edc016d82595) | 0 | 92281440 | 1.654590 |
+| declare-verifiers | declare Secp256k1Verifier (class 0x4dd2895c35c1b83a7188cabe5be4cdce21e0a4a4d9c8803ca4de0092585b2bf) | [0x23d0dac6...](https://voyager.online/tx/0x23d0dac614c274e427f08ab54894c5385270748c1faac7dd30d9c8be7ef75b1) |  | 175166080 | 3.130689 |
+| declare-verifiers | declare EIP191Secp256k1Verifier (class 0x74cd43934f9bf7380ee7ad40a2693fe48926fd06c4f94cb3f810d7ac9556c04) | [0x1a429219...](https://voyager.online/tx/0x1a4292191a93bace4eabba1ddff645aef30ebb815187432c3830fe084b61ad3) |  | 406852480 | 7.271530 |
+| declare-verifiers | declare EIP712Secp256k1Verifier (class 0x16ae58f08ddcdac9e49e822ec2c3d6ceb5f132fafd0809567ead2624a9d6ab2) | [0x493be92d...](https://voyager.online/tx/0x493be92d575249cb56f759793c3d18026c19ea681cd103dcecab5ff2e0e9c4) |  | 448344960 | 7.982052 |
+| declare-verifiers | declare P256Verifier (class 0x6c6bb169fcc0e3aef61ac7ee4d983c926eb075860cac4f21c4aaa0940864e6e) | [0x47648958...](https://voyager.online/tx/0x47648958215b9058a7d6774832b9922981160287b329c2751398af26ad27f89) |  | 162005120 | 2.884245 |
+| declare-verifiers | declare Ed25519Verifier (class 0x79417bddb5f7d5b2ed5b3e7edfd3ce8e6b301fa3ef0933d7e8211248224fdd1) | [0x6b7d18e0...](https://voyager.online/tx/0x6b7d18e0e790dfd5d628e2b1a91dfb54c3baab3cb15e696d199c14354b769a1) |  | 1438736000 | 25.665551 |
+| declare-verifiers | declare JwtES256AppleVerifier (class 0x4f73cf7b0e095542d4fa3ba9bd1358faa2662eb6df8232bca190101c8f6c755) | [0x71d444ce...](https://voyager.online/tx/0x71d444cea98a5cb449b9a4a25cbf80730c478a5fe6677a5f075c3bc5f014367) |  | 1166321280 | 20.853906 |
+| declare-verifiers | declare JwtES256AppleSubVerifier (class 0x5b902f45bfea4d6811afdbbf2762d3172899a35295d58535054a6f82a9f19d4) | [0x7aa43956...](https://voyager.online/tx/0x7aa4395603cb7928c7a0c8a44480d3cf72136ebd7f2a250593702427ba6d635) |  | 1224624000 | 21.911597 |
+| declare-verifiers | declare KmsK1Admin (class 0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0) | [0x53b3e0e6...](https://voyager.online/tx/0x53b3e0e68be900a292efbe4b9112e6919704f46ccced0ea7eaee9ef9eb924c6) |  | 229866880 | 4.112906 |

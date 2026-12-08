@@ -12,6 +12,7 @@
 //                     its roles are handed to the Foundation's admin later). Pin its address in
 //                     src/social/component.cairo and rebuild before `declare`.
 //   declare           declare the three verifier classes, DevAccount and KamuiAccount
+//   declare-verifiers declare the seven registry verifier classes (M2) and KmsK1Admin
 //   deploy            deploy a DevAccount with a fresh STARK owner key, fund it with 1 STRK
 //   owners            STARK tx; add a passkey owner, passkey self-paid and sponsored tx; add a
 //                     Starknet wallet owner, wallet tx; passkey approves a session; session txs
@@ -230,6 +231,12 @@ switch (phase) {
   }
   case 'declare': {
     for (const name of ['StarkVerifier', 'WebAuthnP256Verifier', 'StarkSnip12Verifier', 'DevAccount', 'KamuiAccount', 'Target']) await declareClass(name);
+    break;
+  }
+  case 'declare-verifiers': {
+    // The seven classes an account adopts through its registry (M2), and the registry
+    // administrator class for the Foundation's KMS key.
+    for (const name of ['Secp256k1Verifier', 'EIP191Secp256k1Verifier', 'EIP712Secp256k1Verifier', 'P256Verifier', 'Ed25519Verifier', 'JwtES256AppleVerifier', 'JwtES256AppleSubVerifier', 'KmsK1Admin']) await declareClass(name);
     break;
   }
   case 'deploy': {
