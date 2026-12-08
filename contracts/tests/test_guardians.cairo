@@ -7,8 +7,8 @@ use kamui::guardians::{
 };
 use kamui::owners::{
     IOwnerKindsDispatcher, IOwnerKindsDispatcherTrait, IOwnersDispatcherTrait,
-    IVerifierRegistryDispatcher, IVerifierRegistryDispatcherTrait, OWNER_ENVELOPE_TAG,
-    new_owner_message_hash,
+    IVerifierRegistryDispatcher, IVerifierRegistryDispatcherTrait, IVerifierRegistrySafeDispatcher,
+    IVerifierRegistrySafeDispatcherTrait, OWNER_ENVELOPE_TAG, new_owner_message_hash,
 };
 use kamui::pending_ops::{
     IPendingOpsDispatcher, IPendingOpsDispatcherTrait, OP_EXPIRY, TIMELOCK_ADD, TIMELOCK_REMOVE,
@@ -26,8 +26,8 @@ use starknet::account::Call;
 use starknet::{ClassHash, SyscallResultTrait};
 use super::snip12_fixture;
 use super::test_sessions::{
-    Env, FEE_CAP, NOW, add_session, as_owner, call, default_fees, owner_key, owners, session_key,
-    session_signature, setup, validate_raw, validate_session,
+    Env, FEE_CAP, NOW, add_session, as_owner, call, default_fees, new_owner_signature, owner_key,
+    owners, session_key, session_signature, setup, validate_raw, validate_session,
 };
 
 /// Ten days of session: the recovery tests move the clock by weeks.
@@ -748,4 +748,181 @@ fn only_the_account_cancels_a_recovery() {
     let _ = initiated(env);
     start_cheat_caller_address(env.account, 'anyone'.try_into().unwrap());
     guardians(env).cancel_guardian_recovery();
+}
+
+//
+// Review of #50: proposals die with the owner set
+//
+
+/// Adds `key` as a STARK owner through `add_owner`, with its acceptance signature.
+fn add_owner(env: Env, key: KeyPair<felt252, felt252>) {
+    let signature = new_owner_signature(env.account, key);
+    as_owner(env);
+    owners(env.account).add_owner(key.public_key, signature);
+}
+
+#[test]
+#[should_panic(expected: 'Ops: owners changed')]
+fn a_registry_proposal_dies_when_an_owner_is_added() {
+    let env = setup_guardians();
+    let mock = declare_class("MockVerifier");
+    as_owner(env);
+    let op = registry(env).propose_verifier_class('MOCK', mock);
+    add_owner(env, new_device());
+    warp(TIMELOCK_ADD);
+    registry(env).execute_verifier_class(op, 'MOCK', mock);
+}
+
+#[test]
+#[should_panic(expected: 'Ops: owners changed')]
+fn a_guardian_proposal_dies_when_an_owner_is_removed() {
+    let env = setup_guardians();
+    add_owner(env, new_device());
+    as_owner(env);
+    let op = guardians(env).propose_add_guardian(KIND_STARK, array![g1().public_key], 1);
+    // The key that may have made the proposal is removed.
+    as_owner(env);
+    owners(env.account).remove_owner(new_device().public_key);
+    warp(TIMELOCK_ADD);
+    guardians(env).execute_add_guardian(op, KIND_STARK, array![g1().public_key], 1);
+}
+
+#[test]
+#[feature("safe_dispatcher")]
+fn the_new_owner_set_proposes_the_same_change_again_and_executes_it() {
+    let env = setup_guardians();
+    let mock = declare_class("MockVerifier");
+    as_owner(env);
+    let old = registry(env).propose_verifier_class('MOCK', mock);
+    let old_generation = ops(env).get_pending_op(old).generation;
+    add_owner(env, new_device());
+    // Not `already pending`: the old proposal belongs to the previous owner set.
+    as_owner(env);
+    let new = registry(env).propose_verifier_class('MOCK', mock);
+    assert!(new != old);
+    assert_eq!(ops(env).get_pending_op(new).generation, old_generation + 1);
+    warp(TIMELOCK_ADD);
+    let safe = IVerifierRegistrySafeDispatcher { contract_address: env.account };
+    match safe.execute_verifier_class(old, 'MOCK', mock) {
+        Ok(_) => panic!("the old proposal executed"),
+        Err(e) => assert!(*e.at(0) == 'Ops: owners changed'),
+    }
+    registry(env).execute_verifier_class(new, 'MOCK', mock);
+    assert_eq!(kinds(env).get_verifier_class('MOCK'), mock);
+}
+
+//
+// Review of #50: a guardian is never an owner
+//
+
+#[test]
+#[should_panic(expected: 'Owners: is a guardian')]
+fn a_stark_guardian_key_cannot_be_added_as_an_owner() {
+    let env = setup_guardians();
+    add_stark_guardian(env, g1(), 1);
+    add_owner(env, g1());
+}
+
+#[test]
+#[should_panic(expected: 'Owners: is a guardian')]
+fn a_passkey_guardian_cannot_be_added_as_an_owner_of_its_kind() {
+    let env = setup_guardians();
+    let pubkey = passkey_pubkey(passkey());
+    as_owner(env);
+    let op = guardians(env).propose_add_guardian(KIND_WEBAUTHN_P256, pubkey.clone(), 1);
+    warp(TIMELOCK_ADD);
+    guardians(env).execute_add_guardian(op, KIND_WEBAUTHN_P256, pubkey, 1);
+    // The same passkey, with a valid acceptance signature, through `add_owner_of_kind`.
+    add_passkey(env);
+}
+
+//
+// Review of #50: the recovery's new key fits the owner set
+//
+
+#[test]
+#[should_panic(expected: 'Guardians: invalid new key')]
+fn a_recovery_onto_a_key_too_long_for_the_owner_set_is_refused_at_initiation() {
+    let env = setup_guardians();
+    // A verifier that accepts any key, so only the owner set's bound can stop this.
+    install_verifier(env, 'EVIL', declare_class("EvilTrueVerifier"));
+    add_stark_guardian(env, g1(), 1);
+    let nine_felts = array![1, 2, 3, 4, 5, 6, 7, 8, 9];
+    guardians(env).initiate_guardian_recovery('EVIL', nine_felts, expiry(), array![]);
+}
+
+#[test]
+#[should_panic(expected: 'Guardians: invalid new key')]
+fn a_recovery_onto_an_empty_key_is_refused_at_initiation() {
+    let env = setup_guardians();
+    add_stark_guardian(env, g1(), 1);
+    guardians(env).initiate_guardian_recovery(KIND_STARK, array![], expiry(), array![]);
+}
+
+//
+// Review of #50: a pending recovery pins its kind
+//
+
+/// One STARK guardian and a recovery pending onto a `'MOCK'` key: a kind no owner and no
+/// guardian uses.
+fn recovery_pending_onto_mock(env: Env) {
+    install_verifier(env, 'MOCK', declare_class("MockVerifier"));
+    add_stark_guardian(env, g1(), 1);
+    let new_pubkey = array![0x4242];
+    let expires_at = expiry();
+    let hash = guardians(env).guardian_recovery_hash('MOCK', new_pubkey.clone(), expires_at);
+    let (r, s) = g1().sign(hash).unwrap();
+    let approvals = array![GuardianApproval { guardian_id: 0, signature: array![r, s] }];
+    start_cheat_caller_address(env.account, 'relayer'.try_into().unwrap());
+    guardians(env).initiate_guardian_recovery('MOCK', new_pubkey, expires_at, approvals);
+    assert!(guardians(env).get_pending_guardian_recovery().active);
+}
+
+#[test]
+#[should_panic(expected: 'Owners: kind in use')]
+fn the_kind_a_pending_recovery_adds_cannot_be_removed() {
+    let env = setup_guardians();
+    recovery_pending_onto_mock(env);
+    as_owner(env);
+    registry(env).propose_remove_verifier_class('MOCK');
+}
+
+#[test]
+fn the_owner_veto_releases_the_kind_a_recovery_pinned() {
+    let env = setup_guardians();
+    recovery_pending_onto_mock(env);
+    as_owner(env);
+    guardians(env).cancel_guardian_recovery();
+    as_owner(env);
+    let op = registry(env).propose_remove_verifier_class('MOCK');
+    assert_eq!(ops(env).get_pending_op(op).kind, 'REMOVE_VERIFIER');
+}
+
+//
+// Review of #50: cancelling an old proposal leaves its successor alone
+//
+
+#[test]
+#[feature("safe_dispatcher")]
+fn cancelling_an_expired_proposal_does_not_drop_the_live_one() {
+    let env = setup_guardians();
+    let mock = declare_class("MockVerifier");
+    as_owner(env);
+    let a = registry(env).propose_verifier_class('MOCK', mock);
+    // A expires; the same change can be proposed again.
+    warp(TIMELOCK_ADD + OP_EXPIRY + 1);
+    as_owner(env);
+    let b = registry(env).propose_verifier_class('MOCK', mock);
+    // Cancelling A must leave the live pointer, which names B, in place.
+    as_owner(env);
+    registry(env).cancel_registry_op(a);
+    let safe = IVerifierRegistrySafeDispatcher { contract_address: env.account };
+    as_owner(env);
+    match safe.propose_verifier_class('MOCK', mock) {
+        Ok(_) => panic!("a third proposal went through"),
+        Err(e) => assert!(*e.at(0) == 'Ops: already pending'),
+    }
+    warp(TIMELOCK_ADD);
+    registry(env).execute_verifier_class(b, 'MOCK', mock);
+    assert_eq!(kinds(env).get_verifier_class('MOCK'), mock);
 }

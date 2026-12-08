@@ -148,7 +148,7 @@ pub mod GuardiansComponent {
         StoragePointerWriteAccess,
     };
     use starknet::{get_block_timestamp, get_contract_address, get_tx_info};
-    use crate::owners::OwnersComponent;
+    use crate::owners::{MAX_PUBKEY_FELTS, OwnersComponent};
     use crate::pending_ops::{PendingOpsComponent, TIMELOCK_ADD, TIMELOCK_REMOVE};
     use crate::signer::interface::owner_commitment;
     use super::{
@@ -252,6 +252,7 @@ pub mod GuardiansComponent {
         pub const INVALID_PUBKEY: felt252 = 'Guardians: invalid pubkey';
         pub const UNKNOWN_KIND: felt252 = 'Guardians: unknown kind';
         pub const NEW_OWNER_TAKEN: felt252 = 'Guardians: new owner taken';
+        pub const INVALID_NEW_KEY: felt252 = 'Guardians: invalid new key';
     }
 
     #[embeddable_as(GuardiansImpl)]
@@ -429,9 +430,14 @@ pub mod GuardiansComponent {
             assert(expires_at <= now + MAX_APPROVAL_VALIDITY, Errors::APPROVAL_TOO_LONG);
 
             // The new owner must be a well-formed key of an accepted kind, and not already an
-            // owner or a guardian.
+            // owner or a guardian. The owner set stores at most `MAX_PUBKEY_FELTS` felts, so a
+            // longer key is refused here rather than at finalization, seven days later.
             let mut owners = get_dep_component_mut!(ref self, Owners);
             assert(!owners.verifier_class(new_kind).is_zero(), Errors::UNKNOWN_KIND);
+            assert(
+                new_pubkey.len() > 0 && new_pubkey.len() <= MAX_PUBKEY_FELTS,
+                Errors::INVALID_NEW_KEY,
+            );
             assert(
                 owners.validate_kind_pubkey(new_kind, new_pubkey.span()), Errors::INVALID_PUBKEY,
             );
@@ -622,8 +628,15 @@ pub mod GuardiansComponent {
             pubkey
         }
 
-        /// Whether any guardian is of `kind`.
+        /// Whether any guardian is of `kind`, or a pending recovery would add an owner of
+        /// `kind`. The pending case pins the kind's verifier class for the seven days of the
+        /// delay: without it the class could be removed and the recovery would fail at
+        /// finalization. The owner's veto (`cancel_guardian_recovery`) releases the kind.
         fn uses_kind(self: @ComponentState<TContractState>, kind: felt252) -> bool {
+            let pending = self.Guardians_pending.read();
+            if pending.active && pending.new_kind == kind {
+                return true;
+            }
             let mut used = false;
             for i in 0..MAX_GUARDIANS {
                 let record = self.Guardians_records.read(i);
@@ -633,6 +646,11 @@ pub mod GuardiansComponent {
                 }
             }
             used
+        }
+
+        /// Whether a guardian with `commitment` exists.
+        fn is_guardian(self: @ComponentState<TContractState>, commitment: felt252) -> bool {
+            commitment != 0 && self.find_guardian(commitment) != MAX_GUARDIANS
         }
 
         /// Slot of the guardian with `commitment`, or `MAX_GUARDIANS`.

@@ -17,6 +17,15 @@ Cairo contracts for the Kamui account. Not audited. Do not deploy with real fund
 | `src/jwt/`, `src/social/` | From keep-starknet-strange/social-account (MIT). Unchanged except `social/component.cairo`, which reaches the account's keys through a `RecoveryTarget` trait instead of `get_public_key` and `set_public_key`. See `THIRD_PARTY.md`. |
 | `src/mocks.cairo` | Test contracts, including `DevAccount`: the same core, owners and sessions with a first owner key set at deployment, for devnets. |
 
+## One class per network
+
+The account class pins the JwkRegistry it trusts (`src/social/component.cairo`), and the registry
+differs per network, so there is one class hash per network. A Scarb feature picks the pin:
+`scarb build` (feature `mainnet`, the default) is the mainnet class; `scarb build
+--no-default-features --features sepolia` is the Sepolia class, pinned to the registry the hosted
+keychain and the prover use (`services/backend/deployments.env`). Enabling both features does not
+compile. A build for one network can never verify a login against the other's registry.
+
 ## Owners, recovery and sessions
 
 - An owner is `(kind, pubkey)`. The class ships with three kinds: `STARK` (a device key, or the key a login adds), `WEBAUTHN_P256` (a passkey, verified on chain) and `STARK_SNIP12` (Bramble, Braavos or Ready approving through `wallet_signTypedData` under Kamui's SNIP-12 domain). A STARK owner signs with a plain `[r, s]`; any owner signs the envelope `['KAMUI_SIGNER_V1', slot, kind, payload...]`, which the account routes by its tag before any length rule.
