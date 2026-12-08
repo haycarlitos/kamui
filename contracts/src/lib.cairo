@@ -10,6 +10,8 @@ pub mod signer {
     pub mod eip191_secp256k1;
     pub mod eip712_secp256k1;
     pub mod interface;
+    pub mod jwt_es256;
+    pub mod jwt_es256_apple_sub;
     pub mod secp256k1;
     pub mod snip12;
     pub mod stark;
