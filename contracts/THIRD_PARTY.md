@@ -71,6 +71,11 @@ note of its source at the top.
   with the r/s range and low-s checks, size bounds on the header, payload and subject, offset
   checks before indexing, anchored `nonce`, `iss` and `sub` members, an `alg` check on the
   decoded header and a non-zero `sub_hash` added.
+- `src/signer/p256.cairo` from `src/signer/p256/verifier.cairo`, with the r/s range and low-s
+  checks and the coordinate range check added, and the unused `y_parity` felt removed.
+- `src/signer/ed25519.cairo` from `src/signer/ed25519/verifier.cairo`, with the `s < L` check
+  (garaga does not make it), the exact message length and the no-trailing-felts check added;
+  `scripts/gen-ed25519-fixture.mjs` from `scripts/ts/regen-ed25519-fixture.mjs`.
 - `src/owners.cairo`: the owner-of-a-kind model, the verifier registry, the reentrancy flag
   around verifier calls and the fail-closed dispatch come from `src/account.cairo` and
   `src/owner_set/`; the slot model, anchor and hooks are Kamui's.
