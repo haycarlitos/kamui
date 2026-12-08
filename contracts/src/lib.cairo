@@ -8,6 +8,8 @@ pub mod pending_ops;
 pub mod signer {
     pub mod classes;
     pub mod interface;
+    pub mod jwt_es256;
+    pub mod jwt_es256_apple_sub;
     pub mod snip12;
     pub mod stark;
     pub mod stark_snip12;

@@ -1,3 +1,5 @@
+pub mod jwt_es256_apple_sub_fixture;
+pub mod jwt_es256_fixture;
 pub mod kms_k1_vector;
 pub mod snip12_fixture;
 pub mod test_guardians;
@@ -6,6 +8,7 @@ pub mod test_outside_execution;
 pub mod test_recovery;
 pub mod test_sessions;
 pub mod test_signers;
+pub mod test_signers_jwt_es256;
 pub mod test_spending;
 pub mod upstream_test_prove_jwt;
 pub mod upstream_test_prover_executor;
