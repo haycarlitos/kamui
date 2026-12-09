@@ -136,6 +136,29 @@ async function afterFrameAppears(page: Page) {
   await page.waitForTimeout(600);
 }
 
+/**
+ * Holds the requests to `url` that `match` picks, until `release` is called; the fakes then answer
+ * them. `reached` settles when the first one arrives.
+ */
+async function hold(context: BrowserContext, url: string | RegExp | ((url: URL) => boolean), match: (body: any) => boolean = () => true) {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let arrived!: () => void;
+  const reached = new Promise<void>((resolve) => (arrived = resolve));
+  await context.route(url, async (route) => {
+    let body: unknown = null;
+    try {
+      body = route.request().postDataJSON();
+    } catch { /* no JSON body */ }
+    if (route.request().method() !== 'OPTIONS' && match(body)) {
+      arrived();
+      await released;
+    }
+    await route.fallback();
+  });
+  return { reached, release };
+}
+
 /** Clicks a consent button: held while it appears and until it is wholly in view, then live. */
 async function consent(page: Page, name: string) {
   const button = page.frameLocator(FRAME).getByRole('button', { name, exact: true });
@@ -245,6 +268,25 @@ test.describe('frame mode', () => {
     expect(result.message).toBe('keychain: denied by the user');
     await expect(page.locator(FRAME)).toBeHidden();
     expect(await page.evaluate(() => sessionStorage.getItem('kamui.connection'))).toBeNull();
+  });
+
+  test('an approval being sent stays disabled when the frame is resized, and is sent once', async ({ page, context }) => {
+    const world = await setup(context, page);
+    const sending = await hold(context, new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`));
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    const approve = frame.getByRole('button', { name: 'Approve', exact: true });
+    await consent(page, 'Approve');
+    await sending.reached;
+    // A resize makes the consent guard look at the button again, while its approval is in flight.
+    await page.setViewportSize({ width: 1200, height: 700 });
+    await page.waitForTimeout(300);
+    await expect(approve).toBeDisabled();
+    expect(await approve.getAttribute('data-running')).toBe('true');
+    sending.release();
+    const connected = await outcome(page);
+    expect(connected.ok).toBe(true);
+    expect(world.sponsorRequests).toHaveLength(1);
   });
 
   test('cancelling from the app hides the frame and the keychain puts the request away', async ({ page, context }) => {
