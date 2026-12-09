@@ -154,6 +154,10 @@ export class KamuiWallet {
   private resumeError: string | null = null;
   private approved: string | null = null;
   private ended: SessionEnd | null = null;
+  /** Each active `watch`: how to move it onto another connection, and how to cancel it. */
+  private readonly watches = new Map<(connection: Connection) => void, () => void>();
+  /** A popup or frame renewal in flight (`renew`), until it settles. */
+  private renewal: Promise<Connection> | null = null;
   /** Sponsored calls go one at a time, so two of them never sign the same nonce. */
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners: Record<WalletEvent, Set<WalletListener>> = { accountsChanged: new Set(), networkChanged: new Set() };
@@ -273,8 +277,7 @@ export class KamuiWallet {
   private async adopt(run: () => Promise<Connection>): Promise<Connection> {
     try {
       const connection = await run();
-      this.current = connection;
-      this.resuming = Promise.resolve(connection);
+      this.carryOn(connection);
       this.resumeError = null;
       this.emit('accountsChanged', [connection.account]);
       return connection;
@@ -294,10 +297,24 @@ export class KamuiWallet {
   async renew(): Promise<Connection> {
     const connection = this.connected();
     const options = this.connectOptions();
-    if (this.options.mode === 'popup') return this.adopt(() => extendWithPopup(connection, options, this.store, this.options.popup));
-    if (this.options.mode === 'frame') return this.adopt(() => extendWithFrame(connection, options, this.store, this.options.frame));
+    if (this.options.mode === 'popup') return this.renewing(this.adopt(() => extendWithPopup(connection, options, this.store, this.options.popup)));
+    if (this.options.mode === 'frame') return this.renewing(this.adopt(() => extendWithFrame(connection, options, this.store, this.options.frame)));
     this.page.navigate(beginExtend(connection, options, this.store));
     return new Promise<never>(() => {});
+  }
+
+  /**
+   * Marks a popup or frame renewal as in flight until it settles. The keychain registers the
+   * renewal on chain before it answers, so a watch can see it (`replaced`) before the renewed
+   * connection is stored; the watch waits for the renewal instead of ending the session.
+   */
+  private renewing(adopting: Promise<Connection>): Promise<Connection> {
+    this.renewal = adopting;
+    const settled = () => {
+      if (this.renewal === adopting) this.renewal = null;
+    };
+    adopting.then(settled, settled);
+    return adopting;
   }
 
   /** Forgets the session key. The session itself stays on the account until it expires or the user revokes it. */
@@ -305,7 +322,21 @@ export class KamuiWallet {
     this.drop(null);
   }
 
+  /**
+   * Takes `connection` as the live session in place of the current one (a renewal, or a first
+   * connection), and moves every active watch onto it: a watch left on the connection it replaced
+   * would stop at the renewal's own `replaced` and leave the new session unwatched.
+   */
+  private carryOn(connection: Connection): void {
+    this.current = connection;
+    this.resuming = Promise.resolve(connection);
+    for (const restart of [...this.watches.keys()]) restart(connection);
+  }
+
   private drop(end: SessionEnd | null): void {
+    // No session to watch any more: the watches end here, and a later connection starts its own.
+    for (const cancel of [...this.watches.values()]) cancel();
+    this.watches.clear();
     if (this.available()) forgetConnection(this.store);
     this.current = null;
     this.resuming = Promise.resolve(null);
@@ -414,28 +445,34 @@ export class KamuiWallet {
     let stopped = false;
     let stop = () => {};
     const start = (connection: Connection) => {
-      stop = watchSession(
-        connection,
-        this.options.provider,
-        (end) => {
-          if (stopped || this.current !== connection) return;
-          const renewed = end.reason === 'replaced' ? renewedConnection(connection, this.store) : null;
-          if (renewed) {
-            this.current = renewed;
-            this.resuming = Promise.resolve(renewed);
-            return start(renewed);
-          }
-          this.drop(end);
-          onEnded(end);
-        },
-        options,
-      );
+      stop();
+      if (stopped) return;
+      const ended = (end: SessionEnd): void => {
+        if (stopped || this.current !== connection) return;
+        const renewed = end.reason === 'replaced' ? renewedConnection(connection, this.store) : null;
+        // Moves this watch, and any other, onto the renewed session.
+        if (renewed) return this.carryOn(renewed);
+        // This wallet's own renewal, seen on chain before the keychain answered. The watch stays
+        // listed: a renewal that is adopted moves it (and `current` changes, so this returns);
+        // one that is refused or cancelled leaves the session replaced, and it ends here.
+        if (end.reason === 'replaced' && this.renewal) {
+          const again = () => ended(end);
+          return void this.renewal.then(again, again);
+        }
+        this.watches.delete(start);
+        this.drop(end);
+        onEnded(end);
+      };
+      stop = watchSession(connection, this.options.provider, ended, options);
     };
-    start(this.connected());
-    return () => {
+    const cancel = () => {
       stopped = true;
+      this.watches.delete(start);
       stop();
     };
+    start(this.connected());
+    this.watches.set(start, cancel);
+    return cancel;
   }
 
   /**

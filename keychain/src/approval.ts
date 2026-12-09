@@ -27,7 +27,7 @@ import type { Signing } from './owner';
 import { config, presets, provider } from './context';
 import { guardConsent } from './frame';
 import { scopeNodes } from './presets';
-import { answer } from './request';
+import { answer, withdrawn } from './request';
 import { recordSession, recordedOrigin } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { button, code, el, short, show, status, table } from './ui';
@@ -106,7 +106,8 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     const box = el('div', '', 'error');
     box.append(el('p', 'Kamui will not approve this request:'), list);
     nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));
-    show(...nodes);
+    // The app may have withdrawn the request while this page was being prepared.
+    if (!withdrawn(request)) show(...nodes);
     return;
   }
 
@@ -114,6 +115,8 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       status('Approving the session…');
       const calls = createSessionCalls(record.account, params, limits);
       const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
+      // Withdrawn by the app while it was being signed: nothing is sent.
+      if (withdrawn(request)) return;
       const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
       status('Waiting for the network…');
       await provider.waitForTransaction(transaction);
@@ -124,7 +127,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash, ...(reviewed ? { calls: session.calls } : {}) });
     }, true);
   nodes.push(...consent(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
-  show(...nodes);
+  if (!withdrawn(request)) show(...nodes);
 }
 
 /** The consent button, its refusal and the line frame mode writes when it holds the consent back. */
@@ -193,20 +196,23 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     const box = el('div', '', 'error');
     box.append(el('p', 'Kamui will not approve this request. Device keys, sessions and limits can only be changed here in Kamui, never by a site.'), list);
     nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));
-    show(...nodes);
+    // The app may have withdrawn the request while this page was being prepared.
+    if (!withdrawn(request)) show(...nodes);
     return;
   }
 
   const approve = button('Approve', async () => {
       status('Sending the transaction…');
       const call = await signing.outside(callsFromWire(request.calls), Math.floor(Date.now() / 1000) + 600);
+      // Withdrawn by the app while it was being signed: nothing is sent.
+      if (withdrawn(request)) return;
       const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
       status('Waiting for the network…');
       await provider.waitForTransaction(transactionHash);
       answer(request, { ok: true, transactionHash });
     }, true);
   nodes.push(...consent(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
-  show(...nodes);
+  if (!withdrawn(request)) show(...nodes);
 }
 
 //
@@ -260,7 +266,8 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
     const box = el('div', '', 'error');
     box.append(el('p', 'Kamui will not sign this message:'), list);
     nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));
-    show(...nodes);
+    // The app may have withdrawn the request while this page was being prepared.
+    if (!withdrawn(request)) show(...nodes);
     return;
   }
 
@@ -275,5 +282,5 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
       answer(request, { ok: true, account: record.account, chainId: record.chainId, signature });
     }, true);
   nodes.push(...consent(sign, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));
-  show(...nodes);
+  if (!withdrawn(request)) show(...nodes);
 }
