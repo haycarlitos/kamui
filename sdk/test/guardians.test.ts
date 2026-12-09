@@ -8,6 +8,8 @@ import {
   guardianOpPayload,
   guardianRecoveryExpired,
   pendingLiveStorageKey,
+  verifierOpId,
+  verifierOpPayload,
   GUARDIAN_ADD_TIMELOCK_SECONDS,
   GUARDIAN_RECOVERY_DELAY_SECONDS,
   OWNER_KINDS,
@@ -139,5 +141,18 @@ describe('reader', () => {
     const none = fakeProvider({});
     expect(await new KamuiReader(none.provider, ACCOUNT).liveOpFor(p.kind, p.payload)).toBeNull();
     expect(none.calls).toHaveLength(0);
+  });
+
+  test('verifierProposal finds an ADD_VERIFIER proposal through the live pointer, whatever the proposal count', async () => {
+    const classHash = '0x1234abcd';
+    const p = verifierOpPayload(OWNER_KINDS.EIP191_SECP256K1, classHash);
+    const opId = verifierOpId(OWNER_KINDS.EIP191_SECP256K1, classHash, 40); // past the old 24-count scan
+    expect(BigInt(opId)).toBe(BigInt(hash.computePoseidonHashOnElements([p.kind, p.payload, '0x28'])));
+    const slot = BigInt(pendingLiveStorageKey(p.kind, p.payload)).toString(16);
+    const opKey = BigInt(opId).toString(16);
+    const live = fakeProvider({ ops: { [opKey]: pending('ADD_VERIFIER', 2) }, storage: { [slot]: opId, [generationKey]: '0x2' } });
+    expect(await new KamuiReader(live.provider, ACCOUNT).verifierProposal(OWNER_KINDS.EIP191_SECP256K1, classHash)).toEqual({ opId: '0x' + opKey, op: expect.objectContaining({ kind: 'ADD_VERIFIER' }) });
+    const stale = fakeProvider({ ops: { [opKey]: pending('ADD_VERIFIER', 2) }, storage: { [slot]: opId, [generationKey]: '0x3' } });
+    expect(await new KamuiReader(stale.provider, ACCOUNT).verifierProposal(OWNER_KINDS.EIP191_SECP256K1, classHash)).toBeNull();
   });
 });

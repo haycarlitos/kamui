@@ -2,7 +2,7 @@
 import { hash, shortString, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
 import { MAX_OWNERS } from './constants.js';
 import { MAX_GUARDIANS, type GuardianRecord, type PendingGuardianRecovery } from './guardians.js';
-import { verifierOpId } from './owners.js';
+import { verifierOpPayload } from './owners.js';
 import { ownerKey } from './signers.js';
 import { sameFelt, toHex } from './utils.js';
 
@@ -151,12 +151,13 @@ export class KamuiReader {
   }
 
   /**
-   * The live proposal to add `classHash` for `kind`, if one exists: proposals are numbered by the
-   * account's count, so the first `maxCount` ids are tried (`verifierOpId`). Returns the id and the
+   * The live proposal to add `classHash` for `kind`, if one exists, read from the account's own
+   * pointer to it (`liveOpFor`), whatever the proposal count has reached. Returns the id and the
    * op, or null when none is pending.
    */
-  async verifierProposal(kind: string, classHash: string, maxCount = 24): Promise<{ opId: string; op: PendingOp } | null> {
-    return this.liveOp(Array.from({ length: maxCount }, (_, count) => verifierOpId(kind, classHash, count)), 'ADD_VERIFIER');
+  async verifierProposal(kind: string, classHash: string): Promise<{ opId: string; op: PendingOp } | null> {
+    const { kind: opKind, payload } = verifierOpPayload(kind, classHash);
+    return this.liveOpFor(opKind, payload);
   }
 
   /**
