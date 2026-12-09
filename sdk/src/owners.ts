@@ -71,7 +71,7 @@ export function removeOwnerOfKindCall(account: string, kind: string, pubkey: rea
 //
 // The three kinds the class ships with are seeded in the constructor. Every other kind enters an
 // account through a timelocked proposal: the account proposes `(kind, class_hash)`, 48 hours
-// pass, anyone executes it. The op id comes from the `OpProposed` event of the proposing
+// pass, the account executes it. The op id comes from the `OpProposed` event of the proposing
 // transaction (`proposedOps`), or from `poseidon('ADD_VERIFIER', poseidon(kind, class_hash),
 // proposal_count)` if the count is known.
 
@@ -83,7 +83,7 @@ export function proposeVerifierClassCall(account: string, kind: string, classHas
   return { contractAddress: account, entrypoint: 'propose_verifier_class', calldata: [toHex(kind), toHex(classHash)] };
 }
 
-/** `execute_verifier_class(op_id, kind, class_hash)`, by anyone once the timelock has passed. */
+/** `execute_verifier_class(op_id, kind, class_hash)`, sent by the account itself once the timelock has passed. */
 export function executeVerifierClassCall(account: string, opId: string, kind: string, classHash: string): Call {
   return { contractAddress: account, entrypoint: 'execute_verifier_class', calldata: [toHex(opId), toHex(kind), toHex(classHash)] };
 }
