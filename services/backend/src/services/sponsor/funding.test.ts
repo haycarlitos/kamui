@@ -208,7 +208,7 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
           estimateInvokeFee: async () => ({ overall_fee: 6n, resourceBounds: fixture.transaction.resource_bounds }),
           getSignedTransaction: async () => sign(),
           // The relay before attempts were numbered broadcast through execute.
-          execute: async () => { const h = signedTransactionHash(sign(), fixture.chainId); sent.push(h); return { transaction_hash: h }; },
+          execute: async () => { const h = signedTransactionHash(sign() as any, fixture.chainId); sent.push(h); return { transaction_hash: h }; },
         },
       };
       const initiate = (expiresAt: number) => ({ account, action: 'initiate' as const, newKind: '0x1', newPubkey: ['0xabc'], expiresAt, approvals: [{ guardianId: 0, signature: ['0x1', '0x2'] }] });
