@@ -16,7 +16,7 @@ A guardian approves a recovery onto `(newKind, newPubkey)` by signing `KamuiRead
 
 ## In the keychain
 
-The account page lists the guardians and the threshold, proposes a Starknet wallet extension or an Ethereum wallet as a guardian, finishes a proposal once its timelock has passed, and shows a recovery in flight with "Cancel this recovery". The sign-in page offers "Recover with a guardian" to a device that lost every owner: it names the account, the page finds the guardians present in that browser, they approve a recovery onto a key made there, and seven days later the device completes it and is signed in with that key. The guardians present must reach the threshold on their own; approvals are not combined across devices yet.
+The account page lists the guardians and the threshold, proposes a Starknet wallet extension or an Ethereum wallet as a guardian, finishes a proposal once its timelock has passed, and shows a recovery in flight with "Cancel this recovery". The sign-in page offers "Recover with a guardian" to a device that lost every owner: it names the account, the page finds the guardians present in that browser, they approve a recovery onto a key made there, and seven days later the device completes it and is signed in with that key. The key is saved before the initiation is sent and kept until the chain settles it: if the relay's answer is lost, the page waits until the recovery shows up or can no longer start (the account's recovery nonce moved, the approvals expired, or the transaction reverted) before it offers to start over. The guardians present must reach the threshold on their own; approvals are not combined across devices yet.
 
 ## Checks the contract makes
 
