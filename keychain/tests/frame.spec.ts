@@ -325,6 +325,20 @@ test.describe('frame mode', () => {
     await expect(page.locator(FRAME)).toBeHidden();
   });
 
+  test('opening Kamui in a window from the frame leaves the frame\'s buttons working', async ({ page, context }) => {
+    await setup(context, page, { forget: true });
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await afterFrameAppears(page);
+    const opened = context.waitForEvent('page');
+    await frame.getByRole('button', { name: 'Open Kamui in a new window' }).click();
+    await (await opened).close();
+    for (const name of ['Use a passkey', 'Open Kamui in a new window', 'Cancel']) {
+      await expect(frame.getByRole('button', { name, exact: true })).toBeEnabled();
+    }
+  });
+
   test('cancelling from the app hides the frame and the keychain puts the request away', async ({ page, context }) => {
     await setup(context, page, { forget: true });
     await start(page, 'connect');
