@@ -218,9 +218,15 @@ test.describe('passkeys', () => {
     const sent = world.sponsorRequests.length;
     await page.getByRole('button', { name: 'Add a passkey', exact: true }).click();
     await confirm(page, true);
-    await expect(page.locator('p.error')).toBeVisible();
+    await expect(page.locator('p.error')).toContainText(/InvalidState|exclude|already|registered/i);
     expect(world.kindOwners).toHaveLength(1);
     expect(world.sponsorRequests).toHaveLength(sent);
+
+    // The passkey this device signs as is untouched: it still signs for the account.
+    await page.getByRole('button', { name: 'Revoke all sessions' }).click();
+    await confirm(page, true);
+    await expect.poll(() => world.sponsorRequests.length).toBe(sent + 1);
+    expect(world.sponsorRequests.at(-1)!.calls[0]!.selector).toBe(selectorOf('revoke_all_sessions'));
   });
 
   test('a passkey this device added to another account does not block a registration for this one', async ({ page }) => {
