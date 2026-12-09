@@ -18,7 +18,7 @@ import {
   parseAuthenticatorData,
   parseLoginRedirect,
   parsePepperFile,
-  passkeysAvailable,
+  webAuthnAvailable,
   pepperFromFile,
   toBase64Url,
   type LoginAttempt,
@@ -155,15 +155,13 @@ function showFrameSignIn(resume: Resume, reason: string) {
     nodes.push(el('p', `${origin} ${asks}. Sign in first.`));
   }
   if (reason) nodes.push(el('p', reason, 'note'));
+  // Offered wherever WebAuthn exists: the passkey may be on a security key, a phone or a
+  // password manager, which a platform-authenticator check does not see.
   const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume), true);
-  passkeyButton.hidden = true;
+  passkeyButton.hidden = !webAuthnAvailable();
   const passkeyNote = el('p', 'A passkey you added to your account signs you in here directly.', 'note');
-  passkeyNote.hidden = true;
+  passkeyNote.hidden = passkeyButton.hidden;
   nodes.push(passkeyButton, passkeyNote);
-  void passkeysAvailable().then((available) => {
-    passkeyButton.hidden = !available;
-    passkeyNote.hidden = !available;
-  });
   if (storageAccessAvailable()) {
     nodes.push(
       button("Use this browser's Kamui key", async () => {
@@ -236,14 +234,10 @@ export function showSignIn(resume: Resume, reason = '') {
   );
   if (config.appleClientId) nodes.push(button('Continue with Apple', signIn('apple'), true));
   const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume));
-  passkeyButton.hidden = true;
+  passkeyButton.hidden = !webAuthnAvailable();
   const passkeyNote = el('p', 'If you added a passkey to your account on another device, it signs you in here directly: no proving, and no session is ended.', 'note');
-  passkeyNote.hidden = true;
+  passkeyNote.hidden = passkeyButton.hidden;
   nodes.push(passkeyButton, passkeyNote);
-  void passkeysAvailable().then((available) => {
-    passkeyButton.hidden = !available;
-    passkeyNote.hidden = !available;
-  });
   if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
   const guardianNote = el('p', '', 'note');
   const guardianButton = button('Recover with a guardian', () => showGuardianRecovery(resume));
