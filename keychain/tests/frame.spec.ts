@@ -225,6 +225,10 @@ test.describe('frame mode', () => {
     await start(page, 'connect');
     const frame = page.frameLocator(FRAME);
     await expect(frame.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    // Chromium drops pointer input to a cross-origin frame for half a second after the frame
+    // appears or moves (its own defence against clickjacking). The consent button is held longer
+    // than that by the keychain; Deny is not, so a click right after the first paint is lost.
+    await page.waitForTimeout(600);
     await frame.getByRole('button', { name: 'Deny' }).click();
     const result = await outcome(page);
     expect(result.ok).toBe(false);
