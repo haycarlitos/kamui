@@ -14,7 +14,8 @@ export type FundingLimit = {
   maxFeePerPeriod: bigint;
   perAccountMaxFeePerPeriod: bigint;
 };
-export type FundingApp = FundingLimit & { credentialHash: string };
+/** `preset`: the reviewed preset whose sponsored methods are all this app's budget pays for (presets/README.md). */
+export type FundingApp = FundingLimit & { credentialHash: string; preset?: string };
 export type FundingPolicy = {
   global: FundingLimit;
   operations: Record<Exclude<FundingKind, 'wallet'>, FundingLimit> & { wallet?: FundingLimit };
@@ -86,7 +87,8 @@ export function parseFundingPolicy(v: any): FundingPolicy {
   const apps: Record<string, FundingApp> = Object.create(null);
   for (const [key, entry] of Object.entries(v.apps) as [string, any][]) {
     if (!keyPattern.test(key) || typeof entry?.credentialHash !== 'string' || !/^[0-9a-f]{64}$/.test(entry.credentialHash) || entry.credentialHash === createHash('sha256').update('').digest('hex')) return failPolicy();
-    apps[key] = { ...limit(entry), credentialHash: entry.credentialHash };
+    if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(entry.preset))) return failPolicy();
+    apps[key] = { ...limit(entry), credentialHash: entry.credentialHash, ...(entry.preset !== undefined ? { preset: entry.preset } : {}) };
   }
   return { global: limit(v.global), operations: { sponsor: limit(v.operations.sponsor), deployment: limit(v.operations.deployment), recovery: limit(v.operations.recovery), wallet: v.operations.wallet === undefined ? disabledFundingPolicy().operations.wallet! : limit(v.operations.wallet) }, apps, allowExternalPaymaster: v.allowExternalPaymaster };
 }
@@ -165,5 +167,6 @@ export function sponsorBudgetsFromFundingPolicy(policy: FundingPolicy): import('
   return { anonymous, byKey: new Map(Object.entries(policy.apps).map(([key, value]) => [key, {
     name: 'app_' + digest(key).slice(0, 20), txPerPeriod: value.txPerPeriod, periodSeconds: value.periodSeconds,
     perAccountPerPeriod: value.perAccountPerPeriod, maxFeePerTx: value.maxFeePerTx,
+    ...(value.preset !== undefined ? { preset: value.preset } : {}),
   }])) };
 }

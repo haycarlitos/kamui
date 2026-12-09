@@ -30,6 +30,7 @@ export default defineConfig({
           { text: 'Owners', link: '/guide/owners' },
           { text: 'Guardians', link: '/guide/guardians' },
           { text: 'Sponsorship', link: '/guide/sponsorship' },
+          { text: 'Presets', link: '/guide/presets' },
           { text: 'Popup mode', link: '/guide/popup' },
           { text: 'Frame mode', link: '/guide/frame' },
           { text: 'Status and limitations', link: '/guide/limitations' },

@@ -12,6 +12,7 @@ export * from './reader.js';
 export * from './registry.js';
 export * from './sessionAccount.js';
 export * from './sessions.js';
+export * from './presets.js';
 export * from './signers.js';
 export * from './guardians.js';
 export * from './ownerAccount.js';

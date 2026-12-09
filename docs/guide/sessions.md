@@ -12,8 +12,10 @@ type ConnectOptions = {
   validUntil: number;    // unix seconds
   maxCalls: number;      // sponsored transactions the session may send
   maxFeePerTx?: bigint;  // fee cap per self-paid transaction, in fri. 0 (default) = sponsored only
-  calls: { to: string; entrypoint: string }[];  // the scope: contract + function pairs
+  calls?: { to: string; entrypoint: string }[]; // the scope: contract + function pairs
   limits?: SpendingLimit[];                       // per-token spending limits
+  preset?: string;       // a reviewed preset's id, in place of calls and limits (see Presets)
+  override?: boolean;    // with preset: ask for calls and limits as given, shown as unverified
 };
 
 type SpendingLimit = {
@@ -24,7 +26,7 @@ type SpendingLimit = {
 };
 ```
 
-The keychain shows the user every contract and function, the expiry, the call and fee caps, and each spending limit with the token's name and exact amount. It also tells them the session can sign messages as their account while it lasts.
+The keychain shows the user every contract and function, the expiry, the call and fee caps, and each spending limit with the token's name and exact amount. It also tells them the session can sign messages as their account while it lasts. With a [preset](/guide/presets), the contracts and functions are shown by the names the review gave them.
 
 ## Rules the keychain enforces
 

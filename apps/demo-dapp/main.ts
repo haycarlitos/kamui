@@ -60,6 +60,9 @@ function connect() {
         appName: 'Ping demo',
         validUntil: Math.floor(Date.now() / 1000) + 2 * 3600,
         maxCalls: 20,
+        // The reviewed preset presets/ping-demo.json names this scope for http://localhost:5175.
+        // The calls are sent too, for a keychain that does not know presets yet.
+        preset: 'ping-demo',
         calls: [{ to: config.target, entrypoint: 'ping' }],
       },
       sessionStorage,

@@ -31,6 +31,7 @@ Kamui is a **development preview**. Read this page before you plan a launch on i
 ### Sponsorship
 
 - **Approval is manual.** Ask the Kamui team for an app key and token. There is no dashboard, usage view or self-serve rotation.
+- **A budget without a preset pays for any call the account accepts.** Naming a [preset](/guide/presets) in the app's funding entry limits the budget to the preset's sponsored methods; it is optional today and recommended on mainnet. The on-chain predicate a preset method could name (a contract that says whether a call is worth sponsoring) is not implemented.
 - **Every sponsored call needs your server**, because the credential cannot be in the browser.
 
 ### Users

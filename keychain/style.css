@@ -17,6 +17,9 @@ pre { font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break:
 .note { color: #5c5c66; font-size: 14px; }
 .warn { background: #fff7e0; border: 1px solid #e8c766; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
 .error { background: #fdecec; border: 1px solid #e59a9a; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
+.reviewed { background: #e9f6ec; border: 1px solid #7fc48f; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
+.contract { margin: 12px 0; }
+.contract-name { margin: 4px 0; }
 #status { color: #5c5c66; min-height: 1.5em; }
 ul { padding-left: 20px; }
 .session { border-top: 2px solid #1b1b1f; margin: 16px 0; padding-top: 4px; }

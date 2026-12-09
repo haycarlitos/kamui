@@ -23,6 +23,7 @@
 // page on that same origin (the browser's referrer). That stops a link on another site from
 // asking in an app's name with its own session key.
 import { CallData, type BigNumberish, type Call, type ProviderInterface, type TypedData } from 'starknet';
+import { MAX_SESSION_SCOPE_ENTRIES } from './constants.js';
 import { typedDataFelt, typedDataFields, typedDataHash } from './messages.js';
 import { searchSessionNonce, sessionOutsideExecution } from './outside.js';
 import { KamuiReader } from './reader.js';
@@ -54,10 +55,19 @@ export type ConnectRequest = {
   /** A display name. Shown next to the origin, never instead of it. */
   appName?: string;
   session: WireSession;
+  /**
+   * The id of a reviewed preset (`presets/<id>.json`). When the keychain has it for this origin
+   * and network, the preset's scope and spending limits replace `session.calls` and
+   * `session.limits`, and the approval screen shows the reviewed names. See presets.ts.
+   */
+  preset?: string;
+  /** With `preset`: use the request's own scope even where the preset has one. Shown as unverified. */
+  override?: boolean;
 };
 
 export type ConnectResult =
-  | { v: 1; id: string; ok: true; account: string; chainId: string; classHash: string }
+  /** `calls` is present when a preset's scope replaced the request's: what the session covers. */
+  | { v: 1; id: string; ok: true; account: string; chainId: string; classHash: string; calls?: ScopedCall[] }
   | { v: 1; id: string; ok: false; error: string };
 
 /** One call of an execute request, as it travels: calldata as hex felts. */
@@ -214,7 +224,9 @@ export function parseConnectRequest(fragment: string, referrer: string): Connect
   if (!isHex(s.publicKey)) throw new Error('keychain: bad session key');
   if (!isPositiveInt(s.validUntil) || !isPositiveInt(s.maxCalls)) throw new Error('keychain: bad session limits');
   if (!isHex(s.maxFeePerTx)) throw new Error('keychain: bad fee cap');
-  if (!Array.isArray(s.calls) || s.calls.length === 0) throw new Error('keychain: the session names no contract');
+  if (data.preset !== undefined && (typeof data.preset !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(data.preset))) throw new Error('keychain: bad preset id');
+  if (data.override !== undefined && (typeof data.override !== 'boolean' || data.preset === undefined)) throw new Error('keychain: bad preset override');
+  if (!Array.isArray(s.calls) || (s.calls.length === 0 && data.preset === undefined)) throw new Error('keychain: the session names no contract');
   for (const call of s.calls) {
     if (!isHex(call?.to) || typeof call?.entrypoint !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(call.entrypoint)) {
       throw new Error('keychain: bad scope entry');
@@ -232,6 +244,8 @@ export function parseConnectRequest(fragment: string, referrer: string): Connect
     id: data.id,
     redirectUri: redirect.toString(),
     appName: data.appName,
+    ...(data.preset !== undefined ? { preset: data.preset } : {}),
+    ...(data.override !== undefined ? { override: data.override } : {}),
     session: {
       publicKey: s.publicKey,
       validUntil: s.validUntil,
@@ -420,8 +434,13 @@ export type ConnectOptions = {
   maxCalls: number;
   /** Fee cap per self-paid transaction, in fri. Leave at 0 for a sponsored-only session. */
   maxFeePerTx?: BigNumberish;
-  calls: ScopedCall[];
+  /** The scope to ask for. May be left out when `preset` names one; with both, the preset wins unless `override` is set. */
+  calls?: ScopedCall[];
   limits?: SpendingLimit[];
+  /** A reviewed preset's id. The keychain uses its scope for the current network when it has one. */
+  preset?: string;
+  /** Ask for `calls` and `limits` as given even where the preset has a scope. The user sees the request as unverified. */
+  override?: boolean;
 };
 
 export type Connection = {
@@ -470,17 +489,22 @@ export function beginExtend(connection: Connection, options: ConnectOptions, sto
 }
 
 function connectUrl(options: ConnectOptions, key: { privateKey: string; publicKey: string }, store: KeyValueStore): string {
+  const calls = options.calls ?? [];
+  if (calls.length === 0 && options.preset === undefined) throw new Error('keychain: a connect request needs calls or a preset');
+  if (options.override && options.preset === undefined) throw new Error('keychain: override needs a preset');
   const request: ConnectRequest = {
     v: 1,
     id: randomFelt(),
     redirectUri: options.redirectUri,
     appName: options.appName,
+    ...(options.preset !== undefined ? { preset: options.preset } : {}),
+    ...(options.override ? { override: true } : {}),
     session: {
       publicKey: key.publicKey,
       validUntil: options.validUntil,
       maxCalls: options.maxCalls,
       maxFeePerTx: toHex(options.maxFeePerTx ?? 0),
-      calls: options.calls,
+      calls,
       limits: (options.limits ?? []).map((limit) => ({
         token: limit.token,
         maxPerCall: toHex(limit.maxPerCall),
@@ -519,6 +543,15 @@ export function finishConnect(fragment: string, store: KeyValueStore): Connectio
   store.removeItem(PENDING);
   if (data.ok !== true) throw new Error(`keychain: ${typeof data.error === 'string' ? data.error : 'refused'}`);
   if (!isHex(data.account) || !isHex(data.chainId) || !isHex(data.classHash)) throw new Error('keychain: the answer is malformed');
+  // A preset's scope replaced what was asked: the keychain says what the session covers.
+  let calls = pending.calls;
+  if (data.calls !== undefined) {
+    if (!Array.isArray(data.calls) || data.calls.length === 0 || data.calls.length > MAX_SESSION_SCOPE_ENTRIES ||
+        !data.calls.every((call: any) => isHex(call?.to) && typeof call?.entrypoint === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(call.entrypoint))) {
+      throw new Error('keychain: the answer is malformed');
+    }
+    calls = data.calls.map((call: ScopedCall) => ({ to: call.to, entrypoint: call.entrypoint }));
+  }
   const connection: Connection = {
     account: data.account,
     chainId: data.chainId,
@@ -527,7 +560,7 @@ export function finishConnect(fragment: string, store: KeyValueStore): Connectio
       ...pending.key,
       validUntil: pending.validUntil,
       maxCalls: pending.maxCalls,
-      ...(pending.calls ? { calls: pending.calls } : {}),
+      ...(calls ? { calls } : {}),
     },
   };
   store.setItem(CONNECTION, JSON.stringify(connection));

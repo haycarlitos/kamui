@@ -18,6 +18,7 @@ Send the user to `GET {keychainUrl}/connect#kamui=<payload>`:
   "id": "0x5c1e…",
   "redirectUri": "https://mygame.example/",
   "appName": "My game",
+  "preset": "my-game",
   "session": {
     "publicKey": "0x0123…",
     "validUntil": 1763200000,
@@ -38,19 +39,22 @@ Send the user to `GET {keychainUrl}/connect#kamui=<payload>`:
 |---|---|
 | `redirectUri` | `https:`, or `http:` with host `localhost`. No fragment. Its origin must equal the origin of the page that navigated to the keychain (`document.referrer`). |
 | `appName` | Optional, at most 60 characters. Shown as text next to the origin. |
+| `preset` | Optional. The id of a [reviewed preset](/guide/presets), `[a-z0-9][a-z0-9-]{0,39}`. When the keychain has it for the request's origin and the account's network, the preset's scope and limits replace `session.calls` and `session.limits`. A preset the keychain does not have, or that does not list the origin, refuses the request. |
+| `override` | Optional, only with `preset`. `true` asks for `session.calls` and `session.limits` as sent even where the preset has a scope; the user sees the request as unverified. |
 | `session.publicKey` | The Stark public key (x coordinate) of the session key. You keep the private key. |
 | `session.validUntil`, `session.maxCalls` | Positive integers. `validUntil` is unix seconds. |
-| `session.calls` | At least one entry, at most 64. `entrypoint` matches `[A-Za-z_][A-Za-z0-9_]{0,63}`. |
+| `session.calls` | At least one entry (may be empty with `preset`), at most 64. `entrypoint` matches `[A-Za-z_][A-Za-z0-9_]{0,63}`. |
 | `session.limits` | Required for each token whose `transfer`, `approve`, `increase_allowance` or `increaseAllowance` is in `calls`. |
 
 The keychain redirects to `redirectUri#kamui=<answer>`:
 
 ```json
 { "v": 1, "id": "0x5c1e…", "ok": true, "account": "0x07a1…", "chainId": "0x534e5f5345504f4c4941", "classHash": "0x1e12…" }
+{ "v": 1, "id": "0x5c1e…", "ok": true, "account": "0x07a1…", "chainId": "0x534e5f5345504f4c4941", "classHash": "0x1e12…", "calls": [{ "to": "0x2f8c…", "entrypoint": "ping" }] }
 { "v": 1, "id": "0x5c1e…", "ok": false, "error": "denied by the user" }
 ```
 
-Check that `id` matches the request you sent before trusting the answer.
+`calls` is present when a preset's scope replaced the request's: it is what the session covers. Check that `id` matches the request you sent before trusting the answer.
 
 ### Renewing
 
