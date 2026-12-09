@@ -2,7 +2,7 @@
   "$schema": "../../../presets/schema.json",
   "id": "paid-game",
   "name": "Paid Game",
-  "origins": ["http://localhost:5198"],
+  "origins": ["http://localhost:5195"],
   "chains": {
     "SN_SEPOLIA": {
       "contracts": [

@@ -6,8 +6,8 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, finishConnect, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
 import { KEYCHAIN, installApp, installFakes, newWorld, type World } from './fakes';
 
-const APP = 'http://localhost:5199';
-const OTHER_SITE = 'http://localhost:5198';
+const APP = 'http://localhost:5196';
+const OTHER_SITE = 'http://localhost:5195';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
 
 function memoryStore(): KeyValueStore {

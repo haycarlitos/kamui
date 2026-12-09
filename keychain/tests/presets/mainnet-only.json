@@ -2,7 +2,7 @@
   "$schema": "../../../presets/schema.json",
   "id": "mainnet-only",
   "name": "Mainnet Only",
-  "origins": ["http://localhost:5199"],
+  "origins": ["http://localhost:5196"],
   "chains": {
     "SN_MAIN": {
       "contracts": [

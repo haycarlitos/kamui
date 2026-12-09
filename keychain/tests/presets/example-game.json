@@ -3,7 +3,7 @@
   "id": "example-game",
   "name": "Example Game",
   "description": "The test app of the keychain's browser tests.",
-  "origins": ["http://localhost:5199"],
+  "origins": ["http://localhost:5196"],
   "chains": {
     "SN_SEPOLIA": {
       "contracts": [
