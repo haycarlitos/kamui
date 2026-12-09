@@ -123,6 +123,19 @@ async function outcome(page: Page) {
   return page.evaluate(() => (window as any).outcome);
 }
 
+/**
+ * Chrome drops clicks into a cross-origin frame for about half a second after the frame appears
+ * (as measured here: a click within ~300 ms of the request showing is lost, with no pointer event
+ * reaching the frame and no error anywhere; one after ~450 ms lands). This looks like Chromium
+ * discarding input to a cross-origin frame that has just appeared or moved, a clickjacking guard.
+ * A person does not click that fast; a test that clicks a button that is not held (Deny, Cancel,
+ * the sign-in ones) right after the frame shows waits it out first. Consent buttons are held
+ * longer than this anyway.
+ */
+async function afterFrameAppears(page: Page) {
+  await page.waitForTimeout(600);
+}
+
 /** Clicks a consent button: held while it appears and until it is wholly in view, then live. */
 async function consent(page: Page, name: string) {
   const button = page.frameLocator(FRAME).getByRole('button', { name, exact: true });
@@ -225,6 +238,7 @@ test.describe('frame mode', () => {
     await start(page, 'connect');
     const frame = page.frameLocator(FRAME);
     await expect(frame.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await afterFrameAppears(page);
     await frame.getByRole('button', { name: 'Deny' }).click();
     const result = await outcome(page);
     expect(result.ok).toBe(false);
