@@ -12,7 +12,8 @@ import {
   executeAddGuardianCall,
   executeGuardianThresholdCall,
   executeRemoveGuardianCall,
-  guardianOpId,
+  guardianOpPayload,
+  guardianRecoveryExpired,
   ownerKindName,
   proposeAddGuardianCall,
   proposeGuardianThresholdCall,
@@ -36,23 +37,43 @@ export type GuardianState = {
 };
 
 const now = () => Math.floor(Date.now() / 1000);
-const counts = (n = 16) => Array.from({ length: n }, (_, i) => i);
 
-/** Everything the Guardians section shows, in four reads plus the live proposals for the obvious changes. */
+/** The summed weight of the guardians: the most the threshold can be. */
+export const totalWeight = (guardians: GuardianRecord[]) => guardians.reduce((sum, g) => sum + g.weight, 0);
+
+/**
+ * Whether every guardian has weight 1, as every guardian this page adds does. Only then is the
+ * threshold (a summed weight on chain) the number of guardians who must approve.
+ */
+export const everyWeightOne = (guardians: GuardianRecord[]) => guardians.every((g) => g.weight === 1);
+
+/**
+ * Everything the Guardians section shows, in four reads plus the live proposals for the obvious
+ * changes. Each proposal is found through the account's own pointer to the live op for that
+ * change (`liveOpFor`), so it is found whatever the account's proposal count has reached.
+ */
 export async function readGuardians(reader: KamuiReader, account: string, candidates: { kind: string; pubkey: string[]; label: string }[]): Promise<GuardianState> {
   const [guardians, threshold, recovery] = await Promise.all([reader.guardians(), reader.guardianThreshold(), reader.pendingGuardianRecovery()]);
   const pending: GuardianState['pending'] = [];
   for (const c of candidates) {
-    const found = await reader.liveOp(counts().map((n) => guardianOpId({ add: { kind: c.kind, pubkey: c.pubkey, weight: 1 } }, n)), 'ADD_GUARDIAN');
+    const op = guardianOpPayload({ add: { kind: c.kind, pubkey: c.pubkey, weight: 1 } });
+    const found = await reader.liveOpFor(op.kind, op.payload);
     if (found) pending.push({ kind: 'add', label: c.label, ...found, ready: found.op.validAfter <= now(), execute: executeAddGuardianCall(account, found.opId, c.kind, c.pubkey, 1) });
   }
   for (const g of guardians) {
-    const found = await reader.liveOp(counts().map((n) => guardianOpId({ remove: { guardianId: g.id, kind: g.kind, pubkey: g.pubkey } }, n)), 'REMOVE_GUARDIAN');
+    const op = guardianOpPayload({ remove: { guardianId: g.id, kind: g.kind, pubkey: g.pubkey } });
+    const found = await reader.liveOpFor(op.kind, op.payload);
     if (found) pending.push({ kind: 'remove', label: `${ownerKindName(g.kind)} (guardian ${g.id + 1})`, ...found, ready: found.op.validAfter <= now(), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
   }
+  // The thresholds this page proposes: 1 to the number of guardians. On chain the threshold is a
+  // summed weight; with every guardian at weight 1 that is the number who must approve.
+  const total = totalWeight(guardians);
+  const counted = everyWeightOne(guardians);
   for (let t = 1; t <= Math.max(1, guardians.length); t++) {
-    const found = await reader.liveOp(counts().map((n) => guardianOpId({ threshold: t }, n)), 'GUARDIAN_THRESHOLD');
-    if (found) pending.push({ kind: 'threshold', label: `${t} of ${guardians.length} to recover`, ...found, ready: found.op.validAfter <= now(), execute: executeGuardianThresholdCall(account, found.opId, t) });
+    const op = guardianOpPayload({ threshold: t });
+    const found = await reader.liveOpFor(op.kind, op.payload);
+    const label = counted ? `${t} of ${guardians.length} to recover` : `a total weight of ${t} of ${total} to recover`;
+    if (found) pending.push({ kind: 'threshold', label, ...found, ready: found.op.validAfter <= now(), execute: executeGuardianThresholdCall(account, found.opId, t) });
   }
   return { guardians, threshold, recovery, pending };
 }
@@ -90,9 +111,11 @@ export const guardianCalls = {
 };
 
 export const recoveryWords = (recovery: PendingGuardianRecovery) =>
-  recovery.readyAt <= now()
-    ? 'can be completed now'
-    : `can be completed ${inWords(recovery.readyAt)}`;
+  guardianRecoveryExpired(recovery)
+    ? 'was never completed and can no longer be'
+    : recovery.readyAt <= now()
+      ? 'can be completed now'
+      : `can be completed ${inWords(recovery.readyAt)}`;
 
 export const RECOVERY_DAYS = GUARDIAN_RECOVERY_DELAY_SECONDS / 86_400;
 export { MAX_GUARDIANS, eip191Status, starknetWallets };

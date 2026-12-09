@@ -21,14 +21,14 @@ import {
   type OwnerRecord,
 } from '../../sdk/src';
 import type { Call } from 'starknet';
-import { forget, loadKnownPasskeys, loadUnrecordedSessions, saveKnownPasskeys, saveLogin, saveUnrecordedSessions, type AccountRecord } from './vault';
+import { forget, loadGuardianCandidates, loadKnownPasskeys, loadUnrecordedSessions, saveGuardianCandidates, saveKnownPasskeys, saveLogin, saveUnrecordedSessions, type AccountRecord, type GuardianCandidate, type KnownPasskey } from './vault';
 import { config, provider } from './context';
 import { isSameOwner, rpId, type Signing } from './owner';
 import { TIMELOCK_HOURS, eip191Status, ethereumProvider, ethereumWalletAcceptance, executeEip191Call, inWords, proposeEip191Call, starknetWalletAcceptance, starknetWallets } from './wallets';
-import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian } from './guardians';
-import { REGISTRY_TIMEOUT_MS, loadSessions, registryFor } from './sessions';
+import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight } from './guardians';
+import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
-import { ask, button, code, el, sameFelt, short, show, status, table, within } from './ui';
+import { ask, button, code, el, sameFelt, short, show, status, table } from './ui';
 
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
 type Resume = () => Promise<void>;
@@ -90,7 +90,7 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
         if ((await reader.session(session.publicKey)).exists) throw new Error('The revocation was sent but the account still shows the session.');
         // The session is gone. Its records are tidied here if possible, and on the next visit if not.
         await saveUnrecordedSessions((await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey))).catch(() => {});
-        await within(REGISTRY_TIMEOUT_MS, registryFor(signing, record).remove(session.publicKey)).catch(() => {});
+        await registryFor(signing, record).remove(session.publicKey).catch(() => {});
         status('');
         await showHome(signing, record, resume);
       }),
@@ -132,7 +132,7 @@ async function addPasskey(signing: Signing, record: AccountRecord, reader: Kamui
     rpName: 'Kamui',
     account: record.account,
     label: `Kamui ${short(record.account)}`,
-    excludeCredentialIds: known.map((entry) => fromBase64Url(entry.credentialId)),
+    excludeCredentialIds: passkeysToExclude(signing, record, owners, known).map(fromBase64Url),
   });
   const signer = passkeyOwnerSigner({ credentialId: passkey.credentialId, publicKey: passkey.publicKey, rpId: rpId(), origin: location.origin });
   const key = ownerKey(signer.kind, signer.pubkey);
@@ -154,7 +154,29 @@ async function addPasskey(signing: Signing, record: AccountRecord, reader: Kamui
     // the account and its recovery file; only who signs changes.
     await saveLogin({ kind: 'WEBAUTHN_P256', credentialId: toBase64Url(passkey.credentialId), publicKey, signCount: 0 }, record);
   }
-  await saveKnownPasskeys([...known, { credentialId: toBase64Url(passkey.credentialId), publicKey }]).catch(() => {});
+  const credentialId = toBase64Url(passkey.credentialId);
+  await saveKnownPasskeys([...known.filter((entry) => entry.credentialId !== credentialId), { account: record.account, credentialId, publicKey }]).catch(() => {});
+}
+
+/**
+ * The credentials a new registration for `record.account` must not create over: an authenticator
+ * that keeps one passkey per site and user would replace them. Always the passkey this device
+ * signs as (a device that signed in with a synced passkey has no record of it), and the passkeys
+ * this device added to this account. Passkeys it added to other accounts are left out: they have
+ * another user handle, and excluding them would refuse the registration. A record from before the
+ * account was kept counts if the account lists its key as an owner.
+ */
+function passkeysToExclude(signing: Signing, record: AccountRecord, owners: OwnerRecord[], known: KnownPasskey[]): string[] {
+  const listed = (entry: KnownPasskey) => {
+    try {
+      return owners.some((owner) => isSameOwner({ kind: 'WEBAUTHN_P256', credentialId: entry.credentialId, publicKey: entry.publicKey, signCount: 0 }, owner.kind, owner.pubkey));
+    } catch {
+      return false;
+    }
+  };
+  const ids = known.filter((entry) => (entry.account === undefined ? listed(entry) : sameFelt(entry.account, record.account))).map((entry) => entry.credentialId);
+  if (signing.owner.kind === 'WEBAUTHN_P256') ids.push(signing.owner.credentialId);
+  return [...new Set(ids)];
 }
 
 /** The "Wallets" part of the account page: a Starknet or an Ethereum wallet as an owner. */
@@ -234,13 +256,25 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
 /** The "Guardians" part of the account page. */
 async function guardiansSection(signing: Signing, record: AccountRecord, reader: KamuiReader, resume: Resume): Promise<Node[]> {
   const nodes: Node[] = [el('h2', 'Guardians')];
+  // The Starknet wallet extensions, found without asking them anything: drawing this page must
+  // never open a wallet's unlock or connection prompt (that would hold the whole page until it is
+  // answered). A wallet is asked for its account only when the user chooses to add it.
   const wallets = await starknetWallets();
-  // Candidates this browser can name without a signature: the Starknet wallet extensions.
-  const candidates: { kind: string; pubkey: string[]; label: string }[] = [];
-  for (const wallet of wallets) {
-    try { candidates.push(await starknetWalletGuardian(wallet, record.chainId)); } catch { /* not usable as a guardian here */ }
-  }
-  const state = await readGuardians(reader, record.account, candidates);
+  // Guardians proposed from here, kept with the key they were proposed with so their proposal is
+  // still found, and can be finished, after a reload, and so a wallet that is already a guardian
+  // is not offered again; dropped once neither pending nor a guardian.
+  const proposed = await loadGuardianCandidates();
+  const state = await readGuardians(reader, record.account, proposed);
+  const isGuardian = (c: GuardianCandidate) => state.guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(c.kind, c.pubkey)));
+  const isPending = (label: string) => state.pending.some((p) => p.kind === 'add' && p.label === label);
+  const remembered = proposed.filter((c) => isPending(c.label) || isGuardian(c));
+  if (remembered.length !== proposed.length) await saveGuardianCandidates(remembered);
+  const propose = async (c: GuardianCandidate) => {
+    if (isGuardian(c)) throw new Error(`This ${c.label} is already a guardian.`);
+    status('Proposing the guardian…');
+    await saveGuardianCandidates([...remembered.filter((p) => !sameFelt(ownerKey(p.kind, p.pubkey), ownerKey(c.kind, c.pubkey))), c]);
+    await send([guardianCalls.proposeAdd(record.account, c)]);
+  };
   const send = async (calls: Call[]) => {
     await sendAsOwner(signing, record, calls);
     status('');
@@ -260,15 +294,20 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
 
   nodes.push(el('p', `Guardians can recover this account together if you lose every owner: when enough of them approve, a new owner is added after ${RECOVERY_DAYS} days, unless you cancel. A guardian never signs for your account. Adding one takes 48 hours.`, 'note'));
   if (state.guardians.length) {
+    const counted = everyWeightOne(state.guardians);
     nodes.push(
-      table(['', 'Key', ''], state.guardians.map((g) => [ownerKindName(g.kind), code(short(ownerKey(g.kind, g.pubkey))), button('Remove', async () => {
+      table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), code(short(ownerKey(g.kind, g.pubkey))), ...(counted ? [] : [String(g.weight)]), button('Remove', async () => {
         if (!(await ask(`Remove this ${ownerKindName(g.kind)} as a guardian? The removal takes 24 hours.`, 'Yes, remove it'))) return false;
         status('Proposing the removal…');
         await send([guardianCalls.proposeRemove(record.account, g.id)]);
       })])),
-      el('p', `${state.threshold} of ${state.guardians.length} guardian${state.guardians.length === 1 ? '' : 's'} must approve a recovery.`, 'note'),
+      counted
+        ? el('p', `${state.threshold} of ${state.guardians.length} guardian${state.guardians.length === 1 ? '' : 's'} must approve a recovery.`, 'note')
+        : el('p', `Your guardians do not all count the same: a recovery needs approvals whose weights add up to ${state.threshold}, out of ${totalWeight(state.guardians)} for all of them. This page changes the threshold only when every guardian has weight 1.`, 'note'),
     );
-    for (let t = 1; t <= state.guardians.length; t++) {
+    // On chain the threshold is a summed weight. It is offered as "N of M guardians" only when
+    // every guardian weighs 1, where the two are the same thing.
+    for (let t = 1; counted && t <= state.guardians.length; t++) {
       if (t === state.threshold || state.pending.some((p) => p.kind === 'threshold')) continue;
       nodes.push(button(`Require ${t} of ${state.guardians.length}`, async () => {
         if (!(await ask(`Require ${t} of ${state.guardians.length} guardians to approve a recovery? The change takes 48 hours and cancels any recovery in flight.`, 'Yes, change it'))) return false;
@@ -293,13 +332,13 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
   }
 
   if (state.guardians.length < MAX_GUARDIANS) {
-    for (const c of candidates) {
-      if (state.pending.some((p) => p.kind === 'add' && p.label === c.label)) continue;
-      if (state.guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(c.kind, c.pubkey)))) continue;
-      nodes.push(button(`Add ${c.label} as a guardian`, async () => {
-        if (!(await ask(`Add ${c.label} as a guardian? It will be able to recover your account together with the other guardians, after 48 hours. It does not sign for your account.`, 'Yes, add it'))) return false;
-        status('Proposing the guardian…');
-        await send([guardianCalls.proposeAdd(record.account, c)]);
+    for (const wallet of wallets) {
+      const label = `${wallet.name} (Starknet wallet)`;
+      if (isPending(label) || remembered.some((c) => c.label === label && isGuardian(c))) continue;
+      nodes.push(button(`Add ${label} as a guardian`, async () => {
+        if (!(await ask(`Add ${label} as a guardian? It will be able to recover your account together with the other guardians, after 48 hours. It does not sign for your account.`, 'Yes, add it'))) return false;
+        status(`${wallet.name} shares its account…`);
+        await propose(await starknetWalletGuardian(wallet, record.chainId));
       }));
     }
     if (ethereumProvider() && (await eip191Status(reader)).state === 'accepted') {
@@ -308,9 +347,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
         status('The Ethereum wallet reveals its key…');
         const c = await ethereumWalletGuardian(record.account);
         if (!c) throw new Error('No Ethereum wallet was found.');
-        if (state.guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(c.kind, c.pubkey)))) throw new Error('This wallet is already a guardian.');
-        status('Proposing the guardian…');
-        await send([guardianCalls.proposeAdd(record.account, c)]);
+        await propose(c);
       }));
     }
   }

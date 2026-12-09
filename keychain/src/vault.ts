@@ -32,8 +32,12 @@ export type AccountRecord = {
 /** A guardian recovery this device started onto a fresh key of its own, until it completes or is given up. */
 export type PendingGuardianRecoveryRecord = { account: string; chainId: string; classHash: string; device: KeyPair; readyAt: number };
 
-/** A passkey added to the account from this device, so a second registration can exclude it. */
-export type KnownPasskey = { credentialId: string; publicKey: { x: string; y: string } };
+/**
+ * A passkey added to an account from this device, so a second registration for that account can
+ * exclude it. `account` is missing from records written before it was kept; those are matched to
+ * an account by the account's owner list instead.
+ */
+export type KnownPasskey = { account?: string; credentialId: string; publicKey: { x: string; y: string } };
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -135,7 +139,7 @@ export async function saveSignCount(count: number): Promise<void> {
   if (owner?.kind === 'WEBAUTHN_P256') await put('owner', await seal({ ...owner, signCount: count }));
 }
 
-/** Passkeys added to the account from this device. */
+/** Passkeys added from this device, for every account it has configured. Kept by `forget`. */
 export async function loadKnownPasskeys(): Promise<KnownPasskey[]> {
   return (await unseal<KnownPasskey[]>(await get<Sealed>('passkeys'))) ?? [];
 }
@@ -174,6 +178,21 @@ export async function saveUnrecordedSessions(sessions: RegistrySession[]): Promi
   else await remove('unrecorded-sessions');
 }
 
+/**
+ * Guardians proposed from this device whose key is only known from a signature (an Ethereum
+ * wallet), so their proposal can be found and finished after a reload without asking again.
+ */
+export type GuardianCandidate = { kind: string; pubkey: string[]; label: string };
+
+export async function loadGuardianCandidates(): Promise<GuardianCandidate[]> {
+  return (await unseal<GuardianCandidate[]>(await get<Sealed>('guardian-candidates'))) ?? [];
+}
+
+export async function saveGuardianCandidates(candidates: GuardianCandidate[]): Promise<void> {
+  if (candidates.length) await put('guardian-candidates', await seal(candidates));
+  else await remove('guardian-candidates');
+}
+
 /** Forgets this device's key and account. The key stays an owner on chain until it is removed. */
 export async function forget(): Promise<void> {
   await remove('device');
@@ -183,4 +202,5 @@ export async function forget(): Promise<void> {
   await remove('pending-guardian-recovery');
   await remove('pending-pepper-file');
   await remove('unrecorded-sessions');
+  await remove('guardian-candidates');
 }
