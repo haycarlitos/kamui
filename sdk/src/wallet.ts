@@ -522,10 +522,28 @@ export class KamuiWallet {
   }
 }
 
+/** What `injectKamuiWallet` needs from the page: the global object, and its events when it is a window. */
+export type InjectTarget = Record<string, unknown> & Partial<Pick<EventTarget, 'addEventListener' | 'removeEventListener' | 'dispatchEvent'>>;
+
 /**
- * Makes the wallet discoverable the way extension wallets are (`window.starknet_kamui`), for
- * get-starknet v4 and anything else that scans for `starknet_*` objects.
+ * Makes the wallet discoverable the way extension wallets are: as `window.starknet_kamui`, for
+ * get-starknet v4 and every connector that reads `window.starknet_<id>`, and announced with
+ * `starknet:announceWallet`, now and whenever a page asks with `starknet:requestWallets`, for
+ * discovery that listens rather than scans. Returns how to undo it. Does nothing to events where
+ * `target` has none (a server).
  */
-export function injectKamuiWallet(wallet: KamuiWallet, target: Record<string, unknown> = globalThis as Record<string, unknown>): void {
-  target[`starknet_${wallet.id}`] = wallet;
+export function injectKamuiWallet(wallet: KamuiWallet, target: InjectTarget = globalThis as InjectTarget): () => void {
+  const key = `starknet_${wallet.id}`;
+  target[key] = wallet;
+  const events = typeof target.dispatchEvent === 'function' && typeof target.addEventListener === 'function' && typeof CustomEvent !== 'undefined';
+  const announce = () => void target.dispatchEvent!(new CustomEvent('starknet:announceWallet', { detail: wallet }));
+  if (events) {
+    target.addEventListener!('starknet:requestWallets', announce);
+    announce();
+  }
+  return () => {
+    if (events) target.removeEventListener!('starknet:requestWallets', announce);
+    // Only this wallet is removed: a newer one under the same key is left alone.
+    if (target[key] === wallet) delete target[key];
+  };
 }

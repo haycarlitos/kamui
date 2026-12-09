@@ -183,9 +183,9 @@ A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, 
 
 The calls the session's stored scope does not cover. Empty when the connection has no stored scope.
 
-### `injectKamuiWallet(wallet, target = globalThis)`
+### `injectKamuiWallet(wallet, target = globalThis): () => void`
 
-Sets `target.starknet_kamui`.
+Sets `target.starknet_kamui`, dispatches `starknet:announceWallet` with the wallet, and answers `starknet:requestWallets` with it, while `target` has events. Returns how to undo it; the undo leaves a newer wallet under the same key alone.
 
 ### `@kamui/sdk/starknet-start`
 
@@ -201,6 +201,8 @@ Sets `target.starknet_kamui`.
 | `lastEnd` | How the watched session ended. |
 
 `watch` is on by default (`watchSession` every 30 seconds while connected); pass its options, or `false`.
+
+`registerKamuiStandardWallet(wallet, target = window): () => void` lists the wallet with every wallet-standard app on the page: it dispatches `wallet-standard:register-wallet` and answers `wallet-standard:app-ready`, as `@wallet-standard/wallet`'s `registerWallet` does, without the dependency. Returns how to unlist it everywhere. Does nothing without a window.
 
 `useKamuiReconnect(wallet)` completes the connection after a page load and returns `{ isResuming, error, lastApproved }`. This entry point needs `@starknetfoundation/starknet-start-react` 2, `@starknet-io/get-starknet-core` 6 and React 19, which the rest of the SDK does not.
 
