@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { toFragment } from '../../sdk/src';
-import { ACCOUNT, KEYCHAIN, installFakes, newWorld, type World } from './fakes';
+import { ACCOUNT, KEYCHAIN, RPC, installFakes, newWorld, selectorOf, type World } from './fakes';
 
 const APP_PORT = 5197;
 const APP = `http://127.0.0.1:${APP_PORT}`;
@@ -159,6 +159,16 @@ async function hold(context: BrowserContext, url: string | RegExp | ((url: URL) 
   return { reached, release };
 }
 
+const rpcUrl = (url: URL) => url.href.startsWith(`${RPC}/`) || url.href === 'https://sepolia.nodes.starknet.org/rpc/v0_10';
+
+/** Whether a JSON-RPC body (one call or a batch) reads `entrypoint` from a contract. */
+const readsEntrypoint = (entrypoint: string) => (body: any) =>
+  (Array.isArray(body) ? body : [body]).some((call: any) => {
+    if (call?.method !== 'starknet_call') return false;
+    const request = call.params?.request ?? call.params?.[0];
+    return request && BigInt(request.entry_point_selector) === selectorOf(entrypoint);
+  });
+
 /** Clicks a consent button: held while it appears and until it is wholly in view, then live. */
 async function consent(page: Page, name: string) {
   const button = page.frameLocator(FRAME).getByRole('button', { name, exact: true });
@@ -287,6 +297,32 @@ test.describe('frame mode', () => {
     const connected = await outcome(page);
     expect(connected.ok).toBe(true);
     expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('a request withdrawn while its page is loading never draws over the next one, and the next one is answered', async ({ page, context }) => {
+    const world = await setup(context, page);
+    // The connect page reads the session from the account before it draws; that read waits here.
+    const sessionRead = await hold(context, rpcUrl, readsEntrypoint('get_session_data'));
+    await start(page, 'connect');
+    await sessionRead.reached;
+    await page.evaluate(() => (window as any).controller.abort());
+    expect(await outcome(page)).toMatchObject({ ok: false, code: 'aborted' });
+
+    await start(page, 'execute');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+    // The withdrawn request's page may now finish loading: it must not be drawn.
+    sessionRead.release();
+    await page.waitForTimeout(800);
+    await expect(frame.getByRole('heading', { name: 'Connection request' })).toHaveCount(0);
+    await expect(frame.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+
+    await frame.getByRole('button', { name: 'Deny' }).click();
+    const result = await outcome(page);
+    expect(result.ok).toBe(false);
+    expect(result.message).toBe('keychain: denied by the user');
+    expect(world.sponsorRequests).toHaveLength(0);
+    await expect(page.locator(FRAME)).toBeHidden();
   });
 
   test('cancelling from the app hides the frame and the keychain puts the request away', async ({ page, context }) => {
