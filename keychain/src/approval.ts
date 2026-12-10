@@ -114,7 +114,9 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
 function consent(yes: HTMLButtonElement, no: HTMLButtonElement): Node[] {
   const held = el('p', '', 'warn');
   held.hidden = true;
-  guardConsent(yes, held);
+  // The card is the page's <main>: it holds the request's details and these buttons, and must be
+  // wholly in view and uncovered for the consent to be taken.
+  guardConsent(yes, held, document.querySelector('main')!);
   // Shown only while there is something to say.
   const sync = new MutationObserver(() => (held.hidden = held.textContent === ''));
   sync.observe(held, { childList: true, characterData: true, subtree: true });

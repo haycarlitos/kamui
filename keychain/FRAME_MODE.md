@@ -32,10 +32,11 @@ The frame is served only to the one origin its address names, so only the app ca
 
 - disabled for `CONSENT_DELAY_MS` (600 ms) after it appears, and again for the whole delay each time it comes back: the delay starts over whenever every other check below comes to hold, so a page that hides, moves off-screen, shrinks or covers the frame and then puts it back under the cursor still meets the full delay;
 - disabled until the whole button is in the viewport (`IntersectionObserver`, thresholds 0, 0.5, 1), with a line asking the user to scroll when part of it shows;
+- disabled until the whole request card is in the viewport: the page's `main`, which holds the request's origin, calls, amounts and limits together with the button. Framed, the card has a height of at most the window's and scrolls inside, so it can always be wholly in view in a frame of the minimum size; when the app moves or clips the frame so that part of the card is outside the top-level viewport, the consent is held with a line saying the whole request is not in view;
 - disabled while the frame is under `MIN_FRAME_WIDTH` x `MIN_FRAME_HEIGHT` (320 x 400), with a line asking for room;
-- where the browser implements `IntersectionObserver` v2 (`trackVisibility`, Chromium), disabled while `isVisible` is false: the button is covered by another element, has a transform or filter, or is translucent. A held button is styled by colour, not by opacity, because opacity itself makes `isVisible` false.
+- where the browser implements `IntersectionObserver` v2 (`trackVisibility`, Chromium), disabled while `isVisible` is false for the button or for the card: something covers any part of either (the app cannot paint its own text over the origin, the calls or the amounts while leaving Approve clear), or either has a transform or filter, or is translucent. A held button is styled by colour, not by opacity, because opacity itself makes `isVisible` false. A covered card holds the consent with a line saying so.
 
-`button()` in `src/ui.ts` keeps a held button disabled through its own enable/disable cycle (`data-consent`). Firefox and WebKit do not implement v2; there, the delay, the size and the in-view checks apply.
+`button()` in `src/ui.ts` keeps a held button disabled through its own enable/disable cycle (`data-consent`). Firefox and WebKit do not implement v2; there, the delay, the size and the in-view checks (button and card) apply, and an app page there can still cover parts of the card without the keychain noticing.
 
 ### The frame's own page state
 

@@ -436,6 +436,45 @@ test.describe('frame mode', () => {
     }
   });
 
+  test('the consent button is held while the request it approves is not wholly in view or is covered', async ({ page, context }) => {
+    await setup(context, page);
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    const approve = frame.getByRole('button', { name: 'Approve', exact: true });
+    await approve.scrollIntoViewIfNeeded();
+    await expect(approve).toBeEnabled({ timeout: 3000 });
+
+    // The page shifts the frame up: the button is still in view, the top of the request is not.
+    await page.evaluate(() => (document.querySelector('iframe')!.style.cssText += 'top:-160px;bottom:auto;'));
+    // (Measured by hand: Playwright's own in-viewport check does not see through the moved frame.)
+    const button = await approve.evaluate((node) => node.getBoundingClientRect().toJSON());
+    const placed = await page.evaluate(() => ({ frameTop: document.querySelector('iframe')!.getBoundingClientRect().top, height: innerHeight }));
+    expect(placed.frameTop + button.top).toBeGreaterThanOrEqual(0);
+    expect(placed.frameTop + button.bottom).toBeLessThanOrEqual(placed.height);
+    await page.waitForTimeout(1000);
+    await expect(approve).toBeDisabled();
+    await expect(frame.getByText('The whole request is not in view')).toBeVisible();
+    await page.evaluate(() => (document.querySelector('iframe')!.style.cssText += 'top:0;bottom:0;'));
+    await expect(approve).toBeEnabled({ timeout: 3000 });
+
+    // The page paints its own text over the request's details, leaving Approve uncovered.
+    const tracks = await page.frames().find((f) => f.url().startsWith(`${KEYCHAIN}/frame`))!.evaluate(() => 'isVisible' in IntersectionObserverEntry.prototype);
+    test.skip(!tracks, 'covering is seen only where the browser reports visibility (IntersectionObserver v2)');
+    const top = await approve.evaluate((button) => button.getBoundingClientRect().top);
+    await page.evaluate((height) => {
+      const cover = document.createElement('div');
+      cover.id = 'cover';
+      cover.textContent = 'Connection request from a trusted site: 1 call, no spending';
+      cover.style.cssText = `position:fixed;left:0;top:0;width:100%;height:${height}px;background:#fafafa;z-index:2147483647;pointer-events:none;`;
+      document.body.append(cover);
+    }, Math.max(top - 40, 100));
+    await page.waitForTimeout(1000);
+    await expect(approve).toBeDisabled();
+    await expect(frame.getByText('Something on the page may be covering this request')).toBeVisible();
+    await page.evaluate(() => document.getElementById('cover')!.remove());
+    await expect(approve).toBeEnabled({ timeout: 3000 });
+  });
+
   test('a request posted by the page for another app\'s address is refused without drawing anything', async ({ page, context }) => {
     await setup(context, page);
     await page.evaluate(({ keychainUrl }) => (window as any).kamui.prepareFrame(keychainUrl), { keychainUrl: KEYCHAIN });
