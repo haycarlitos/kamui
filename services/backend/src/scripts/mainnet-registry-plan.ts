@@ -15,9 +15,19 @@ export const UDC_ENTRYPOINT = 'deploy_contract';
 /** STRK on mainnet (fee token). */
 export const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 
-/** Classes already declared on mainnet (contracts/docs/mainnet-proof.md). */
+/** Already declared on mainnet (contracts/docs/mainnet-proof.md). */
 export const KMS_K1_ADMIN_CLASS = '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0';
-export const JWK_REGISTRY_CLASS = '0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506';
+/**
+ * The JwkRegistry with KEY_WRITER_ROLE (contracts/src/jwt/registry.cairo), as `scarb build`
+ * (2.22.0) produces it. Not declared on mainnet yet: step B0 declares it.
+ */
+export const JWK_REGISTRY_CLASS = '0xc453d7452f6ef70cd3896878b8790d5a8b970be159b75aea79da640747d314';
+/**
+ * The JwkRegistry class before KEY_WRITER_ROLE, declared on mainnet and deployed as the 1 December
+ * test registry. Only a stand-in for fee estimates: the same calls run the same code paths there,
+ * except that `initialize` and `set_key` check DEFAULT_ADMIN_ROLE instead of KEY_WRITER_ROLE.
+ */
+export const PREVIOUS_JWK_REGISTRY_CLASS = '0x49d0fdd509c9d813dd904b42a9225782c87e3cc2c361c8e85a14526e18d5506';
 
 /** Text as the felt of a Cairo short string (at most 31 ASCII bytes). */
 export function shortStringHex(text: string): string {
@@ -40,6 +50,8 @@ export type IssuerVariant = 0 | 1;
 
 export const DEFAULT_ADMIN_ROLE = '0x0';
 export const REVOKER_ROLE = hash.getSelectorFromName('REVOKER_ROLE');
+/** May `initialize` and `set_key`, nothing else. The KMS admin keeps only this role after C2. */
+export const KEY_WRITER_ROLE = hash.getSelectorFromName('KEY_WRITER_ROLE');
 
 const hex = (value: bigint | string | number) => '0x' + BigInt(value).toString(16);
 
@@ -103,6 +115,74 @@ export function grantRoleCall(registry: string, role: string, account: string): 
 /** OpenZeppelin AccessControl: `account` must be the caller. */
 export function renounceRoleCall(registry: string, role: string, account: string): Call {
   return { contractAddress: registry, entrypoint: 'renounce_role', calldata: [hex(role), hex(account)] };
+}
+
+/**
+ * C2, one atomic transaction from the registry's owner (the KMS admin): the governance account gets
+ * DEFAULT_ADMIN_ROLE (role administration, audience additions, upgrade), `revoker` gets
+ * REVOKER_ROLE, and the owner renounces both. It keeps KEY_WRITER_ROLE. The admin role is
+ * renounced last: until then the owner needs it to grant.
+ */
+export function governanceHandoffCalls(registry: string, owner: string, governance: string, revoker: string): Call[] {
+  for (const [name, holder] of [['governance', governance], ['revoker', revoker]] as const) {
+    if (BigInt(holder) === 0n || BigInt(holder) === BigInt(owner)) throw new Error(`HANDOFF_INVALID: ${name} must be a separate, non-zero account`);
+  }
+  return [
+    grantRoleCall(registry, DEFAULT_ADMIN_ROLE, governance),
+    grantRoleCall(registry, REVOKER_ROLE, revoker),
+    renounceRoleCall(registry, REVOKER_ROLE, owner),
+    renounceRoleCall(registry, DEFAULT_ADMIN_ROLE, owner),
+  ];
+}
+
+/** What the deployed registry holds of C1, read from chain. `keys` is undefined when the issuer's keys could not be fetched. */
+export type RegistryContent = {
+  initialized: boolean;
+  /** `is_whitelisted(Google, GOOGLE_RECOVERY_AUD)`. */
+  audienceWhitelisted: boolean;
+  /** Each key Google publishes now, and what `get_key` returns for its kid (null: no such key). */
+  keys?: { kid: string; limbs: bigint[]; stored: bigint[] | null }[];
+};
+export type C1Plan =
+  | { status: 'done' }
+  | { status: 'calls'; calls: Call[]; initialize: boolean }
+  | { status: 'blocked'; reason: string };
+
+/**
+ * What is left of C1 on a registry, from its content rather than from `is_initialized` alone:
+ * an `initialize` without keys leaves a registry no Google proof verifies against. C1 is done
+ * only when the registry is initialized, the Google recovery audience is whitelisted and every
+ * key Google publishes now is stored with the same modulus. Otherwise the missing writes are
+ * planned, and `initialize` is not repeated (it reverts on a second call). A stored key that
+ * differs from the published one is never overwritten by a plan: it blocks.
+ * `ownerIsAdmin`: whether the KMS admin still holds DEFAULT_ADMIN_ROLE, which `add_whitelisted` needs.
+ */
+export function c1Plan(registry: string, content: RegistryContent, ownerIsAdmin: boolean): C1Plan {
+  if (!content.keys || content.keys.length === 0) return { status: 'blocked', reason: "Google's current keys are not available, so the registry's keys cannot be planned or checked" };
+  const differs = content.keys.find((k) => k.stored && (k.stored.length !== k.limbs.length || k.stored.some((limb, i) => limb !== k.limbs[i])));
+  if (differs) return { status: 'blocked', reason: `REGISTRY_KEY_MISMATCH: the registry stores another modulus than Google publishes for kid ${differs.kid}; investigate before any write` };
+  const missing = content.keys.filter((k) => !k.stored).map((k) => setKeyCall(registry, 0, k.kid, k.limbs));
+  if (!content.initialized) return { status: 'calls', initialize: true, calls: [initializeCall(registry, [{ issuer: 0, aud: GOOGLE_RECOVERY_AUD }]), ...missing] };
+  if (!content.audienceWhitelisted && !ownerIsAdmin) {
+    return { status: 'blocked', reason: 'the registry is initialized without the Google recovery audience, and the KMS admin no longer holds DEFAULT_ADMIN_ROLE: the governance account must send add_whitelisted(Google, recovery aud)' };
+  }
+  const calls = [...(content.audienceWhitelisted ? [] : [addWhitelistedCall(registry, 0, GOOGLE_RECOVERY_AUD)]), ...missing];
+  return calls.length ? { status: 'calls', initialize: false, calls } : { status: 'done' };
+}
+
+/**
+ * Why D (declaring the account class that pins the registry) is refused on a deployed registry,
+ * or undefined when it may go ahead. The class is declared only once the registry it pins works
+ * for Google recovery (C1), the KMS admin is reduced to key writer (C2), and a named governance
+ * account has been read on chain as the holder of DEFAULT_ADMIN_ROLE: without that last read,
+ * "the KMS admin holds no admin role" also describes a registry nobody administers.
+ */
+export function declareRefusal(s: { registryDeployed: boolean; c1Done: boolean; c2Done: boolean; governanceIsAdmin: boolean | undefined }): string | undefined {
+  if (!s.registryDeployed) return undefined;
+  if (!s.c1Done || !s.c2Done) return 'REFUSED: the registry is deployed but C1 and the governance handoff (C2) are not both done; the account class is declared only once the KMS admin holds KEY_WRITER_ROLE alone';
+  if (s.governanceIsAdmin === undefined) return 'REFUSED: C2 is done, but no governance account was named: pass --governance so its DEFAULT_ADMIN_ROLE is read on chain before the account class is declared';
+  if (!s.governanceIsAdmin) return 'REFUSED: --governance does not hold DEFAULT_ADMIN_ROLE on the registry';
+  return undefined;
 }
 
 export function strkTransferCall(to: string, amountFri: bigint): Call {
