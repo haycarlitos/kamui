@@ -81,3 +81,93 @@ export function forwardedFor(incoming: string | null, peer: string | undefined, 
   }
   return [trust.mode === 'append' ? incoming : undefined, peer].filter(Boolean).join(', ') || undefined;
 }
+
+// src/proving.ts re-exports these as PROVING_RPC_ENDPOINT/PROVING_RPC_FALLBACK_ENDPOINT.
+// The pinned transport fails over to the second endpoint itself, so both must be connectable.
+export const SEPOLIA_PROVER_RPC = 'https://sepolia.nodes.starknet.org/rpc/v0_10';
+export const SEPOLIA_PROVER_RPC_FALLBACK = 'https://api.zan.top/public/starknet-sepolia/rpc/v0_10';
+
+/** The chain-dependent part of the keychain's public settings. */
+export type ChainProfile = {
+  chain: 'SN_SEPOLIA' | 'SN_MAIN';
+  /** Google and Apple sign-in need browser proving, which has a pinned profile on Sepolia only. */
+  browserProving: boolean;
+  /** Empty when browserProving is false: the page then connects to no prover node. */
+  proverRpcUrl: string;
+  proverRpcFallbackUrl: string;
+  proverExecutor: string;
+  jwkRegistry: string;
+  classHash: string | undefined;
+  /** The page's RPC when none is configured. None on mainnet: it must be explicit. */
+  defaultRpcUrl: string | undefined;
+  eip191VerifierClass: string;
+  /** Settings this chain does not use and that were set anyway, for a warning at startup. */
+  ignored: string[];
+};
+
+/**
+ * CHAIN_ID selects the profile: SN_SEPOLIA is the Sepolia keychain, which behaves as before once
+ * CHAIN_ID is set; SN_MAIN serves existing passkey owners (who can then add wallet co-owners) and
+ * turns browser proving off (no prover executor, no mainnet proving profile). In production
+ * CHAIN_ID is required: a mainnet container that lost it must not start as a Sepolia keychain, so
+ * a production Sepolia deployment must set CHAIN_ID=SN_SEPOLIA before it runs this image (see
+ * infra/gcp/README.md). Unset means SN_SEPOLIA only in local development and the browser tests.
+ * Each value is read from the generic environment name, then the chain-prefixed environment name
+ * (SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH, ...), then the backend's deployments.env.
+ */
+export function chainProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, production = false): ChainProfile {
+  if (production && !env.CHAIN_ID) throw new Error('CHAIN_ID is required in production (SN_SEPOLIA or SN_MAIN)');
+  const chain = env.CHAIN_ID || 'SN_SEPOLIA';
+  // The chain-prefixed names are read from the environment as well as from deployments.env,
+  // which the production image does not carry.
+  const prefixed = (name: string) => env[`${chain}_${name}`] ?? deployments[`${chain}_${name}`];
+  if (chain === 'SN_SEPOLIA') return {
+    chain,
+    browserProving: true,
+    proverRpcUrl: SEPOLIA_PROVER_RPC,
+    proverRpcFallbackUrl: SEPOLIA_PROVER_RPC_FALLBACK,
+    proverExecutor: env.PROVER_EXECUTOR_ADDRESS ?? deployments.PROVER_EXECUTOR_ADDRESS ?? '',
+    jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '',
+    classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH'),
+    defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10',
+    eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? deployments.EIP191_SECP256K1_VERIFIER_CLASS ?? '',
+    ignored: [],
+  };
+  if (chain === 'SN_MAIN') return {
+    chain,
+    browserProving: false,
+    proverRpcUrl: '',
+    proverRpcFallbackUrl: '',
+    proverExecutor: '',
+    jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '',
+    classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH'),
+    defaultRpcUrl: undefined,
+    eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? prefixed('EIP191_SECP256K1_VERIFIER_CLASS') ?? '',
+    ignored: env.PROVER_EXECUTOR_ADDRESS ? ['PROVER_EXECUTOR_ADDRESS'] : [],
+  };
+  throw new Error('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
+}
+
+/** A chain name as the felt a node returns: SN_MAIN -> 0x534e5f4d41494e. */
+export function chainIdFelt(chain: string): string {
+  return '0x' + Array.from(new TextEncoder().encode(chain), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Asks the page's public RPC for its chain. 'match' and 'mismatch' are answers; 'unavailable'
+ * means the node could not be asked or answered something that is not a chain id, so the
+ * caller retries. Only URLs the page itself uses are asked, and nothing is sent but the call.
+ */
+export async function rpcChainCheck(rpcUrl: string, chain: string, send: typeof fetch = fetch, timeoutMs = 10_000): Promise<'match' | 'mismatch' | 'unavailable'> {
+  let answer: unknown;
+  try {
+    const response = await send(rpcUrl, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'starknet_chainId', params: [] }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    answer = ((await response.json()) as { result?: unknown }).result;
+  } catch { return 'unavailable'; }
+  if (typeof answer !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(answer)) return 'unavailable';
+  return BigInt(answer) === BigInt(chainIdFelt(chain)) ? 'match' : 'mismatch';
+}
