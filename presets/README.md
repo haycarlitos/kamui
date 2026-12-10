@@ -90,5 +90,16 @@ To withdraw a preset, delete its file in a pull request; a maintainer may merge 
 the author. Sessions already approved keep working until they expire or are revoked (the
 account holds the scope, not the registry); only the names and the sponsorship stop.
 
+A preset that a sponsorship budget still names cannot simply be deleted. The API checks at
+startup that every app in the funding policy (`apps.<key>.preset`) and every entry of the
+budgets file (`preset`) names a preset this registry has for its network, and refuses to start
+with `PRESET_MISSING` otherwise, taking deployment, recovery and sponsorship down with it.
+Setting that app's budget to zero does not help: disabled entries are checked too. So, in this
+order:
+
+1. In every deployment's funding policy and budgets file, remove the app entries that name the
+   preset, or point them at a replacement preset, and deploy that configuration.
+2. Then merge the pull request that deletes the preset, and deploy it.
+
 The owner of this process is the keychain's maintainer team at the Starknet Foundation. What a
 "reviewed" mark commits the Foundation to needs its legal review before launch (issue #45).
