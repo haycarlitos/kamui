@@ -3,7 +3,8 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { hash, shortString, type Call } from 'starknet';
+import { hash, type Call } from 'starknet';
+import { shortStringFelt } from '../../short-string';
 import { outsideExecutionCall } from '../../../../../sdk/src/outside';
 import { HttpError } from '../../http';
 import { assertSponsoredCalls } from '../recovery/sponsor';
@@ -12,7 +13,7 @@ import { parseFundingPolicy } from './funding';
 import { isSponsoredCall, loadSponsoredPresets, presetChainName, sponsoredPreset } from './presets';
 
 const SEPOLIA = '0x534e5f5345504f4c4941';
-const MAINNET = shortString.encodeShortString('SN_MAIN');
+const MAINNET = shortStringFelt('SN_MAIN');
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';

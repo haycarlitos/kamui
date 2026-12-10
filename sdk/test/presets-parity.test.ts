@@ -4,7 +4,8 @@
 // would refuse, or the reverse.
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { hash, shortString } from 'starknet';
+import { hash } from 'starknet';
+import { shortStringFelt } from '../src/utils';
 import { isSponsoredCall, loadPresetRegistry, presetChainName } from '../src/presets';
 import {
   isSponsoredCall as backendIsSponsoredCall,
@@ -18,7 +19,7 @@ const files = Object.fromEntries(
     .filter((name) => name.endsWith('.json') && name !== 'schema.json')
     .map((name) => [name.slice(0, -5), JSON.parse(readFileSync(new URL(name, folder), 'utf8'))]),
 );
-const CHAINS = ['SN_MAIN', 'SN_SEPOLIA'].map((name) => shortString.encodeShortString(name));
+const CHAINS = ['SN_MAIN', 'SN_SEPOLIA'].map((name) => shortStringFelt(name));
 
 describe('preset parity with the backend', () => {
   test('both read the committed folder to the same presets', () => {
@@ -47,7 +48,7 @@ describe('preset parity with the backend', () => {
   });
 
   test('both name the networks the same way', () => {
-    for (const chainId of [...CHAINS, '0x1', shortString.encodeShortString('SN_GOERLI')]) {
+    for (const chainId of [...CHAINS, '0x1', shortStringFelt('SN_GOERLI')]) {
       expect(backendChainName(chainId)).toBe(presetChainName(chainId));
     }
   });

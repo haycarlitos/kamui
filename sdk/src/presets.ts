@@ -6,10 +6,10 @@
 //
 // The user still approves every session. A preset changes what the approval screen can say
 // and what is sponsored, not whether approval happens.
-import { hash, shortString } from 'starknet';
+import { hash } from 'starknet';
 import { isLoopbackHost, sessionProblems, type WireSession } from './keychain.js';
 import type { ScopedCall } from './sessions.js';
-import { sameFelt } from './utils.js';
+import { sameFelt, shortStringText } from './utils.js';
 
 export type PresetMethod = {
   entrypoint: string;
@@ -62,7 +62,7 @@ export const MAX_PRESET_ORIGINS = 8;
 export function presetChainName(chainId: string): PresetChainName | null {
   let name: string;
   try {
-    name = shortString.decodeShortString(chainId);
+    name = shortStringText(chainId);
   } catch {
     return null;
   }

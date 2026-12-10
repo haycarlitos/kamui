@@ -7,7 +7,8 @@
 // the preset marks `"sponsored": true` on the current network. A leaked app credential can then
 // spend the app's budget only on what the app itself wanted paid for.
 import { readdirSync, readFileSync } from 'node:fs';
-import { hash, shortString } from 'starknet';
+import { hash } from 'starknet';
+import { shortStringText } from '../../short-string';
 
 export type SponsoredPreset = {
   id: string;
@@ -78,7 +79,7 @@ export function loadSponsoredPresets(dir: string): SponsoredPresets {
 /** The network name a chain id spells, or null. */
 export function presetChainName(chainId: string): string | null {
   try {
-    const name = shortString.decodeShortString(chainId);
+    const name = shortStringText(chainId);
     return CHAINS.includes(name) ? name : null;
   } catch {
     return null;

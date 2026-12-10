@@ -2,7 +2,8 @@
 // connect request names one.
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
-import { hash, shortString } from 'starknet';
+import { hash } from 'starknet';
+import { shortStringFelt } from '../src/utils';
 import {
   beginConnect,
   describeScopedCall,
@@ -22,8 +23,8 @@ import {
   type KeyValueStore,
 } from '../src';
 
-const SEPOLIA = shortString.encodeShortString('SN_SEPOLIA');
-const MAINNET = shortString.encodeShortString('SN_MAIN');
+const SEPOLIA = shortStringFelt('SN_SEPOLIA');
+const MAINNET = shortStringFelt('SN_MAIN');
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 
