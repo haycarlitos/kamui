@@ -71,7 +71,7 @@ export function fakeNode(over: { maxCalls?: number } = {}) {
       if (state.down) throw new Error('node unreachable');
       switch (entrypoint) {
         case 'get_session_data':
-          return state.alive ? [`0x${state.validUntil.toString(16)}`, `0x${state.maxCalls.toString(16)}`, '0x0', '0x1'] : ['0x0', '0x0', '0x0', '0x0'];
+          return state.alive ? [`0x${state.validUntil.toString(16)}`, `0x${state.maxCalls.toString(16)}`, '0x0', `0x${(state.scope?.size ?? 1).toString(16)}`] : ['0x0', '0x0', '0x0', '0x0'];
         case 'get_session_nonce_base':
           return [`0x${state.base.toString(16)}`];
         case 'is_session_call_allowed':

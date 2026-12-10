@@ -379,7 +379,8 @@ export class KamuiWallet {
    * The renewal to `connection` (without its scope), if it is on chain: the account holds the
    * session with its deadline, registered again since `before` (its nonce base moved). A deadline
    * alone cannot tell, since a renewal may keep it. Its scope is the first of `scopes.candidates`
-   * that the account allows entry by entry, or the only one when there is nothing to choose.
+   * with exactly the account's number of entries, each of them allowed (so not a part of a wider
+   * scope), or the only one when there is nothing to choose.
    * Null when it has not landed, no candidate matches, the node cannot be asked or `before` is unknown.
    */
   private async landed(connection: Connection, scopes: Scopes, before: string | null): Promise<Connection | null> {
@@ -392,7 +393,8 @@ export class KamuiWallet {
       const scoped = (calls: Scope) => ({ ...connection, session: { ...connection.session, ...(calls ? { calls } : {}) } });
       if (!scopes.verify) return scoped(scopes.candidates[0]);
       for (const calls of scopes.candidates) {
-        if (!calls || calls.length === 0) continue;
+        // The whole scope, not a part of it: as many entries as the account registered, each allowed.
+        if (!calls || calls.length === 0 || calls.length !== data.scopeEntries) continue;
         const allowed = await Promise.all(calls.map((call) => reader.isSessionCallAllowed(key, call.to, call.entrypoint)));
         if (allowed.every(Boolean)) return scoped(calls);
       }

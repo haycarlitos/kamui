@@ -498,6 +498,59 @@ describe('KamuiWallet modes', () => {
     });
   }
 
+  test('frame mode: an aborted renewal under a preset that widened its scope is not taken for the narrower one', async () => {
+    const later = FUTURE + 3600;
+    let asked = 0;
+    // The preset has no scope on this network, so the request's own scope applies: `move` first,
+    // then the renewal asks for `move` and `rest`.
+    const session = () =>
+      asked++ === 0
+        ? sessionRequest({ preset: 'example-game', validUntil: FUTURE })
+        : sessionRequest({ preset: 'example-game', validUntil: later, calls: [{ to: GAME, entrypoint: 'move' }, { to: GAME, entrypoint: 'rest' }] });
+    const listeners = new Set<(event: { origin: string; source: unknown; data: unknown }) => void>();
+    const frameWindow = {};
+    const deliver = (data: unknown) => { for (const listener of [...listeners]) listener({ origin: KEYCHAIN, source: frameWindow, data }); };
+    let requests = 0;
+    const environment: FrameEnvironment = {
+      origin: APP,
+      mount() {
+        queueMicrotask(() => deliver({ kamui: FRAME_READY }));
+        return {
+          post(data: any) {
+            if (data.kamui === FRAME_CANCEL) return queueMicrotask(() => deliver({ kamui: FRAME_COMMITTED, id: data.id, transactionHash: TX }));
+            if (data.kamui !== FRAME_REQUEST) return;
+            if (requests++ === 0) return queueMicrotask(() => deliver({ kamui: FRAME_RESULT, fragment: keychainAnswers(`${KEYCHAIN}/connect${data.fragment}`) }));
+            queueMicrotask(() => deliver({ kamui: FRAME_COMMITTED, id: fragmentId(data.fragment)!, transactionHash: TX }));
+          },
+          show() {},
+          hide() {},
+          owns: (source) => source === frameWindow,
+        };
+      },
+      onWindowMessage(listener) {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    };
+    const frame: FrameOptions = { environment, outcomeTimeoutMs: 30 };
+    const w = world({ mode: 'frame', session, frame });
+    const wallet = new KamuiWallet(w.options);
+    const connection = await wallet.connect();
+    expect(connection.session.calls).toEqual([{ to: GAME, entrypoint: 'move' }]);
+
+    const controller = new AbortController();
+    frame.signal = controller.signal;
+    const renewing = wallet.renew();
+    await Bun.sleep(5);
+    w.node.state.base += 1000n;
+    w.node.state.validUntil = later;
+    w.node.state.scope = new Set(['move', 'rest'].map((name) => `${BigInt(GAME)}:${BigInt(hash.getSelectorFromName(name))}`));
+    controller.abort();
+    const renewed = await renewing;
+    // `move` alone is allowed too, but it is only a part of what the account registered.
+    expect(renewed.session.calls).toEqual([{ to: GAME, entrypoint: 'move' }, { to: GAME, entrypoint: 'rest' }]);
+  });
+
   test('redirect mode is unchanged: connect navigates and never settles', async () => {
     const w = world();
     const wallet = new KamuiWallet(w.options);
