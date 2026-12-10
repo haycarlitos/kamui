@@ -1,8 +1,8 @@
 // Owner keys: one per device, at most MAX_OWNERS. See contracts/src/owners.cairo. An owner is
 // `(kind, pubkey)`; the functions without a kind are the Stark-key ones the SDK always had.
-import { hash, shortString, type BigNumberish, type Call } from 'starknet';
+import { hash, type BigNumberish, type Call } from 'starknet';
 import { ownerKey, type OwnerSigner } from './signers.js';
-import { signHash, toHex } from './utils.js';
+import { shortStringFelt, shortStringText, signHash, toHex } from './utils.js';
 
 /**
  * What a key signs to become an owner: `poseidon('StarkNet Message', 'accept_ownership',
@@ -11,8 +11,8 @@ import { signHash, toHex } from './utils.js';
  */
 export function newOwnerMessageHash(account: string, anchor: BigNumberish): string {
   return hash.computePoseidonHashOnElements([
-    shortString.encodeShortString('StarkNet Message'),
-    shortString.encodeShortString('accept_ownership'),
+    shortStringFelt('StarkNet Message'),
+    shortStringFelt('accept_ownership'),
     account,
     toHex(anchor),
   ]);
@@ -71,7 +71,7 @@ export function removeOwnerOfKindCall(account: string, kind: string, pubkey: rea
 //
 // The three kinds the class ships with are seeded in the constructor. Every other kind enters an
 // account through a timelocked proposal: the account proposes `(kind, class_hash)`, 48 hours
-// pass, the account executes it. The op id comes from the `OpProposed` event of the proposing
+// pass, anyone executes it. The op id comes from the `OpProposed` event of the proposing
 // transaction (`proposedOps`), or from `poseidon('ADD_VERIFIER', poseidon(kind, class_hash),
 // proposal_count)` if the count is known.
 
@@ -83,7 +83,7 @@ export function proposeVerifierClassCall(account: string, kind: string, classHas
   return { contractAddress: account, entrypoint: 'propose_verifier_class', calldata: [toHex(kind), toHex(classHash)] };
 }
 
-/** `execute_verifier_class(op_id, kind, class_hash)`, sent by the account itself once the timelock has passed. */
+/** `execute_verifier_class(op_id, kind, class_hash)`, by the account itself once the timelock has passed: a proposed class never runs on a stranger's call. */
 export function executeVerifierClassCall(account: string, opId: string, kind: string, classHash: string): Call {
   return { contractAddress: account, entrypoint: 'execute_verifier_class', calldata: [toHex(opId), toHex(kind), toHex(classHash)] };
 }
@@ -100,7 +100,7 @@ export function proposedOps(account: string, receipt: { events?: { from_address:
   const selector = hash.getSelectorFromName('OpProposed');
   return (receipt.events ?? [])
     .filter((e) => BigInt(e.from_address) === BigInt(account) && e.keys.length >= 3 && BigInt(e.keys[0]!) === BigInt(selector))
-    .map((e) => ({ opId: toHex(e.keys[1]!), kind: shortString.decodeShortString(e.keys[2]!), payload: toHex(e.data[0] ?? '0x0'), validAfter: Number(BigInt(e.data[1] ?? '0x0')) }));
+    .map((e) => ({ opId: toHex(e.keys[1]!), kind: shortStringText(e.keys[2]!), payload: toHex(e.data[0] ?? '0x0'), validAfter: Number(BigInt(e.data[1] ?? '0x0')) }));
 }
 
 /**
@@ -114,5 +114,5 @@ export function verifierOpId(kind: string, classHash: string, count: number): st
 
 /** The op kind tag and payload of a proposal to add `classHash` for `kind` (`registry_payload` in owners.cairo), for `KamuiReader.liveOpFor`. */
 export function verifierOpPayload(kind: string, classHash: string): { kind: string; payload: string } {
-  return { kind: shortString.encodeShortString('ADD_VERIFIER'), payload: hash.computePoseidonHashOnElements([toHex(kind), toHex(classHash)]) };
+  return { kind: shortStringFelt('ADD_VERIFIER'), payload: hash.computePoseidonHashOnElements([toHex(kind), toHex(classHash)]) };
 }

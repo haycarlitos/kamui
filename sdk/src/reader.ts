@@ -1,10 +1,10 @@
 // Read-only view of a Kamui account.
-import { hash, shortString, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
+import { hash, uint256, type BigNumberish, type ProviderInterface } from 'starknet';
 import { MAX_OWNERS } from './constants.js';
 import { MAX_GUARDIANS, type GuardianRecord, type PendingGuardianRecovery } from './guardians.js';
 import { verifierOpPayload } from './owners.js';
 import { ownerKey } from './signers.js';
-import { sameFelt, toHex } from './utils.js';
+import { sameFelt, shortStringText, toHex } from './utils.js';
 
 /**
  * A timelocked proposal as `get_pending_op` returns it. `kind` is empty for an unknown id.
@@ -117,7 +117,7 @@ export class KamuiReader {
   async pendingOp(opId: string): Promise<PendingOp> {
     const [kind, payload, proposedAt, validAfter, expiresAt, executed, cancelled, generation] = await this.call('get_pending_op', [toHex(opId)]);
     return {
-      kind: BigInt(kind!) === 0n ? '' : shortString.decodeShortString(kind!),
+      kind: BigInt(kind!) === 0n ? '' : shortStringText(kind!),
       payload: toHex(payload!),
       proposedAt: Number(BigInt(proposedAt!)),
       validAfter: Number(BigInt(validAfter!)),
@@ -147,7 +147,7 @@ export class KamuiReader {
     const opId = await this.storage(pendingLiveStorageKey(kind, payload));
     if (BigInt(opId) === 0n) return null;
     const [op, generation] = await Promise.all([this.pendingOp(opId), this.pendingGeneration()]);
-    return KamuiReader.isLive(op, shortString.decodeShortString(toHex(kind)), generation) ? { opId: toHex(opId), op } : null;
+    return KamuiReader.isLive(op, shortStringText(kind), generation) ? { opId: toHex(opId), op } : null;
   }
 
   /**

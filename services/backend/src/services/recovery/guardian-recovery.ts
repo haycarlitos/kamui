@@ -4,7 +4,7 @@
 // funded as `recovery`; the account verifies every approval, so this service only checks shapes,
 // the account's class and a fee bound, and pays one attempt at a time per account, action and
 // recovery nonce (another attempt only once the chain shows the earlier one failed).
-import { RpcError, hash, shortString, type Account, type RpcProvider } from 'starknet';
+import { RpcError, hash, type Account, type RpcProvider } from 'starknet';
 import { clearExpiredGuardianRecoveryCall, finalizeGuardianRecoveryCall, initiateGuardianRecoveryCall, type GuardianApproval } from './guardian-calls';
 import { HttpError } from '../../http';
 import { log } from '../../log';
@@ -13,6 +13,7 @@ import { requireSignedFeeBounds, type SponsorResult } from './sponsor';
 import { signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
+import { shortStringFelt } from '../../short-string';
 
 export type GuardianRecoveryRequest = {
   account: string;
@@ -109,7 +110,7 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
     // again: no refund, but no step is locked for good by one failed transaction.
     const [nonce] = await ctx.provider.callContract({ contractAddress: parsed.account, entrypoint: 'get_recovery_nonce', calldata: [] });
     if (!nonce || !HEX.test(nonce)) throw new HttpError(503, 'GUARDIAN_STATE_UNREADABLE');
-    const base = hash.computePoseidonHashOnElements([shortString.encodeShortString('kamui.guardian.v1'), ctx.chainId, parsed.account, shortString.encodeShortString(parsed.action), nonce]);
+    const base = hash.computePoseidonHashOnElements([shortStringFelt('kamui.guardian.v1'), ctx.chainId, parsed.account, shortStringFelt(parsed.action), nonce]);
     const last = await funding.lastGuardianRelayAttempt!(base);
     if (last && !(await attemptFailed(ctx.provider, last))) throw new HttpError(409, 'GUARDIAN_RELAY_PENDING');
     const attempt = last ? last.attempt + 1 : 0;

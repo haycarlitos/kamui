@@ -3,9 +3,9 @@
 // transactions; their approvals, whose weights reach the threshold, start a recovery onto a new
 // owner, and seven days later anyone finalizes it. Changes to the set go through the same
 // timelocked registry as verifier classes (48 hours to add or change the threshold, 24 to remove).
-import { hash, shortString, type Call } from 'starknet';
+import { hash, type Call } from 'starknet';
 import { ownerCommitment, type OwnerSigner } from './signers.js';
-import { toHex } from './utils.js';
+import { shortStringFelt, toHex } from './utils.js';
 
 /** Seconds, as the contract defines them. */
 export const GUARDIAN_ADD_TIMELOCK_SECONDS = 172_800;
@@ -91,7 +91,7 @@ export function guardianRecoveryExpired(recovery: PendingGuardianRecovery, now =
  * `poseidon('remove', id, commitment)`, threshold `poseidon('threshold', threshold)`.
  */
 export function guardianOpPayload(op: GuardianOpArgs): { kind: string; payload: string } {
-  const tag = (t: string) => shortString.encodeShortString(t);
+  const tag = (t: string) => shortStringFelt(t);
   if ('add' in op) return { kind: tag('ADD_GUARDIAN'), payload: hash.computePoseidonHashOnElements([tag('add'), ownerCommitment(op.add.kind, op.add.pubkey), toHex(op.add.weight)]) };
   if ('remove' in op) return { kind: tag('REMOVE_GUARDIAN'), payload: hash.computePoseidonHashOnElements([tag('remove'), toHex(op.remove.guardianId), ownerCommitment(op.remove.kind, op.remove.pubkey)]) };
   return { kind: tag('GUARDIAN_THRESHOLD'), payload: hash.computePoseidonHashOnElements([tag('threshold'), toHex(op.threshold)]) };

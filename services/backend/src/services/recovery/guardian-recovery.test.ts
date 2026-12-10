@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { RpcError, hash, shortString } from 'starknet';
+import { RpcError, hash } from 'starknet';
+import { shortStringFelt } from '../../short-string';
 import { OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { HttpError } from '../../http';
 import type { FundingDebit, GuardianRelayAttempt } from '../sponsor/funding';
@@ -76,7 +77,7 @@ test('initiation, finalization and clearing build the account calls and pay one 
   expect(seen.estimated).toBe(1); expect(seen.sent).toHaveLength(1); expect(seen.debits).toHaveLength(1);
   expect(seen.debits[0]!.kind).toBe('recovery');
   // The id of a first attempt is the one debits had before attempts were numbered.
-  expect(BigInt(seen.debits[0]!.id)).toBe(BigInt(hash.computePoseidonHashOnElements([shortString.encodeShortString('kamui.guardian.v1'), chainId, account, shortString.encodeShortString('initiate'), '0x5'])));
+  expect(BigInt(seen.debits[0]!.id)).toBe(BigInt(hash.computePoseidonHashOnElements([shortStringFelt('kamui.guardian.v1'), chainId, account, shortStringFelt('initiate'), '0x5'])));
   // The same step again, while the first attempt is not known to have failed: refused, nothing paid.
   await expect(sponsorGuardianRecovery(initiate(), ctx)).rejects.toThrow('GUARDIAN_RELAY_PENDING');
   expect(seen.debits).toHaveLength(1); expect(seen.sent).toHaveLength(1);
@@ -158,7 +159,7 @@ test('durable funding, the right chain and class, and a passing estimate are req
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, chainId: '0x534e5f4d41494e' })).rejects.toThrow('WALLET_CHAIN_MISMATCH');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, relayer: { ...ctx.relayer, estimateInvokeFee: async () => ({ overall_fee: 3n } as any) } })).rejects.toThrow();
   expect(seen.debits).toHaveLength(0); expect(seen.sent).toHaveLength(0);
-  expect(shortString.encodeShortString('kamui.guardian.v1')).toMatch(/^0x/);
+  expect(shortStringFelt('kamui.guardian.v1')).toMatch(/^0x/);
 });
 
 test('the backend builds the same guardian recovery calls as the SDK', async () => {
