@@ -8,7 +8,7 @@ bun install
 bun run server.ts      # http://localhost:5175
 ```
 
-It uses the app-side helpers in `../../sdk/src/keychain.ts`. The session key is kept in the tab's `sessionStorage`, which is fine for a demo. The target is a `Target` test contract on Sepolia; set `TARGET` to use another. The preset only covers the default target, so with another `TARGET` the app asks for its own scope and the keychain shows it as unverified.
+It uses the app-side helpers in `../../sdk/src/keychain.ts`. The session key is kept in the tab's `sessionStorage`, which is fine for a demo. The target is a `Target` test contract on Sepolia; set `TARGET` to use another. The preset only covers the default target at `http://localhost:5175`, so with another `TARGET`, another `PORT` or another host name the app asks for its own scope and the keychain shows it as unverified.
 
 ## Approved-app sponsorship in the lean deployment
 
