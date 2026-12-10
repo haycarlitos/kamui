@@ -30,7 +30,7 @@ Frame mode lets an app embed the keychain in an iframe over its page (`/frame?ap
 
 The frame is served only to the one origin its address names, so only the app can overlay the keychain, and only to its own users; but a malicious or compromised app page could still cover the frame and lead a click onto Approve. `guardConsent` holds every consent button (Approve on sessions and transactions, Sign on messages) while framed:
 
-- disabled for `CONSENT_DELAY_MS` (600 ms) after it appears;
+- disabled for `CONSENT_DELAY_MS` (600 ms) after it appears, and again for the whole delay each time it comes back: the delay starts over whenever every other check below comes to hold, so a page that hides, moves off-screen, shrinks or covers the frame and then puts it back under the cursor still meets the full delay;
 - disabled until the whole button is in the viewport (`IntersectionObserver`, thresholds 0, 0.5, 1), with a line asking the user to scroll when part of it shows;
 - disabled while the frame is under `MIN_FRAME_WIDTH` x `MIN_FRAME_HEIGHT` (320 x 400), with a line asking for room;
 - where the browser implements `IntersectionObserver` v2 (`trackVisibility`, Chromium), disabled while `isVisible` is false: the button is covered by another element, has a transform or filter, or is translucent. A held button is styled by colour, not by opacity, because opacity itself makes `isVisible` false.

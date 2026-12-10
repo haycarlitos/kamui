@@ -400,6 +400,42 @@ test.describe('frame mode', () => {
     await expect(frame.getByText('Kamui needs more room')).toHaveCount(0);
   });
 
+  test('a consent button that leaves the view and comes back is held again for the whole delay', async ({ page, context }) => {
+    await setup(context, page);
+    await start(page, 'connect');
+    const frame = page.frameLocator(FRAME);
+    const approve = frame.getByRole('button', { name: 'Approve', exact: true });
+    await approve.scrollIntoViewIfNeeded();
+    await expect(approve).toBeEnabled({ timeout: 3000 });
+    const keychain = page.frames().find((f) => f.url().startsWith(`${KEYCHAIN}/frame`))!;
+    // Every time the button turns ready, by the keychain's clock (the same wall clock as the page's).
+    await keychain.evaluate(() => {
+      const button = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Approve')!;
+      const readyAt: number[] = ((window as any).readyAt = []);
+      new MutationObserver(() => button.dataset.consent === 'ready' && readyAt.push(Date.now())).observe(button, { attributes: true, attributeFilter: ['data-consent'] });
+    });
+
+    const away = [
+      // Moved off-screen, then back under the cursor.
+      { hide: 'top:200vh;bottom:auto', show: 'top:0;bottom:0' },
+      // Shrunk below the size that can show the request, then grown again.
+      { hide: 'width:200px;height:200px', show: 'width:100%;height:100%' },
+    ];
+    for (const { hide, show } of away) {
+      await page.evaluate((css) => (document.querySelector('iframe')!.style.cssText += css), hide);
+      await expect(approve).toBeDisabled();
+      // Longer than the delay, so a delay counted from when the button was built would be over.
+      await page.waitForTimeout(1000);
+      const back = await page.evaluate((css) => {
+        document.querySelector('iframe')!.style.cssText += css;
+        return Date.now();
+      }, show);
+      await expect(approve).toBeEnabled({ timeout: 3000 });
+      const readyAt = await keychain.evaluate(() => (window as any).readyAt.at(-1) as number);
+      expect(readyAt - back).toBeGreaterThanOrEqual(550);
+    }
+  });
+
   test('a request posted by the page for another app\'s address is refused without drawing anything', async ({ page, context }) => {
     await setup(context, page);
     await page.evaluate(({ keychainUrl }) => (window as any).kamui.prepareFrame(keychainUrl), { keychainUrl: KEYCHAIN });

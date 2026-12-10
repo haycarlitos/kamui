@@ -129,26 +129,45 @@ export async function requestPageStorage(): Promise<void> {
 }
 
 /**
- * Protects a consent button against clickjacking while framed: disabled for `CONSENT_DELAY_MS`
- * after it appears, disabled while the frame is too small to show the request, disabled until the
- * whole button is in view, and, where the browser reports it (`IntersectionObserver` with
- * `trackVisibility`), disabled while the button is covered, transparent or otherwise not actually
- * visible. It never re-enables the button while its own action runs. `note` gets the reason, when
- * there is one worth telling the user.
+ * Protects a consent button against clickjacking while framed: disabled while the frame is too
+ * small to show the request, disabled until the whole button is in view, and, where the browser
+ * reports it (`IntersectionObserver` with `trackVisibility`), disabled while the button is
+ * covered, transparent or otherwise not actually visible. Each time all of that comes to hold
+ * (when the button first appears, and again whenever it comes back after the page hid, moved or
+ * shrank the frame), the button stays disabled for another `CONSENT_DELAY_MS` before it is
+ * enabled. It never re-enables the button while its own action runs. `note` gets the reason,
+ * when there is one worth telling the user.
  */
 export function guardConsent(node: HTMLButtonElement, note: HTMLElement): void {
   if (!framed()) return;
   node.disabled = true;
   node.dataset.consent = 'held';
+  /** Whether the button has been showable for a whole `CONSENT_DELAY_MS`, without a break. */
   let armed = false;
+  /** Counts the delay down while the button is showable and not yet armed. */
+  let arming: ReturnType<typeof setTimeout> | null = null;
   /** How much of the button is in view: 0 none, 1 all of it. */
   let shown = 0;
   /** What the browser says about the button being really visible; null where it cannot tell. */
   let visible: boolean | null = null;
   const roomy = () => window.innerWidth >= MIN_FRAME_WIDTH && window.innerHeight >= MIN_FRAME_HEIGHT;
+  /** Everything but the delay and the button's own action. */
+  const showable = () => roomy() && shown >= 1 && visible !== false;
   const update = () => {
+    if (!showable()) {
+      // Hidden, moved away, shrunk or covered: when it is back, the delay starts again.
+      armed = false;
+      if (arming !== null) clearTimeout(arming);
+      arming = null;
+    } else if (!armed && arming === null) {
+      arming = setTimeout(() => {
+        arming = null;
+        armed = true;
+        update();
+      }, CONSENT_DELAY_MS);
+    }
     // A button whose action is still running (src/ui.ts) stays disabled whatever the frame does.
-    const ok = armed && roomy() && shown >= 1 && visible !== false && node.dataset.running !== 'true';
+    const ok = armed && showable() && node.dataset.running !== 'true';
     node.disabled = !ok;
     node.dataset.consent = ok ? 'ready' : 'held';
     note.textContent = !roomy()
@@ -159,10 +178,6 @@ export function guardConsent(node: HTMLButtonElement, note: HTMLElement): void {
           ? 'Kamui cannot see that this button is fully visible. Something may be covering it.'
           : '';
   };
-  setTimeout(() => {
-    armed = true;
-    update();
-  }, CONSENT_DELAY_MS);
   window.addEventListener('resize', update);
   node.addEventListener(CONSENT_RECHECK, update);
   if (typeof IntersectionObserver !== 'undefined') {
