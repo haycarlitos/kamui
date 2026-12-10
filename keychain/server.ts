@@ -141,8 +141,18 @@ else {
   if (!build.success) throw new Error('KEYCHAIN_BUILD_FAILED');
   script = await build.outputs[0]!.text();
 }
-const page = await Bun.file(`${import.meta.dir}/index.html`).text();
+// The theme: KAMUI_THEME picks auto (default: the device's light or dark setting), dark or light;
+// theme/tokens.css holds the tokens and the fonts it names are the only files served from
+// theme/fonts (an allow-list, no listing).
+const THEMES = ['auto', 'dark', 'light'] as const;
+const theme = (THEMES as readonly string[]).includes(process.env.KAMUI_THEME ?? '') ? process.env.KAMUI_THEME! : 'auto';
+const page = (await Bun.file(`${import.meta.dir}/index.html`).text()).replace('data-theme="auto"', `data-theme="${theme}"`);
 const style = await Bun.file(`${import.meta.dir}/style.css`).text();
+const tokens = await Bun.file(`${import.meta.dir}/theme/tokens.css`).text();
+const fonts = new Map<string, Uint8Array>();
+for (const name of ['inter', 'jetbrains-mono']) {
+  fonts.set(`/theme/fonts/${name}.woff2`, new Uint8Array(await Bun.file(`${import.meta.dir}/theme/fonts/${name}.woff2`).arrayBuffer()));
+}
 
 // Only this origin's own script and style run. The page may talk to itself, the RPC and the
 // pepper service, and nothing may put it in a frame.
@@ -151,6 +161,7 @@ const csp = [
   "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
   "style-src 'self'",
+  "font-src 'self'",
   `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
   "base-uri 'none'",
   "form-action 'none'",
@@ -204,6 +215,8 @@ Bun.serve({
     }
     if (url.pathname === '/main.js') return respond(script, 'text/javascript');
     if (url.pathname === '/style.css') return respond(style, 'text/css');
+    if (url.pathname === '/theme/tokens.css') return respond(tokens, 'text/css');
+    if (fonts.has(url.pathname) && request.method === 'GET') return new Response(fonts.get(url.pathname)!, { headers: { ...security, 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable' } });
     if (url.pathname === '/config.json') return respond(JSON.stringify(config), 'application/json');
     if (url.pathname.startsWith('/api/')) {
       const target = url.pathname.slice(4);
