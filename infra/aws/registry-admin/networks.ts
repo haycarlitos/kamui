@@ -60,25 +60,71 @@ export const MAINNET_PINS: Readonly<MainnetPins> = Object.freeze({
   maxFeeFri: 5n * STRK,
 });
 
+/**
+ * The Sepolia dress rehearsal of the mainnet runbook (contracts/docs/mainnet-foundation-registry.md,
+ * "Sepolia dress rehearsal"): a KmsK1Admin on the Sepolia Cloud KMS key, its own JwkRegistry, and the
+ * Sepolia Google audience. A Sepolia signer bound to this admin account gets every mainnet check
+ * (call allowlist, decoding, audience and holder pins, issuer check, `prepare`, the unsent request),
+ * so the mainnet path is exercised end to end on Sepolia. Any other Sepolia account keeps the
+ * original review-only behaviour. Public values: they are on Sepolia.
+ */
+export const SEPOLIA_REHEARSAL_PINS: Readonly<MainnetPins> = Object.freeze({
+  keyRing: 'kamui-registry-admin-sepolia',
+  cryptoKey: 'registry-admin',
+  // Cloud KMS key version 1 (EC_SIGN_SECP256K1_SHA256, HSM), read with gcp-admin-key.ts describe and
+  // cross-checked with `gcloud kms keys versions get-public-key` on 10 December 2026.
+  publicKey: '0x04e459fad41ea9aa4f4b2564ae95cc626a94adcf76e867fee20d21924287aaf940632358afb746732dfeea4e109a4cde0eaee8a42b23c8f2baaf216a63de323512',
+  // UDC, unique = false, the mainnet salts and classes: only the key differs from mainnet.
+  account: '0x5d5d1ed8392e874352c450af58f2009b503b7dba4f237e8100af10c039c106d',
+  classHash: '0x2c3d6c69e68e4e6410ee4f321b9d012506e4dc52d8d26183dc3968c2dec9aa0',
+  // The registry the planner derives today: UDC, unique = false, the current JwkRegistry class
+  // (0x471aadfa…409a) and this admin as constructor argument. It changes whenever that class does;
+  // services/backend/src/scripts/mainnet-registry-plan.test.ts checks this pin against the planner.
+  // The 10 December 2026 rehearsal deployed the earlier class at 0x7652fd18…e761 (see the runbook).
+  registry: '0x4a5464ae43b3fe4955c314f42bd72b1a9027fc67d18df5b171d43e8c0df6a4e',
+  // OAuth client of the hosted Sepolia keychain (kamui-offchain envs/sepolia google_client_id).
+  googleRecoveryAud: '900868881003-qcgm36vr5rc31lcttr60d9nmqeb0f6ps.apps.googleusercontent.com',
+  // Stand-ins for the governance multisig and the separate REVOKER holder: deployed Sepolia dev
+  // accounts that have sent transactions (sncast `deployer` and `eip712-account`).
+  governance: '0x66fb4e0de0cc19a658c014bcc6e15d26e3dc1d53357b7762b0ffe12dedf8573',
+  revoker: '0x2e96e6e563f18dfdfa0cd4db57e7ba948037bd9bf9033b43c018f3ad2710384',
+  maxFeeFri: 5n * STRK,
+});
+
 const GCP_RING = /\/keyRings\/([^/]+)\/cryptoKeys\/([^/]+)\/cryptoKeyVersions\/[0-9]+$/;
 const same = (a: string, b: string) => { try { return BigInt(a) === BigInt(b); } catch { return false; } };
 
+/**
+ * The pins a signer is bound to: the mainnet ones on mainnet, always; on Sepolia, the rehearsal ones
+ * when the account is the rehearsal admin, otherwise none (the original Sepolia review-only path).
+ */
+export function pinsFor(network: Network, accountAddress: string, mainnetPins: MainnetPins = MAINNET_PINS,
+  sepoliaPins: MainnetPins = SEPOLIA_REHEARSAL_PINS): MainnetPins | undefined {
+  if (network === 'mainnet') return mainnetPins;
+  return same(accountAddress, sepoliaPins.account) ? sepoliaPins : undefined;
+}
+
 export interface KeyBinding { kind: 'aws' | 'gcp'; keyId: string; publicKey: string; accountAddress: string; classHash: string; }
+function assertPinnedKey(key: KeyBinding, pins: MainnetPins): void {
+  const ring = key.kind === 'gcp' ? GCP_RING.exec(key.keyId) : null;
+  if (key.kind !== 'gcp' || !ring || ring[1] !== pins.keyRing || ring[2] !== pins.cryptoKey
+    || key.publicKey.toLowerCase() !== pins.publicKey.toLowerCase() || !same(key.accountAddress, pins.account)
+    || !same(key.classHash, pins.classHash)) throw new Error('KMS_NETWORK_KEY_MISMATCH');
+}
 /**
  * A mainnet signer must use the pinned Cloud KMS key, account and class. A Sepolia signer must not
- * touch any of them, nor a key ring named for mainnet. Either way: `KMS_NETWORK_KEY_MISMATCH`.
+ * touch any of them, nor a key ring named for mainnet; and if it is the rehearsal admin, it must use
+ * exactly the rehearsal key. Either way: `KMS_NETWORK_KEY_MISMATCH`.
  */
-export function assertKeyBinding(network: Network, key: KeyBinding, pins: MainnetPins = MAINNET_PINS): void {
+export function assertKeyBinding(network: Network, key: KeyBinding, pins: MainnetPins = MAINNET_PINS,
+  sepoliaPins: MainnetPins = SEPOLIA_REHEARSAL_PINS): void {
   const ring = key.kind === 'gcp' ? GCP_RING.exec(key.keyId) : null;
   const publicKey = key.publicKey.toLowerCase();
-  if (network === 'mainnet') {
-    if (key.kind !== 'gcp' || !ring || ring[1] !== pins.keyRing || ring[2] !== pins.cryptoKey
-      || publicKey !== pins.publicKey.toLowerCase() || !same(key.accountAddress, pins.account)
-      || !same(key.classHash, pins.classHash)) throw new Error('KMS_NETWORK_KEY_MISMATCH');
-    return;
-  }
+  if (network === 'mainnet') { assertPinnedKey(key, pins); return; }
   if ((ring && /mainnet/i.test(ring[1])) || publicKey === pins.publicKey.toLowerCase()
     || same(key.accountAddress, pins.account)) throw new Error('KMS_NETWORK_KEY_MISMATCH');
+  if (same(key.accountAddress, sepoliaPins.account) || publicKey === sepoliaPins.publicKey.toLowerCase())
+    assertPinnedKey(key, sepoliaPins);
 }
 
 export type IssuerName = 'Google' | 'Apple';
