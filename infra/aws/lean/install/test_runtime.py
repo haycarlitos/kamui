@@ -269,6 +269,13 @@ class FundingDecisionsTests(DecisionsTests):
         runtime.prepare(root, metadata())
         self.assertEqual(json.loads((backend/'funding-policy.json').read_text())['apps'], policy['apps'])
 
+    def test_an_approved_app_may_name_its_preset(self):
+        root, backend = self.fixture()
+        policy = open_policy(apps={'app-key-0123456789ab': approved_app(preset='ping-demo')})
+        self.decide(root, {'version': 1, 'funding': {'deploysPerHour': 10, 'policy': policy}})
+        runtime.prepare(root, metadata())
+        self.assertEqual(json.loads((backend/'funding-policy.json').read_text())['apps'], policy['apps'])
+
     def test_apps_external_paymasters_and_inconsistent_caps_are_refused(self):
         cases = [
             (open_policy(apps={'app-key-0123456789ab': {}}), 'RUNTIME_FUNDING_APP_INVALID'),
@@ -276,6 +283,8 @@ class FundingDecisionsTests(DecisionsTests):
             (open_policy(apps={'app-key-0123456789ab': approved_app(credentialHash='A'*64)}), 'RUNTIME_FUNDING_APP_INVALID'),
             (open_policy(apps={'app-key-0123456789ab': approved_app(credentialHash=runtime.EMPTY_SHA256)}), 'RUNTIME_FUNDING_APP_INVALID'),
             (open_policy(apps={'app-key-0123456789ab': approved_app(token='never-here')}), 'RUNTIME_FUNDING_APP_INVALID'),
+            (open_policy(apps={'app-key-0123456789ab': approved_app(preset='Ping Demo')}), 'RUNTIME_FUNDING_APP_INVALID'),
+            (open_policy(apps={'app-key-0123456789ab': approved_app(preset=7)}), 'RUNTIME_FUNDING_APP_INVALID'),
             (open_policy(apps={'app-key-0123456789ab': approved_app(maxFeePerTx='2000000000000000000000')}), 'RUNTIME_FUNDING_POLICY_INVALID'),
             (open_policy(external=True), 'RUNTIME_EXTERNAL_PAYMASTER_REQUIRES_REVIEW'),
             (open_policy(fee='2000000000000000000000'), 'RUNTIME_FUNDING_POLICY_INVALID'),
