@@ -5,7 +5,7 @@
 The code on this page is type-checked against the SDK in CI. The full files are in [`docs/snippets/starknet-start`](https://github.com/starknet-innovation/kamui/tree/main/docs/snippets/starknet-start).
 
 ::: info Versions
-Written and tested against `@starknetfoundation/starknet-start-react` 2.0.3 with `starknet` 10.8.0 and React 19. Starknet Start asks for `starknet >=10.4.0` and `react >=19`, so it installs next to the SDK without peer-dependency warnings or overrides.
+Written and tested against `@starknetfoundation/starknet-start-react` 2.0.3 with `starknet` 11.12.0 and React 19. Starknet Start asks for `starknet >=10.4.0` and `react >=19`, so it installs next to the SDK without peer-dependency warnings or overrides. One package still trails: `@starknetfoundation/starknet-start-providers` 1.1.4 depends on `starknet` ^10.8.0 and installs its own copy, so a starknet.js 11 `RpcProvider` handed straight to `StarknetConfig`'s `provider` fails to type-check. Its own `jsonRpcProvider`, used below, is unaffected.
 :::
 
 ## Installation
@@ -15,21 +15,21 @@ Install the SDK with `starknet`, React and Starknet Start. Before the first npm 
 ::: code-group
 
 ```sh [npm]
-npm install @kamui/sdk starknet@10.8.0 react@19 react-dom@19 \
+npm install @kamui/sdk starknet@11.12.0 react@19 react-dom@19 \
   @starknetfoundation/starknet-start-react@2.0.3 \
   @starknetfoundation/starknet-start-chains @starknetfoundation/starknet-start-providers \
   @starknet-io/get-starknet-core@6 @starknet-io/get-starknet-modal@6 @starknet-io/get-starknet-wallet-standard@6
 ```
 
 ```sh [pnpm]
-pnpm add @kamui/sdk starknet@10.8.0 react@19 react-dom@19 \
+pnpm add @kamui/sdk starknet@11.12.0 react@19 react-dom@19 \
   @starknetfoundation/starknet-start-react@2.0.3 \
   @starknetfoundation/starknet-start-chains @starknetfoundation/starknet-start-providers \
   @starknet-io/get-starknet-core@6 @starknet-io/get-starknet-modal@6 @starknet-io/get-starknet-wallet-standard@6
 ```
 
 ```sh [bun]
-bun add @kamui/sdk starknet@10.8.0 react@19 react-dom@19 \
+bun add @kamui/sdk starknet@11.12.0 react@19 react-dom@19 \
   @starknetfoundation/starknet-start-react@2.0.3 \
   @starknetfoundation/starknet-start-chains @starknetfoundation/starknet-start-providers \
   @starknet-io/get-starknet-core@6 @starknet-io/get-starknet-modal@6 @starknet-io/get-starknet-wallet-standard@6
@@ -122,7 +122,7 @@ new KamuiStandardWallet(options, { watch: false });
 
 ## Without Starknet Start
 
-`KamuiStandardWallet` is a thin wrapper around `KamuiWallet` from `@kamui/sdk`, which has the shape get-starknet 4 calls a wallet object: `id`, `name`, `icon`, `request`, `on`, `off`. Use it directly with starknet.js's `WalletAccount`, or expose it as `window.starknet_kamui`:
+`KamuiStandardWallet` is a thin wrapper around `KamuiWallet` from `@kamui/sdk`, which has the shape get-starknet 4 calls a wallet object: `id`, `name`, `icon`, `request`, `on`, `off`. Use it directly: `wallet.account()` is a starknet.js `Account` for the session, and nothing else needs installing. You can also expose it as `window.starknet_kamui`. starknet.js 11 deprecates `WalletAccount`, its get-starknet 4 wrapper, and plans to remove it in 12, so don't build on it:
 
 <<< @/snippets/starknet-start/get-starknet.ts
 
