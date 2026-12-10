@@ -1,3 +1,4 @@
+import { assertMainnetRegistryMatchesClass, mainnetClassExecutor, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from './class-registry';
 /** Public OAuth origin is configured by the operator, never inferred from request headers. */
 export function keychainOrigin(settings: { port: number; publicOrigin?: string }): { origin: string; redirectUri: string } {
   if (!Number.isInteger(settings.port) || settings.port < 1 || settings.port > 65535) throw new Error('PORT must be an integer from 1 to 65535');
@@ -86,11 +87,16 @@ export function forwardedFor(incoming: string | null, peer: string | undefined, 
 // The pinned transport fails over to the second endpoint itself, so both must be connectable.
 export const SEPOLIA_PROVER_RPC = 'https://sepolia.nodes.starknet.org/rpc/v0_10';
 export const SEPOLIA_PROVER_RPC_FALLBACK = 'https://api.zan.top/public/starknet-sepolia/rpc/v0_10';
+// The pinned transport's mainnet allow-list (prover/anchored-rpc.mjs, RPC_NETWORKS.mainnet).
+export const MAINNET_PROVER_RPC = 'https://mainnet.nodes.starknet.org/rpc/v0_10';
+export const MAINNET_PROVER_RPC_FALLBACK = 'https://api.zan.top/public/starknet-mainnet/rpc/v0_10';
+
+const nonzeroFelt = (value: string | undefined): value is string => !!value && /^0x[0-9a-fA-F]{1,64}$/.test(value) && BigInt(value) !== 0n;
 
 /** The chain-dependent part of the keychain's public settings. */
 export type ChainProfile = {
   chain: 'SN_SEPOLIA' | 'SN_MAIN';
-  /** Google and Apple sign-in need browser proving, which has a pinned profile on Sepolia only. */
+  /** Google and Apple sign-in need browser proving. On mainnet it is on only for a class marked production in class-registry.ts, which pins its registry and executor. */
   browserProving: boolean;
   /** Empty when browserProving is false: the page then connects to no prover node. */
   proverRpcUrl: string;
@@ -107,15 +113,18 @@ export type ChainProfile = {
 
 /**
  * CHAIN_ID selects the profile: SN_SEPOLIA is the Sepolia keychain, which behaves as before once
- * CHAIN_ID is set; SN_MAIN serves existing passkey owners (who can then add wallet co-owners) and
- * turns browser proving off (no prover executor, no mainnet proving profile). In production
- * CHAIN_ID is required: a mainnet container that lost it must not start as a Sepolia keychain, so
- * a production Sepolia deployment must set CHAIN_ID=SN_SEPOLIA before it runs this image (see
- * infra/gcp/README.md). Unset means SN_SEPOLIA only in local development and the browser tests.
- * Each value is read from the generic environment name, then the chain-prefixed environment name
+ * CHAIN_ID is set. SN_MAIN proves in the browser (Google and Apple sign-in) only when the
+ * configured class has a production entry in class-registry.ts, which names its registry and its
+ * executor; JWK_REGISTRY_ADDRESS and PROVER_EXECUTOR_ADDRESS may be left unset, and if set must
+ * name those or startup fails. Otherwise it offers passkey sign-in and guardian recovery only.
+ * In production CHAIN_ID is required:
+ * a mainnet container that lost it must not start as a Sepolia keychain, so a production Sepolia
+ * deployment must set CHAIN_ID=SN_SEPOLIA before it runs this image (see infra/gcp/README.md).
+ * Unset means SN_SEPOLIA only in local development and the browser tests. Each value is read from
+ * the generic environment name, then the chain-prefixed environment name
  * (SN_MAIN_KAMUI_ACCOUNT_CLASS_HASH, ...), then the backend's deployments.env.
  */
-export function chainProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, production = false): ChainProfile {
+export function chainProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, production = false, registries: Readonly<Record<string, ClassRegistry>> = SN_MAIN_CLASS_REGISTRIES): ChainProfile {
   if (production && !env.CHAIN_ID) throw new Error('CHAIN_ID is required in production (SN_SEPOLIA or SN_MAIN)');
   const chain = env.CHAIN_ID || 'SN_SEPOLIA';
   // The chain-prefixed names are read from the environment as well as from deployments.env,
@@ -133,18 +142,28 @@ export function chainProfile(env: Record<string, string | undefined>, deployment
     eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? deployments.EIP191_SECP256K1_VERIFIER_CLASS ?? '',
     ignored: [],
   };
-  if (chain === 'SN_MAIN') return {
-    chain,
-    browserProving: false,
-    proverRpcUrl: '',
-    proverRpcFallbackUrl: '',
-    proverExecutor: '',
-    jwkRegistry: env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '',
-    classHash: env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH'),
-    defaultRpcUrl: undefined,
-    eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? prefixed('EIP191_SECP256K1_VERIFIER_CLASS') ?? '',
-    ignored: env.PROVER_EXECUTOR_ADDRESS ? ['PROVER_EXECUTOR_ADDRESS'] : [],
-  };
+  if (chain === 'SN_MAIN') {
+    const classHash = env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH');
+    // The class decides the registry (class-registry.ts). A JWK_REGISTRY_ADDRESS that names
+    // another one refuses startup: proofs against it would fail at submission, after minutes of proving.
+    const entry = assertMainnetRegistryMatchesClass(classHash, { JWK_REGISTRY_ADDRESS: env.JWK_REGISTRY_ADDRESS }, registries);
+    // A production class also pins its executor: PROVER_EXECUTOR_ADDRESS may be left unset, and
+    // if set must be that executor or startup fails.
+    const executor = entry?.production ? mainnetClassExecutor(entry, env.PROVER_EXECUTOR_ADDRESS) : undefined;
+    const proving = !!entry?.production && nonzeroFelt(executor);
+    return {
+      chain,
+      browserProving: proving,
+      proverRpcUrl: proving ? MAINNET_PROVER_RPC : '',
+      proverRpcFallbackUrl: proving ? MAINNET_PROVER_RPC_FALLBACK : '',
+      proverExecutor: proving ? executor! : '',
+      jwkRegistry: proving ? entry!.registry : '',
+      classHash,
+      defaultRpcUrl: undefined,
+      eip191VerifierClass: env.EIP191_SECP256K1_VERIFIER_CLASS ?? prefixed('EIP191_SECP256K1_VERIFIER_CLASS') ?? '',
+      ignored: proving ? [] : (['PROVER_EXECUTOR_ADDRESS', 'JWK_REGISTRY_ADDRESS'] as const).filter((name) => env[name]),
+    };
+  }
   throw new Error('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
 }
 

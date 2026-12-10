@@ -11,7 +11,7 @@ import { buildApp } from '../api/app';
 import { ProofQueue } from '../prover/queue';
 import { prepareDeployment } from './authenticated-deploy';
 import { RecoveryJobs } from './jobs';
-import { parseRelayRequest, checkRelay, relayProof, type RelayRequest } from './relay';
+import { assertProofProfileAvailable, parseRelayRequest, checkRelay, relayProof, type RelayRequest } from './relay';
 import { signedTransactionHash } from './transaction';
 import type { RecoverContext, RecoverRequest } from './recover';
 import fixture from './fixtures/invoke-v3.json';
@@ -29,10 +29,12 @@ const HEADER = '020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245b
 const id = (n: number) => '0x' + n.toString(16).padStart(62, '0');
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 const accepted = { execution_status: 'SUCCEEDED', finality_status: 'ACCEPTED_ON_L2' };
-function relay(): RelayRequest {
+const SEPOLIA_CONFIG = '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57';
+const MAINNET_CONFIG = '0x5b3bc83b3a47231aa5f15e73309ef7e09e087bd4ace767656fe5d713f6e2d7a';
+function relay(config = SEPOLIA_CONFIG): RelayRequest {
   return { account: ACCOUNT, newPubkey: NEW_KEY, signature: ['0x1', '0x2'], proof: Buffer.from(HEADER + '00', 'hex').toString('base64'), proofFacts: [
     shortStringFelt('PROOF2'), shortStringFelt('VIRTUAL_SNOS'), PROGRAM,
-    shortStringFelt('VIRTUAL_SNOS0'), '0x50', '0x123', '0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57', '0x1',
+    shortStringFelt('VIRTUAL_SNOS0'), '0x50', '0x123', config, '0x1',
     '0x' + recoverMessageHash(ACCOUNT, IDENTITY, NEW_KEY, ANCHOR, false).toString(16),
   ], override: false };
 }
@@ -59,8 +61,8 @@ function context() {
   } as unknown as RecoverContext;
   return { ctx, seen };
 }
-function app(ctx: RecoverContext, jobs: RecoveryJobs) {
-  const built = buildApp({ chain: 'SN_SEPOLIA', ctx, limiter: ctx.limiter, recoveryJobs: jobs } as any);
+function app(ctx: RecoverContext, jobs: RecoveryJobs, chain = 'SN_SEPOLIA') {
+  const built = buildApp({ chain, ctx, limiter: ctx.limiter, recoveryJobs: jobs } as any);
   return (path: string, body: unknown) => built.handle(new Request(`http://api.test${path}`, { method: 'POST', body: JSON.stringify(body) }), '192.0.2.1');
 }
 
@@ -87,18 +89,53 @@ describe('client proof validation', () => {
     expect(() => parseRelayRequest({ ...relay(), account: '0x' + 'f'.repeat(1000) }, 'SN_SEPOLIA')).toThrow('BAD_ACCOUNT');
     expect(() => parseRelayRequest({ ...relay(), override: 'true' as any }, 'SN_SEPOLIA')).toThrow('BAD_OVERRIDE');
   });
-  test('the proof profile is selected by the configured chain: mainnet has none and refuses every proof', () => {
+  test('the proof profile is selected by the configured chain: each network takes only its own OS config', () => {
     expect(parseRelayRequest(relay(), 'SN_SEPOLIA').account).toBe(relay().account);
-    expect(() => parseRelayRequest(relay(), 'SN_MAIN')).toThrow('PROOF_PROFILE_UNAVAILABLE');
+    expect(parseRelayRequest(relay(MAINNET_CONFIG), 'SN_MAIN').account).toBe(relay().account);
+    expect(() => parseRelayRequest(relay(), 'SN_MAIN')).toThrow('BAD_PROOF_FACTS');
+    expect(() => parseRelayRequest(relay(MAINNET_CONFIG), 'SN_SEPOLIA')).toThrow('BAD_PROOF_FACTS');
     expect(() => parseRelayRequest(relay(), 'SN_GOERLI')).toThrow('PROOF_PROFILE_UNAVAILABLE');
   });
-  test('relayProof on an SN_MAIN context refuses before any read or signature', async () => {
+  test('relayProof on SN_MAIN relays only for a production class, refusing before any read or signature', async () => {
     const { ctx, seen } = context();
-    await expect(relayProof(relay(), '192.0.2.1', { ...ctx, chain: 'SN_MAIN' })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+    // The test class is not in the table; Carlos's proof class is, but not as production.
+    for (const classHash of [ctx.classHash, '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0']) {
+      await expect(relayProof(relay(MAINNET_CONFIG), '192.0.2.1', { ...ctx, chain: 'SN_MAIN', classHash })).rejects.toThrow('PROOF_PROFILE_UNAVAILABLE');
+    }
     expect(seen.reads).toBe(0);
     expect(seen.signed).toBe(0);
     expect(seen.broadcasts).toBe(0);
   });
+
+  test('the proof profile is available on Sepolia, and on SN_MAIN only for a production class', () => {
+    const table = { '0xc1': { registry: '0xabc', production: true, executor: '0xe1', note: 'test' }, '0xc2': { registry: '0xdef', production: false, note: 'test' } };
+    expect(() => assertProofProfileAvailable('SN_SEPOLIA', '0x123', table)).not.toThrow();
+    expect(() => assertProofProfileAvailable('SN_MAIN', '0xc1', table)).not.toThrow();
+    for (const classHash of ['0xc2', '0xc3']) expect(() => assertProofProfileAvailable('SN_MAIN', classHash, table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
+    expect(() => assertProofProfileAvailable('SN_GOERLI', '0xc1', table)).toThrow('PROOF_PROFILE_UNAVAILABLE');
+  });
+});
+
+test('on SN_MAIN, /relay and /deploy/authenticated refuse a class that is not production before any job, chain read or spending', async () => {
+  const PROOF_CLASS = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
+  const deployment = { jwt: 'a.b.c', account: ACCOUNT, newPubkey: '0x5', blinding: '0x6', pepper: '0x7' };
+  for (const classHash of [undefined, PROOF_CLASS]) {
+    const t = temp(); const jobs = new RecoveryJobs({ path: t.path });
+    const { ctx, seen } = context();
+    const post = app(classHash ? { ...ctx, chain: 'SN_MAIN', classHash } : { ...ctx, chain: 'SN_MAIN' }, jobs, 'SN_MAIN');
+    try {
+      const relayBody = { ...relay(MAINNET_CONFIG), jobId: id(1) };
+      const refused = await post('/relay', relayBody);
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: 'PROOF_PROFILE_UNAVAILABLE' });
+      const deploy = await post('/deploy/authenticated', { ...deployment, jobId: id(2) });
+      expect(deploy.status).toBe(400);
+      expect(await deploy.json()).toMatchObject({ error: 'PROOF_PROFILE_UNAVAILABLE' });
+      // No job was recorded, nothing was read from the chain, nothing was signed or sent.
+      expect(jobs.hasSubmission(relayBody.jobId, { account: ACCOUNT, operation: 'relay', payload: [relayBody.newPubkey, relayBody.signature, relayBody.proof, relayBody.proofFacts, false] })).toBe(false);
+      expect(seen.reads).toBe(0); expect(seen.signed).toBe(0); expect(seen.broadcasts).toBe(0);
+    } finally { jobs.close(); t.cleanup(); }
+  }
 });
 
 test('lost relay response is retried and reconciled after reopen without signing or broadcasting twice; no proof/capability reaches disk', async () => {

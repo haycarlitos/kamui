@@ -2,6 +2,7 @@
 // per account at a time, the account's class and keys, and that the facts bind exactly the
 // recovery requested (account, identity, new key, owners anchor, override flag). What slips past
 // still reverts at the free fee estimate in relayRecover.
+import { mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '../../class-registry';
 import { RpcError } from 'starknet';
 import { accountAddress, recoverMessageHash } from '../../social-account';
 import { HttpError } from '../../http';
@@ -35,17 +36,27 @@ const OVERRIDES_PER_IP = 5;
 const FIELD_PRIME = 2n ** 251n + 17n * 2n ** 192n + 1n;
 const felt = (v: unknown): v is string => typeof v === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(v) && BigInt(v) < FIELD_PRIME;
 const V2_HEADER = Buffer.from('020400098446bd35fd2272efe19bf43aac7037b3b7e25e86d94170d95198245bbb8dc7', 'hex');
-// Pinned v1.0.1 executor's Sepolia V4 config. Upstream OsChainInfo hashes only
-// [StarknetOsConfig4, chain_id, STRK fee token] (no public keys for virtual OS),
-// independent of block number/hash. V4 applies from Starknet 0.14.3; future
-// network/profile changes must review this pin with the program and circuit.
+// V4 OS config hashes (Starknet >= 0.14.3). Upstream OsChainInfo hashes only
+// [StarknetOsConfig4, chain_id, STRK fee token] with Blake2s (no public keys for the virtual OS),
+// independent of block number/hash. Both networks use the same STRK token address. The SDK's
+// test/client-proving.test.ts recomputes both pins from that formula; a change of network
+// version, program or circuit must review them.
 const SEPOLIA_V2_CONFIG = BigInt('0x57ed4d5e20d617d8cc087a5882eae4f71d005172326be6439b2e1fd8b4dc57');
-// The OS config hash a proof must commit to, by the API's configured chain. SN_MAIN has no
-// pinned profile yet (it needs the prover's mainnet config hash: chain id SN_MAIN and the
-// mainnet STRK fee token), so a mainnet API refuses every proof before reading it.
-const V2_CONFIG_BY_CHAIN: Record<string, bigint> = { SN_SEPOLIA: SEPOLIA_V2_CONFIG };
+const MAINNET_V2_CONFIG = BigInt('0x5b3bc83b3a47231aa5f15e73309ef7e09e087bd4ace767656fe5d713f6e2d7a');
+// The OS config hash a proof must commit to, by the API's configured chain.
+const V2_CONFIG_BY_CHAIN: Record<string, bigint> = { SN_SEPOLIA: SEPOLIA_V2_CONFIG, SN_MAIN: MAINNET_V2_CONFIG };
 const tag = (s: string) => BigInt(shortStringFelt(s));
 const MARKERS: [number, bigint][] = [[0, tag('PROOF2')], [1, tag('VIRTUAL_SNOS')], [3, tag('VIRTUAL_SNOS0')], [7, 1n]];
+
+/**
+ * Whether this API may relay and pay for proofs. On mainnet only for a class marked production in
+ * class-registry.ts: a non-production class (Carlos's proof class) trusts a test registry whose
+ * owner can load any key, so its recoveries are refused here, as the keychain refuses to prove them.
+ */
+export function assertProofProfileAvailable(chain: string, classHash: string, table: Readonly<Record<string, ClassRegistry>> = SN_MAIN_CLASS_REGISTRIES): void {
+  if (V2_CONFIG_BY_CHAIN[chain] === undefined) throw new HttpError(400, 'PROOF_PROFILE_UNAVAILABLE');
+  if (chain === 'SN_MAIN' && !mainnetClassRegistry(classHash, table)?.production) throw new HttpError(400, 'PROOF_PROFILE_UNAVAILABLE');
+}
 
 export type ParsedRelay = RelayRequest & { override: boolean; baseBlock: number; proofBytes: number };
 
@@ -119,6 +130,7 @@ const inFlight = new Set<string>();
 
 export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverContext): Promise<RelayResult> {
   // Validate the request
+  assertProofProfileAvailable(ctx.chain, ctx.classHash);
   const req = parseRelayRequest(body, ctx.chain);
   if (!ctx.journal) await ctx.assertRecoveryAvailable?.(req.account);
   const head = await ctx.provider.getBlockNumber();

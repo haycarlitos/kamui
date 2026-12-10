@@ -1,5 +1,6 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
 import { browserProver, assertBrowserProvingSupported } from './proving';
+import { chainIdFelt } from '../server-config';
 import {
   KamuiReader,
   OWNER_KINDS,
@@ -42,12 +43,12 @@ const MAX_RECOVERY_FILE_BYTES = 16_384;
 type Resume = () => Promise<void>;
 
 /** Why Google and Apple sign-in are missing on a chain without browser proving. */
-export const NO_BROWSER_PROVING = 'This Starknet mainnet keychain cannot create a new account or add a new device yet. Google and Apple sign-in are not available on mainnet: they need browser proving, which Kamui supports on Sepolia only. You can only sign in with a passkey already added to your account on this site, or recover your account through guardians you already set up.';
+export const NO_BROWSER_PROVING = 'This Starknet mainnet keychain cannot create a new account or add a new device yet. Google and Apple sign-in need browser proving, which is not set up on this keychain yet. You can only sign in with a passkey already added to your account on this site, or recover your account through guardians you already set up.';
 const browserProving = () => config.browserProving !== false;
 
 function assertProvingAvailable() {
   if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
-  assertBrowserProvingSupported(config.proverRpcUrl);
+  assertBrowserProvingSupported(config.proverRpcUrl, config.chain ?? 'SN_SEPOLIA');
   if (!config.proverReady) throw new Error('Browser prover assets are unavailable. The wallet operator must install the pinned release before recovery.');
   if (![config.proverExecutor, config.jwkRegistry].every(v => /^0x[0-9a-f]+$/i.test(v) && BigInt(v) !== 0n)) throw new Error('Browser proving is not configured for this network.');
 }
@@ -318,11 +319,11 @@ export async function finishLogin() {
   const login = await completeLogin({
     provider,
     backend: browserRecoverBackend({
-      apiUrl: config.apiUrl, provider, classHash: config.classHash,
+      apiUrl: config.apiUrl, provider, classHash: config.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
       assertSupported: assertProvingAvailable,
       onStatus: status,
       onSubmitting: () => cancel.remove(), // A broadcast cannot be cancelled by closing a Worker.
-      prove: browserProver({ rpcUrl: config.proverRpcUrl, executor: config.proverExecutor, registry: config.jwkRegistry, onStatus: status, signal: proving.signal }),
+      prove: browserProver({ chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: config.proverExecutor, registry: config.jwkRegistry, onStatus: status, signal: proving.signal }),
     }),
     chainId,
     classHash: config.classHash,

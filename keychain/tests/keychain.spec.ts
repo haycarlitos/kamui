@@ -254,7 +254,7 @@ test.describe('key storage', () => {
       await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
     });
     await page.reload();
-    await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey or Starknet wallet')).toBeVisible();
+    await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey added to the account')).toBeVisible();
     await expect(page.getByText('signing in again means proving again')).toHaveCount(0);
     await page.getByRole('button', { name: 'Forget this device' }).click();
     // This device's key is the account's only owner here.
@@ -1341,6 +1341,18 @@ test.describe('signing in with Apple', () => {
     await expect(page.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Recover with a guardian' })).toBeVisible();
   });
+});
+
+test('on mainnet with browser proving on, Google sign-in is offered and the no-proving note is not shown', async ({ page, context }) => {
+  await setup(context);
+  await context.route(`${KEYCHAIN}/config.json`, async (route) => {
+    const response = await route.fetch();
+    const config = await response.json();
+    await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: true } });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  await expect(page.locator('#no-browser-proving')).toHaveCount(0);
 });
 
 test.describe('message requests', () => {
