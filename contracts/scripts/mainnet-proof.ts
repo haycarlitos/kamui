@@ -45,7 +45,9 @@ if (!phase || !RPC || (!READ_ONLY && (!DEPLOYER || !DEPLOYER_KEY))) {
 }
 
 const ARTIFACTS = `${import.meta.dir}/../target/dev`;
-const STATE = `${import.meta.dir}/mainnet-proof.state.json`;
+// A second account's evidence (for instance on a redeclared class while the first account's
+// recovery is still maturing) keeps its own state file: MAINNET_PROOF_STATE names it.
+const STATE = process.env.MAINNET_PROOF_STATE ?? `${import.meta.dir}/mainnet-proof.state.json`;
 const DOC = `${import.meta.dir}/../docs/mainnet-proof.md`;
 const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const ANY_CALLER = '0x414e595f43414c4c4552';
