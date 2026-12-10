@@ -28,13 +28,15 @@ import {
   saveConnection,
   sessionCall,
   sponsor,
+  storeConnection,
   type ConnectOptions,
   type Connection,
   type KeyValueStore,
 } from './keychain.js';
-import { connectWithFrame, executeWithFrame, extendWithFrame, prepareFrame, type FrameOptions } from './frame.js';
+import { KeychainFrameError, connectWithFrame, executeWithFrame, extendWithFrame, prepareFrame, type FrameOptions } from './frame.js';
 import { sessionSignTypedData, typedDataFelt } from './messages.js';
 import { connectWithPopup, executeWithPopup, extendWithPopup, type PopupOptions } from './popup.js';
+import { KamuiReader } from './reader.js';
 import { SessionAccount, SessionSigner, createSessionAccount } from './sessionAccount.js';
 import { sameFelt } from './utils.js';
 import { renewedConnection, watchSession, type SessionEnd, type WatchSessionOptions } from './watch.js';
@@ -158,6 +160,14 @@ export class KamuiWallet {
   private readonly watches = new Map<(connection: Connection) => void, () => void>();
   /** A popup or frame renewal in flight (`renew`), until it settles. */
   private renewal: Promise<Connection> | null = null;
+  /**
+   * A frame renewal that ended with `outcome-unknown` before the chain showed it: the connection
+   * it would give. If the watch later sees the session replaced and the chain shows this one, the
+   * wallet carries on with it instead of ending the session. `nonceBase` is the session's nonce
+   * base before the renewal: every registration moves it, so it tells the renewal apart from the
+   * session it replaces even when both have the same deadline.
+   */
+  private unsettled: { connection: Connection; nonceBase: string | null } | null = null;
   /** Sponsored calls go one at a time, so two of them never sign the same nonce. */
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners: Record<WalletEvent, Set<WalletListener>> = { accountsChanged: new Set(), networkChanged: new Set() };
@@ -298,9 +308,71 @@ export class KamuiWallet {
     const connection = this.connected();
     const options = this.connectOptions();
     if (this.options.mode === 'popup') return this.renewing(this.adopt(() => extendWithPopup(connection, options, this.store, this.options.popup)));
-    if (this.options.mode === 'frame') return this.renewing(this.adopt(() => extendWithFrame(connection, options, this.store, this.options.frame)));
+    if (this.options.mode === 'frame') {
+      return this.renewing(
+        this.adopt(async () => {
+          // Read before anything is posted, so the renewal cannot have landed yet.
+          const nonceBase = await this.nonceBase(connection);
+          return extendWithFrame(connection, options, this.store, this.options.frame).catch((error) => this.renewalOutcome(error, connection, options, nonceBase));
+        }),
+      );
+    }
     this.page.navigate(beginExtend(connection, options, this.store));
     return new Promise<never>(() => {});
+  }
+
+  /**
+   * A frame renewal the app aborted or timed out after the user approved it, with no answer from
+   * the keychain (`outcome-unknown`). The renewal keeps the session key, so the chain tells
+   * whether it landed: if it did, the renewed connection is stored and taken as the answer; if
+   * not (yet), the error stands and the wallet remembers the renewal, so that a `replaced` seen
+   * later is taken for it rather than for the session's end.
+   */
+  private async renewalOutcome(error: unknown, connection: Connection, options: ConnectOptions, nonceBase: string | null): Promise<Connection> {
+    if (!(error instanceof KeychainFrameError) || error.code !== 'outcome-unknown') throw error;
+    const renewed: Connection = {
+      account: connection.account,
+      chainId: connection.chainId,
+      classHash: connection.classHash,
+      session: {
+        privateKey: connection.session.privateKey,
+        publicKey: connection.session.publicKey,
+        validUntil: options.validUntil,
+        maxCalls: options.maxCalls,
+        calls: options.calls,
+      },
+    };
+    if (await this.landed(renewed, nonceBase)) {
+      storeConnection(renewed, this.store);
+      return renewed;
+    }
+    this.unsettled = { connection: renewed, nonceBase };
+    throw error;
+  }
+
+  /** The session's nonce base, or null when the node cannot be asked. */
+  private async nonceBase(connection: Connection): Promise<string | null> {
+    try {
+      return await new KamuiReader(this.options.provider, connection.account).sessionNonceBase(connection.session.publicKey);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether the renewal to `connection` is on chain: the account holds the session with its
+   * deadline, registered again since `before` (its nonce base moved). A deadline alone cannot tell,
+   * since a renewal may keep it. False when the node cannot be asked or `before` is unknown.
+   */
+  private async landed(connection: Connection, before: string | null): Promise<boolean> {
+    if (before === null) return false;
+    try {
+      const reader = new KamuiReader(this.options.provider, connection.account);
+      const [data, base] = await Promise.all([reader.session(connection.session.publicKey), reader.sessionNonceBase(connection.session.publicKey)]);
+      return data.exists && data.validUntil === connection.session.validUntil && BigInt(base) !== BigInt(before);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -329,6 +401,7 @@ export class KamuiWallet {
    */
   private carryOn(connection: Connection): void {
     this.current = connection;
+    this.unsettled = null;
     this.resuming = Promise.resolve(connection);
     for (const restart of [...this.watches.keys()]) restart(connection);
   }
@@ -339,6 +412,7 @@ export class KamuiWallet {
     this.watches.clear();
     if (this.available()) forgetConnection(this.store);
     this.current = null;
+    this.unsettled = null;
     this.resuming = Promise.resolve(null);
     this.ended = end;
     this.emit('accountsChanged', []);
@@ -452,13 +526,30 @@ export class KamuiWallet {
         const renewed = end.reason === 'replaced' ? renewedConnection(connection, this.store) : null;
         // Moves this watch, and any other, onto the renewed session.
         if (renewed) return this.carryOn(renewed);
-        // This wallet's own renewal, seen on chain before the keychain answered. The watch stays
-        // listed: a renewal that is adopted moves it (and `current` changes, so this returns);
-        // one that is refused or cancelled leaves the session replaced, and it ends here.
-        if (end.reason === 'replaced' && this.renewal) {
+        // This wallet's own renewal is in flight: seen on chain before the keychain answered
+        // (`replaced`), or still waiting for the user when the old deadline passed (`expired`).
+        // The watch stays listed: a renewal that is adopted moves it (and `current` changes, so
+        // this returns); one that is refused or cancelled leaves the session replaced or expired,
+        // and it ends here.
+        const renewable = end.reason === 'replaced' || end.reason === 'expired';
+        if (renewable && this.renewal) {
           const again = () => ended(end);
           return void this.renewal.then(again, again);
         }
+        // This wallet's own renewal whose outcome the keychain could not tell (the app gave up on
+        // it after the user approved): if the chain shows it, the session was renewed, not ended.
+        const unsettled = renewable ? this.unsettled : null;
+        if (unsettled && sameFelt(unsettled.connection.session.publicKey, connection.session.publicKey)) {
+          return void this.landed(unsettled.connection, unsettled.nonceBase).then((renewed) => {
+            if (stopped || this.current !== connection) return;
+            if (!renewed) return finish(end);
+            storeConnection(unsettled.connection, this.store);
+            this.carryOn(unsettled.connection);
+          });
+        }
+        finish(end);
+      };
+      const finish = (end: SessionEnd): void => {
         this.watches.delete(start);
         this.drop(end);
         onEnded(end);
