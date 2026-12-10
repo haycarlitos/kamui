@@ -17,6 +17,7 @@ WORKDIR /app
 COPY --from=build /workspace/keychain/dist ./dist
 COPY --from=build /workspace/keychain/prover ./prover
 COPY keychain/server.ts keychain/server-config.ts keychain/index.html keychain/style.css ./
+COPY presets ./presets
 COPY LICENSE ./LICENSE
 # This image contains public code/assets only; private runtime files are separate mounts.
 RUN chmod -R a+rX /app

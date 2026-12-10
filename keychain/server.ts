@@ -31,6 +31,23 @@ const need = (value: string | undefined, name: string) => {
   return value;
 };
 
+// The reviewed session presets (presets/README.md). Bundled with the keychain: a folder read
+// once at startup and served to the page in /config.json, never fetched from anywhere else.
+// PRESETS_DIR points elsewhere for a deployment that mounts its own copy, or for the tests.
+async function readPresets(dir: string): Promise<Record<string, unknown>> {
+  const { readdir } = await import('node:fs/promises');
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const files: Record<string, unknown> = {};
+  for (const name of names.sort()) {
+    if (!name.endsWith('.json') || name === 'schema.json') continue;
+    files[name.slice(0, -5)] = await Bun.file(`${dir}/${name}`).json();
+  }
+  return files;
+}
+const presetsDir = process.env.PRESETS_DIR ?? ((await Bun.file(`${import.meta.dir}/presets/README.md`).exists()) ? `${import.meta.dir}/presets` : `${ROOT}/presets`);
+const presets = await readPresets(presetsDir);
+if (production && Object.keys(presets).length === 0) console.warn(`no presets found in ${presetsDir}`);
+
 const PORT = Number(process.env.PORT ?? 5173);
 const trustProxy = trustProxySetting(process.env.KEYCHAIN_TRUST_PROXY, production);
 const API = process.env.API_URL ?? 'http://localhost:3000';
@@ -68,6 +85,8 @@ const config = {
   verifierClasses: {
     EIP191_SECP256K1: process.env.EIP191_SECP256K1_VERIFIER_CLASS ?? deployments.EIP191_SECP256K1_VERIFIER_CLASS ?? '',
   },
+  // Raw files; the page checks them with the SDK's rules (sdk/src/presets.ts).
+  presets,
 };
 
 const manifest = await Bun.file(`${import.meta.dir}/prover/manifest.json`).json();

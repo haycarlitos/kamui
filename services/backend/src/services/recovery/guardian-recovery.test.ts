@@ -175,7 +175,7 @@ test('the backend builds the same guardian recovery calls as the SDK', async () 
 });
 
 test('the API image needs nothing outside services/backend: no source file imports past it', async () => {
-  // services/api/Dockerfile copies only this package; tests may reach the SDK, the server may not.
+  // services/api/Dockerfile copies only this package (and presets/ as data); tests may reach the SDK, the server may not.
   const glob = new Bun.Glob('**/*.ts');
   const offenders: string[] = [];
   for await (const file of glob.scan({ cwd: `${import.meta.dir}/../..` })) {

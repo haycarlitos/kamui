@@ -8,6 +8,8 @@ import {
   describeAmount,
   describeCall,
   executeProblems,
+  presetScope,
+  resolvePreset,
   sessionFromWire,
   sessionProblems,
   signMessageProblems,
@@ -18,11 +20,13 @@ import {
   type ConnectRequest,
   type ExecuteRequest,
   type SignMessageRequest,
+  type WireSession,
 } from '../../sdk/src';
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
-import { config, provider } from './context';
+import { config, presets, provider } from './context';
 import { guardConsent } from './frame';
+import { scopeNodes } from './presets';
 import { answer, send, withdrawn } from './request';
 import { recordSession, recordedOrigin } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
@@ -34,8 +38,16 @@ import { button, code, el, short, show, status, table } from './ui';
 
 export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord) {
   const origin = new URL(request.redirectUri).origin;
-  const session = request.session;
+  // A reviewed preset (presets/README.md). When the request names one that this keychain has,
+  // for this origin and this network, its scope and spending limits replace the request's and
+  // the screen shows its names. A preset the keychain does not have, or that is not for this
+  // origin, refuses the request: the site asked for something the keychain cannot vouch for.
+  const resolution = request.preset ? resolvePreset(presets, request.preset, origin, record.chainId) : null;
+  const reviewed = resolution?.status === 'ok' && !request.override ? resolution : null;
+  const session: WireSession = reviewed ? { ...request.session, ...presetScope(reviewed.chain) } : request.session;
   const problems = sessionProblems(record.account, session);
+  if (resolution?.status === 'unknown') problems.unshift(`the keychain has no preset named "${request.preset}"`);
+  if (resolution?.status === 'origin') problems.unshift(`the preset "${request.preset}" is not for ${origin}`);
   const { params, limits } = sessionFromWire(session);
   const tokenOf = await lookUpTokens(limits.map((limit) => limit.token));
 
@@ -62,7 +74,14 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       ? [el('p', 'Kamui could not check which site this session was first approved for. Approve only if you came from the site above.', 'warn')]
       : []),
     el('h2', 'What it may call'),
-    table(['Contract', 'Function'], session.calls.map((call) => [code(short(call.to)), code(call.entrypoint)])),
+    ...(reviewed
+      ? [el('p', `Reviewed: the maintainers of Kamui checked this scope for "${reviewed.preset.name}". The names below come from that review; the addresses are shown with them.`, 'reviewed')]
+      : resolution?.status === 'chain'
+        ? [el('p', `The preset "${request.preset}" has no reviewed scope for this network. What follows is the site's own request.`, 'warn')]
+        : resolution?.status === 'ok'
+          ? [el('p', 'The site asked for its own scope instead of its reviewed preset. What follows is unverified.', 'warn')]
+          : []),
+    ...scopeNodes(session.calls, reviewed?.chain ?? null),
     el('h2', 'Limits'),
     table([], limitRows(session.validUntil, session.maxCalls, BigInt(session.maxFeePerTx))),
   ];
@@ -106,7 +125,8 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
         const stored = await new KamuiReader(provider, record.account).session(session.publicKey);
         if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
         await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
-        answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash });
+        // With a preset, the site learns what the session covers: it did not choose it.
+        answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash, ...(reviewed ? { calls: session.calls } : {}) });
       });
     }, true);
   nodes.push(...consent(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' }))));

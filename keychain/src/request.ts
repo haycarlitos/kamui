@@ -1,6 +1,6 @@
 // The pending connect, execute or sign-message request (survives the trip to the issuer), and the
 // answer sent back.
-import { POPUP_LEAVING, resultUrl, type ConnectRequest, type ExecuteRequest, type SignMessageRequest } from '../../sdk/src';
+import { POPUP_LEAVING, resultUrl, type ConnectRequest, type ExecuteRequest, type ScopedCall, type SignMessageRequest } from '../../sdk/src';
 import { framed, postFrameCancelled, postFrameCommitted, postFrameResult } from './frame';
 import { show, status } from './ui';
 
@@ -17,7 +17,7 @@ export function pendingRequest(): Pending | null {
 }
 
 type Answer =
-  | { ok: true; account: string; chainId: string; classHash: string }
+  | { ok: true; account: string; chainId: string; classHash: string; calls?: ScopedCall[] }
   | { ok: true; transactionHash: string }
   | { ok: true; account: string; chainId: string; signature: string[] }
   | { ok: false; error: string };

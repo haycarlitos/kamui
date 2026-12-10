@@ -12,6 +12,7 @@ import {
   webAuthnAvailable,
   registerPasskey,
   removeOwnerCall,
+  presetForOrigin,
   revokeAllSessionsCall,
   revokeSessionCall,
   serializePepperFile,
@@ -22,7 +23,8 @@ import {
 } from '../../sdk/src';
 import type { Call } from 'starknet';
 import { forget, loadGuardianCandidates, loadKnownPasskeys, loadUnrecordedSessions, saveGuardianCandidates, saveKnownPasskeys, saveLogin, saveUnrecordedSessions, type AccountRecord, type GuardianCandidate, type KnownPasskey } from './vault';
-import { config, provider } from './context';
+import { config, presets, provider } from './context';
+import { scopeNodes } from './presets';
 import { isSameOwner, rpId, type Signing } from './owner';
 import { TIMELOCK_HOURS, eip191Status, ethereumProvider, ethereumWalletAcceptance, executeEip191Call, inWords, proposeEip191Call, starknetWalletAcceptance, starknetWallets } from './wallets';
 import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight } from './guardians';
@@ -69,7 +71,10 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
     box.append(el('p', session.origin, 'origin'));
     if (session.appName) box.append(el('p', `It called itself "${session.appName}".`, 'note'));
     if (session.calls.length) {
-      box.append(table(['Contract', 'Function'], session.calls.map((call) => [code(short(call.to)), code(call.entrypoint)])));
+      // Named by the reviewed preset for the site, when there is one (presets/README.md).
+      const reviewed = presetForOrigin(presets, session.origin, record.chainId);
+      if (reviewed) box.append(el('p', `Reviewed preset: ${reviewed.preset.name}.`, 'note'));
+      box.append(...scopeNodes(session.calls, reviewed?.chain ?? null));
     }
     if (session.scopeEntries !== session.calls.length) {
       box.append(

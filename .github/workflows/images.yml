@@ -35,6 +35,7 @@ on:
       - 'keychain/**'
       - 'sdk/**'
       - 'services/backend/**'
+      - 'presets/**'
       - 'services/pepper/**'
       - 'infra/aws/lean/backup/**'
       - '.github/workflows/images.yml'
@@ -97,6 +98,8 @@ jobs:
             context: services/backend
             dockerfile: services/backend/src/services/api/Dockerfile
             base_arg: BUN_IMAGE
+            # The API's Dockerfile copies the preset registry from this named context.
+            presets_context: true
           - image: pepper
             context: services/pepper
             dockerfile: services/pepper/Dockerfile
@@ -158,9 +161,12 @@ jobs:
           BASE_BUILD_ARG: ${{ matrix.base_arg }}=${{ steps.base.outputs.pinned }}
         run: |
           set -euo pipefail
+          extra=()
+          if [[ '${{ matrix.presets_context }}' == 'true' ]]; then extra+=(--build-context presets=presets); fi
           docker buildx build --platform linux/amd64 \
             --build-arg "$BASE_BUILD_ARG" \
             --file '${{ matrix.dockerfile }}' \
+            "${extra[@]}" \
             --tag 'kamui-${{ matrix.image }}:ci' \
             --load '${{ matrix.context }}'
           id=$(docker image inspect 'kamui-${{ matrix.image }}:ci' --format '{{.Id}}')

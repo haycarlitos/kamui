@@ -84,6 +84,7 @@ FUNDING_LIMIT_KEYS = {'periodSeconds', 'txPerPeriod', 'perAccountPerPeriod', 'ma
 FUNDING_OPERATIONS = {'sponsor', 'deployment', 'recovery', 'wallet'}
 APP_KEY = re.compile(r'[A-Za-z0-9_-]{16,64}')  # services/backend/src/services/sponsor/funding.ts keyPattern
 EMPTY_SHA256 = hashlib.sha256(b'').hexdigest()
+PRESET_NAME = re.compile(r'[a-z0-9][a-z0-9-]{0,39}')  # services/backend/src/services/sponsor/funding.ts preset
 DECISIONS = 'runtime-decisions.json'
 WEBHOOK = re.compile(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%!*'()+,;=:@/-]*)?(?:\?[A-Za-z0-9._~%!*'()+,;=:@/?&-]*)?")
 
@@ -167,11 +168,14 @@ def validate_funding_policy(policy):
     # credential that never enters this file, as services/backend funding.ts parses them.
     if not isinstance(policy['apps'], dict) or len(policy['apps']) > 20: raise ValueError('RUNTIME_FUNDING_POLICY_INVALID')
     for key, app in policy['apps'].items():
-        if not APP_KEY.fullmatch(key) or not isinstance(app, dict) or set(app) != FUNDING_LIMIT_KEYS | {'credentialHash'}:
+        # An app may also name the reviewed preset whose calls are the only ones it pays for.
+        if not APP_KEY.fullmatch(key) or not isinstance(app, dict) or set(app) - {'preset'} != FUNDING_LIMIT_KEYS | {'credentialHash'}:
+            raise ValueError('RUNTIME_FUNDING_APP_INVALID')
+        if 'preset' in app and (not isinstance(app['preset'], str) or not PRESET_NAME.fullmatch(app['preset'])):
             raise ValueError('RUNTIME_FUNDING_APP_INVALID')
         if not isinstance(app['credentialHash'], str) or not re.fullmatch(r'[0-9a-f]{64}', app['credentialHash']) or app['credentialHash'] == EMPTY_SHA256:
             raise ValueError('RUNTIME_FUNDING_APP_INVALID')
-        limit({k: v for k, v in app.items() if k != 'credentialHash'})
+        limit({k: v for k, v in app.items() if k not in ('credentialHash', 'preset')})
     # External paymasters are not bounded by our signed fees; they need their own review.
     if policy['allowExternalPaymaster'] is not False: raise ValueError('RUNTIME_EXTERNAL_PAYMASTER_REQUIRES_REVIEW')
 

@@ -8,7 +8,7 @@
 |---|---|
 | `denied by the user` | The user clicked Deny on the approval screen |
 | `cancelled by the user` | The user cancelled at sign-in |
-| `refused by the keychain: <problem>` | The request broke a [session rule](/guide/sessions#rules-the-keychain-enforces), and the user went back to your site |
+| `refused by the keychain: <problem>` | The request broke a [session rule](/guide/sessions#rules-the-keychain-enforces), or named a [preset](/guide/presets) the keychain does not have or that is not for your origin, and the user went back to your site |
 | `the keychain could not complete the request` | Sign-in or the transaction failed, and the user went back to your site |
 | `an answer arrived but nothing was asked` | No pending request in the store (other tab, cleared storage, different store) |
 | `the answer is not for this request` | The answer's `id` does not match the pending request |
@@ -55,6 +55,8 @@ A `redirectUri` on another origin than the page rejects with `Error('keychain: t
 |---|---|
 | `APP_AUTH_REQUIRED` (403) | Missing or wrong `x-kamui-app-key` / `x-kamui-sponsor-token` |
 | `UNKNOWN_APP_KEY` (403) | App key not registered |
+| `CALL_NOT_SPONSORED` (403) | Your app's [preset](/guide/presets) does not mark one of the calls as sponsored on this network |
+| `PRESETS_UNAVAILABLE` (503) | Your app's budget names a preset but the backend has no registry; an operator problem |
 | `BAD_ACCOUNT`, `BAD_CALLDATA` (400) | Malformed request, or more than 600 calldata felts |
 | `BAD_OUTSIDE_WINDOW` (400) | The outside execution's time window is invalid |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS`, `CONTRACT_NOT_FOUND` | Not a deployed Kamui account of the current class |

@@ -32,8 +32,9 @@ import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost } from '../registry/governance';
 import { sponsorBudgetsFromFundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
-import { MemoryLedger, loadBudgets } from '../sponsor/budgets';
+import { MemoryLedger, loadBudgets, type Budgets } from '../sponsor/budgets';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
+import { loadSponsoredPresets, type SponsoredPresets } from '../sponsor/presets';
 import { buildApp, metricsResponse, parseLimits } from './app';
 import { gcpKmsRelayerSigner, parseRelayerSigner, relayerStartupEvent } from '../../kms/relayer-signer';
 
@@ -42,6 +43,23 @@ const number = (name: string, fallback: number) => {
   if (!Number.isFinite(value) || value < 0) throw new Error(`${name} must be a number`);
   return value;
 };
+
+/**
+ * The reviewed presets (presets/README.md) from PRESETS_DIR, by default the repository's
+ * presets/ folder. A budget that names a preset the folder does not hold, or that has no
+ * sponsored method on this chain, stops the api: it would refuse every call, silently.
+ */
+function loadPresetsFor(budgets: Budgets, chain: string): SponsoredPresets {
+  const dir = process.env.PRESETS_DIR ?? new URL('../../../../../presets', import.meta.url).pathname;
+  const presets = loadSponsoredPresets(dir);
+  for (const budget of [budgets.anonymous, ...budgets.byKey.values()]) {
+    if (!budget.preset) continue;
+    const sponsored = presets[budget.preset]?.sponsored[chain];
+    if (!sponsored) throw new Error(`PRESET_MISSING ${budget.preset} for ${budget.name} on ${chain} (PRESETS_DIR=${dir})`);
+    if (sponsored.size === 0) throw new Error(`PRESET_SPONSORS_NOTHING ${budget.preset} on ${chain}`);
+  }
+  return presets;
+}
 
 async function main(): Promise<void> {
   try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
@@ -113,12 +131,14 @@ async function main(): Promise<void> {
   void recoveryJobs.reconcile(provider).catch(() => log('error', 'recovery_reconciliation_failed'));
   setInterval(() => { void recoveryJobs.reconcile(provider).catch(() => log('error', 'recovery_reconciliation_failed')); }, 15_000).unref();
 
+  const budgets = storage.fundingPolicy ? sponsorBudgetsFromFundingPolicy(storage.fundingPolicy) : loadBudgets(chain, { file: process.env.SPONSOR_BUDGETS_FILE, sponsoredPerHour: process.env.SPONSORED_PER_HOUR });
+  const presets = loadPresetsFor(budgets, chain);
   const app = buildApp({
     recoveryJobs,
     admissionGuard: () => assertRestoreReady(process.env),
     chain,
     ctx,
-    sponsor: { ...ctx, budgets: storage.fundingPolicy ? sponsorBudgetsFromFundingPolicy(storage.fundingPolicy) : loadBudgets(chain, { file: process.env.SPONSOR_BUDGETS_FILE, sponsoredPerHour: process.env.SPONSORED_PER_HOUR }), ledger, paymaster: paymasterFromEnvironment(chainId) },
+    sponsor: { ...ctx, budgets, ledger, paymaster: paymasterFromEnvironment(chainId), presets, chainId },
     registry: { provider, classHash: ctx.classHash, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),

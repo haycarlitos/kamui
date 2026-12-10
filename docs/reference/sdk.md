@@ -6,7 +6,7 @@ The functions an app uses, from `@kamui/sdk` ([`sdk/src/keychain.ts`](https://gi
 
 ### `beginConnect(options, store): string`
 
-Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for).
+Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for). With `preset` (see [Presets](/guide/presets)), `calls` may be left out; the SDK throws when a request has neither, and when `override` is set without `preset`.
 
 ### `finishConnect(fragment, store): Connection | null`
 
@@ -22,7 +22,7 @@ type Connection = {
     publicKey: string;
     validUntil: number;
     maxCalls: number;
-    /** The scope that was asked for. Absent on a connection stored by an older SDK. */
+    /** The scope the session covers: what was asked for, or the preset's scope when one applied. Absent on a connection stored by an older SDK. */
     calls?: { to: string; entrypoint: string }[];
     nonces?: { base: string; next: number; exhausted?: boolean }; // kept by sessionCall
   };
