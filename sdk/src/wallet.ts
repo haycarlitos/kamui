@@ -503,16 +503,19 @@ export class KamuiWallet {
         const renewed = end.reason === 'replaced' ? renewedConnection(connection, this.store) : null;
         // Moves this watch, and any other, onto the renewed session.
         if (renewed) return this.carryOn(renewed);
-        // This wallet's own renewal, seen on chain before the keychain answered. The watch stays
-        // listed: a renewal that is adopted moves it (and `current` changes, so this returns);
-        // one that is refused or cancelled leaves the session replaced, and it ends here.
-        if (end.reason === 'replaced' && this.renewal) {
+        // This wallet's own renewal is in flight: seen on chain before the keychain answered
+        // (`replaced`), or still waiting for the user when the old deadline passed (`expired`).
+        // The watch stays listed: a renewal that is adopted moves it (and `current` changes, so
+        // this returns); one that is refused or cancelled leaves the session replaced or expired,
+        // and it ends here.
+        const renewable = end.reason === 'replaced' || end.reason === 'expired';
+        if (renewable && this.renewal) {
           const again = () => ended(end);
           return void this.renewal.then(again, again);
         }
         // This wallet's own renewal whose outcome the keychain could not tell (the app gave up on
         // it after the user approved): if the chain shows it, the session was renewed, not ended.
-        const unsettled = end.reason === 'replaced' ? this.unsettled : null;
+        const unsettled = renewable ? this.unsettled : null;
         if (unsettled && sameFelt(unsettled.session.publicKey, connection.session.publicKey)) {
           return void this.onChain(unsettled).then((renewed) => {
             if (stopped || this.current !== connection) return;
