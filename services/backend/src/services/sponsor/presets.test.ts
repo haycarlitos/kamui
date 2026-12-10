@@ -104,11 +104,17 @@ describe('a budget that names a preset', () => {
     expect(status(() => assertSponsoredCalls(budget, signed([{ contractAddress: GAME, entrypoint: 'move', calldata: [] }]), { presets, chainId: MAINNET }))).toBe('403 CALL_NOT_SPONSORED');
   });
 
+  test('an outside execution bound to the local relayer is still checked by its calls, not refused for its caller', () => {
+    const bound = (calls: Call[]) => outsideExecutionCall(ACCOUNT, calls, '0x1', { caller: '0x123', executeBefore: 1_800_000_600 }, ['0x2', '0x3', '0x4', '0x5']).calldata as string[];
+    expect(status(() => assertSponsoredCalls(budget, bound([{ contractAddress: GAME, entrypoint: 'move', calldata: [] }]), ctx))).toBe('ok');
+    expect(status(() => assertSponsoredCalls(budget, bound([{ contractAddress: GAME, entrypoint: 'rest', calldata: [] }]), ctx))).toBe('403 CALL_NOT_SPONSORED');
+  });
+
   test('a budget without a preset is not checked; a preset without a registry cannot be served', () => {
     expect(status(() => assertSponsoredCalls({ ...budget, preset: undefined }, signed([{ contractAddress: GAME, entrypoint: 'rest', calldata: [] }]), ctx))).toBe('ok');
     expect(status(() => assertSponsoredCalls(budget, signed([{ contractAddress: GAME, entrypoint: 'move', calldata: [] }]), {}))).toBe('503 PRESETS_UNAVAILABLE');
     // Calldata the relayer could not send is refused before anything is read from it.
-    expect(status(() => assertSponsoredCalls(budget, ['0x1', '0x2'], ctx))).toBe('400 PAYMASTER_CALLER_MUST_BE_ANY');
+    expect(status(() => assertSponsoredCalls(budget, ['0x1', '0x2'], ctx))).toBe('400 BAD_CALLDATA');
     expect(status(() => assertSponsoredCalls(budget, signed([{ contractAddress: GAME, entrypoint: 'move', calldata: [] }]).slice(0, 6), ctx))).toBe('400 BAD_CALLDATA');
   });
 

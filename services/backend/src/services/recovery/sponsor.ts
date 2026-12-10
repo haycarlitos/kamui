@@ -42,7 +42,9 @@ export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'clas
 export function assertSponsoredCalls(budget: Budget, calldata: string[], ctx: Pick<SponsorContext, 'presets' | 'chainId'>): void {
   if (!budget.preset) return;
   if (!ctx.presets || !ctx.chainId) throw new HttpError(503, 'PRESETS_UNAVAILABLE');
-  const message = decodeOutsideExecution(calldata, ctx.chainId).typedData.message as { Calls: { To: string; Selector: string }[] };
+  // Only the calls are read here. A caller bound to the local relayer is valid on that path; the
+  // external paymaster refuses one when it decodes the same payload (paymaster.ts).
+  const message = decodeOutsideExecution(calldata, ctx.chainId, { anyCaller: false }).typedData.message as { Calls: { To: string; Selector: string }[] };
   for (const call of message.Calls) {
     if (!isSponsoredCall(ctx.presets, budget.preset, ctx.chainId, call.To, call.Selector)) throw new HttpError(403, 'CALL_NOT_SPONSORED');
   }

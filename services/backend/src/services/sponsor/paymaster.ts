@@ -20,8 +20,12 @@ export interface SponsoredPaymaster {
   execute(account: string, execution: SignedOutsideExecution): Promise<{ transaction_hash: string }>;
 }
 
-/** Decode the existing signed Cairo payload without changing its calls, nonce or signature. */
-export function decodeOutsideExecution(calldata: string[], chainId: string): SignedOutsideExecution {
+/**
+ * Decode the existing signed Cairo payload without changing its calls, nonce or signature.
+ * `anyCaller` (the default) refuses an explicit caller, which an external paymaster can never
+ * honour; a check that only reads the calls, before the local relayer sends them, passes false.
+ */
+export function decodeOutsideExecution(calldata: string[], chainId: string, { anyCaller = true }: { anyCaller?: boolean } = {}): SignedOutsideExecution {
   if (calldata.length > 600 || calldata.some((v) => !/^0x[0-9a-fA-F]{1,64}$/.test(v) || BigInt(v) >= PRIME)) throw new HttpError(400, 'BAD_CALLDATA');
   let offset = 0;
   const take = () => {
@@ -37,7 +41,7 @@ export function decodeOutsideExecution(calldata: string[], chainId: string): Sig
   const caller = take();
   // The preflight estimator and AVNU have different relayers. An explicit caller would
   // either fail the preflight or fail later at the paymaster, so require ANY_CALLER.
-  if (BigInt(caller) !== BigInt(ANY_CALLER)) throw new HttpError(400, 'PAYMASTER_CALLER_MUST_BE_ANY');
+  if (anyCaller && BigInt(caller) !== BigInt(ANY_CALLER)) throw new HttpError(400, 'PAYMASTER_CALLER_MUST_BE_ANY');
   const nonce = take();
   const after = BigInt(take());
   const before = BigInt(take());
