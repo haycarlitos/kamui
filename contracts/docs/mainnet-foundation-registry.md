@@ -153,7 +153,21 @@ Checks after C1:
 - `get_key(iss, kid)` returns the limbs, for each kid.
 - The `KeySet` events carry the modulus hashes above.
 - `revocation_count()` and `last_revocation_block()` return 0.
-- `bun run watch:once` (the key watcher), pointed at the registry, reports no mismatch.
+- `bun run watch:once` (the key watcher), pointed at the registry, reports no mismatch. Run this way, with no state file, it also lists the registry's administration events so far as `registry_governance_history` log lines (the constructor's two `RoleGranted`, then `WhitelistAdded` and `Initialized`) and logs the class hash it read; check them against this plan.
+
+What the watcher covers once it runs on a schedule with a state file, or continuously (`services/backend/README.md`, "Rotator and watcher"): every `KeySet` against the issuer's published keys; every published Google key, and Apple's while the registry holds an Apple key, against storage; and an alert for every later `RoleGranted`, `RoleRevoked`, `RoleAdminChanged`, `UpgradeProposed`, `UpgradeCancelled`, `Upgraded`, `KeyWriterProposed`, `KeyWriterCancelled`, `Initialized`, `WhitelistAdded` and `WhitelistRemoved`, for any event it does not know, and for a class hash other than `SN_MAIN_REGISTRY_CLASS_HASH`. Set that variable for the mainnet watcher to the JwkRegistry class hash in the table at the top of this document. It does not read the current role holders or the current audience list, and it does not judge whether a change was authorized: each alert is for a person to confirm against the planned change.
+
+#### Re-baseline the watcher after each step
+
+Every governance event is an alert, planned or not, and the scheduled watcher keeps failing until its boundary is moved past the event. While it is failing, a later unplanned event raises no new job-failure alert. So each step below ends with this check: **the watcher alerted on exactly the planned events of this step; re-baseline it at the step's block (`infra/gcp/README.md`, "Re-baselining"); run it once by hand; it exits 0.** Do not start the next step with the watcher red.
+
+- After **B** (the constructor's role grants), if the watcher was already running against the registry address. Simpler: start the watcher after B with `SN_MAIN_REGISTRY_BLOCK` set to B's block, so the constructor's grants are history.
+- After **C1** (`Initialized`, `WhitelistAdded`; the `KeySet` events are checked against Google and need no re-baseline when they match).
+- After **C2** (each `RoleGranted` and `RoleRevoked` of the handoff).
+- After every later role change: a key-writer grant or revocation, a new revoker, a change of the governance account.
+- After every audience added or removed.
+- After an upgrade is **proposed** (`UpgradeProposed`), after it is **cancelled** (`UpgradeCancelled`), and after it is **executed** (`Upgraded`). After the execution also set `SN_MAIN_REGISTRY_CLASS_HASH` to the new class and redeploy the watcher; until then it reports `CLASS_HASH_MISMATCH` on every run. The mainnet watcher does not start without that variable.
+- After a key writer is **proposed** (`KeyWriterProposed`), after the proposal is **cancelled** (`KeyWriterCancelled`), and after it is **granted** (`RoleGranted`), as for any role change.
 
 The Google audience `900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com` is the mainnet OAuth client `kamui-keychain-mainnet` (GCP project `kamui`, origin `https://keychain.kamui.page`, redirect `/callback`), created 10 December 2026. It is the same `google_client_id` as in kamui-offchain's mainnet tfvars.
 
@@ -212,7 +226,7 @@ The registry's code decides which keys and audiences every pinned account trusts
 1. `propose_upgrade(new_class_hash)`. Emits `UpgradeProposed(class_hash, ready_at)`. A second proposal replaces the first and restarts the delay.
 2. After `ready_at`: `upgrade(new_class_hash)`, with the same class. Any other class fails with `UPGRADE_NOT_PROPOSED`; an early call fails with `UPGRADE_NOT_READY`.
 
-`pending_upgrade()` returns the proposed class and `ready_at`, or zeros. During the 48 hours anyone can read the proposed class and compare it with reviewed source, and the admin or any `REVOKER_ROLE` holder can stop it with `cancel_upgrade()`. The watcher must alert on `UpgradeProposed` and `UpgradeCancelled`: an unexpected proposal is the signal to cancel.
+`pending_upgrade()` returns the proposed class and `ready_at`, or zeros. During the 48 hours anyone can read the proposed class and compare it with reviewed source, and the admin or any `REVOKER_ROLE` holder can stop it with `cancel_upgrade()`. The watcher alerts on both (`UPGRADE_PROPOSED`, with the class and the time from which it can be applied, and `UPGRADE_CANCELLED`): an unexpected proposal is the signal to cancel.
 
 The delay protects against the first upgrade only as far as the new class keeps it: review a proposed class for its own `upgrade` path. There is no emergency upgrade without the delay; removing a bad key or audience is immediate and is the emergency lever.
 
