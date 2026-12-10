@@ -16,8 +16,9 @@
 //   covers everything the record says, so nobody can change a record on its way to the server.
 // - `nonce` is a random felt. The server accepts each signed message once.
 import { hash, shortString } from 'starknet';
-import type { WireSession } from './keychain';
-import { randomFelt, signHash, toHex, u256Calldata } from './utils';
+import type { WireSession } from './keychain.js';
+import { ownerEnvelope, type OwnerSigner } from './signers.js';
+import { randomFelt, signHash, toHex, u256Calldata } from './utils.js';
 
 export type RegistryAction = 'put' | 'list' | 'remove';
 
@@ -102,6 +103,11 @@ export function signRegistryRequest(args: RegistryRequest & { ownerPrivateKey: s
   return signHash(registryMessageHash(args), args.ownerPrivateKey);
 }
 
+/** An owner's envelope signature for a registry request, for owners that are not a bare Stark key. */
+export async function signRegistryRequestWith(args: RegistryRequest, signer: OwnerSigner, slot: number): Promise<string[]> {
+  return ownerEnvelope(slot, signer.kind, await signer.sign(registryMessageHash(args)));
+}
+
 const isHex = (value: unknown): value is string => typeof value === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(value);
 const isPositiveInt = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const isEntrypoint = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(value);
@@ -177,13 +183,15 @@ export type RegistryClient = {
 
 /**
  * A client for the registry at `{apiUrl}/registry/sessions`. Each call is signed by
- * `ownerPrivateKey`, which must be an owner key of `account`.
+ * `ownerPrivateKey`, which must be an owner key of `account`, or by `sign`, an owner of any
+ * kind producing the envelope (`signRegistryRequestWith`).
  */
 export function registryClient(args: {
   apiUrl: string;
   chainId: string;
   account: string;
-  ownerPrivateKey: string;
+  ownerPrivateKey?: string;
+  sign?: (request: RegistryRequest) => Promise<string[]>;
   fetch?: Fetch;
   /** Unix seconds. Defaults to this machine's clock. */
   now?: () => number;
@@ -194,11 +202,13 @@ export function registryClient(args: {
   const now = args.now ?? (() => Math.floor(Date.now() / 1000));
   const newNonce = args.nonce ?? randomFelt;
   const base = `${args.apiUrl.replace(/\/$/, '')}/registry/sessions`;
+  if (!args.sign && !args.ownerPrivateKey) throw new Error('registry: an owner key or a signer is needed');
+  const sign = args.sign ?? (async (request: RegistryRequest) => signRegistryRequest({ ...request, ownerPrivateKey: args.ownerPrivateKey! }));
 
   async function post(path: string, action: RegistryAction, subject: string | undefined, extra: { session?: RegistrySession; publicKey?: string }): Promise<unknown> {
     const timestamp = now();
     const nonce = newNonce();
-    const signature = signRegistryRequest({ chainId: args.chainId, account: args.account, action, timestamp, nonce, subject, session: extra.session, ownerPrivateKey: args.ownerPrivateKey });
+    const signature = await sign({ chainId: args.chainId, account: args.account, action, timestamp, nonce, subject, session: extra.session });
     const response = await send(`${base}${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

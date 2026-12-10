@@ -8,8 +8,9 @@
 // expired: there are no calls to check a scope or a limit against. It stops being accepted when
 // the session expires, is revoked, or the account's owners change.
 import { shortString, typedData as snip12, type ProviderInterface, type TypedData } from 'starknet';
-import { sessionSignature } from './sessions';
-import { sameFelt, signHash, toHex } from './utils';
+import { sessionSignature } from './sessions.js';
+import { ownerEnvelope, type OwnerSigner } from './signers.js';
+import { sameFelt, signHash, toHex } from './utils.js';
 
 /** The hash `account` signs for `data`. It commits to the account, so a signature is not valid for another one. */
 export function typedDataHash(data: TypedData, account: string): string {
@@ -30,6 +31,14 @@ export function sessionSignTypedData(
 /** Signs typed data with an owner key: `[r, s]`. The keychain does this for a sign-message request. */
 export function ownerSignTypedData(data: TypedData, account: string, ownerPrivateKey: string): [string, string] {
   return signHash(typedDataHash(data, account), ownerPrivateKey);
+}
+
+/**
+ * Signs typed data with an owner of any kind, as the envelope `[tag, slot, kind, payload...]`,
+ * which `is_valid_signature` accepts like an owner's `[r, s]`.
+ */
+export async function ownerSignTypedDataWith(data: TypedData, account: string, signer: OwnerSigner, slot: number): Promise<string[]> {
+  return ownerEnvelope(slot, signer.kind, await signer.sign(typedDataHash(data, account)));
 }
 
 /** `starknet::VALIDATED`, what `is_valid_signature` returns for a signature it accepts. */

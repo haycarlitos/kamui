@@ -7,6 +7,8 @@ import {
   MAX_EXECUTE_CALLS,
   MAX_SIGN_MESSAGE_BYTES,
   MAX_SIGN_MESSAGE_FIELDS,
+  OWNER_ENVELOPE_TAG,
+  OWNER_KINDS,
   beginConnect,
   beginExecute,
   beginSignMessage,
@@ -458,6 +460,11 @@ describe('message requests', () => {
     expect(answerTo((id) => ({ v: 1, id, ok: false, error: 'denied by the user' }))).toThrow(/denied by the user/);
     expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1'] }))).toThrow(/malformed/);
     expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1', 'x'] }))).toThrow(/malformed/);
+    // An owner envelope (a passkey's signature) is an owner signature too; a session's four felts are not.
+    const envelope = [OWNER_ENVELOPE_TAG, '0x1', OWNER_KINDS.WEBAUTHN_P256, '0x1', '0x2', '0x3'];
+    expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: envelope }))()!.signature).toEqual(envelope);
+    expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1', '0x2', '0x3', '0x4'] }))).toThrow(/malformed/);
+    expect(answerTo((id) => ({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x9', '0x1', '0x2', '0x3', '0x4'] }))).toThrow(/malformed/);
   });
 });
 

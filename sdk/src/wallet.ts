@@ -4,8 +4,10 @@
 //
 // What is different from an extension wallet:
 //
-//   - Connecting leaves the page. `connect()` sends the user to the keychain and never settles;
-//     the answer is picked up by `resume()` on the next page load.
+//   - Connecting leaves the page, by default. `connect()` sends the user to the keychain and never
+//     settles; the answer is picked up by `resume()` on the next page load. With `mode: 'popup'`
+//     or `mode: 'frame'` the keychain opens over the page instead and the promises settle
+//     (./popup, ./frame).
 //   - The app holds a session key, not the account. Calls inside the session are signed here and
 //     sent without asking; anything else is refused with a `KamuiWalletError`, never silently
 //     turned into a prompt.
@@ -26,14 +28,18 @@ import {
   saveConnection,
   sessionCall,
   sponsor,
+  storeConnection,
   type ConnectOptions,
   type Connection,
   type KeyValueStore,
-} from './keychain';
-import { sessionSignTypedData, typedDataFelt } from './messages';
-import { SessionAccount, SessionSigner, createSessionAccount } from './sessionAccount';
-import { sameFelt } from './utils';
-import { renewedConnection, watchSession, type SessionEnd, type WatchSessionOptions } from './watch';
+} from './keychain.js';
+import { KeychainFrameError, connectWithFrame, executeWithFrame, extendWithFrame, prepareFrame, type FrameOptions } from './frame.js';
+import { sessionSignTypedData, typedDataFelt } from './messages.js';
+import { connectWithPopup, executeWithPopup, extendWithPopup, type PopupOptions } from './popup.js';
+import { KamuiReader } from './reader.js';
+import { SessionAccount, SessionSigner, createSessionAccount } from './sessionAccount.js';
+import { sameFelt } from './utils.js';
+import { renewedConnection, watchSession, type SessionEnd, type WatchSessionOptions } from './watch.js';
 
 export const KAMUI_WALLET_ID = 'kamui';
 
@@ -112,6 +118,17 @@ export type KamuiWalletOptions = {
   store?: KeyValueStore;
   /** Defaults to `browserPage()`. */
   page?: KamuiPage;
+  /**
+   * How the keychain is shown. `redirect` (default): the page leaves for the keychain and comes
+   * back, and `connect`, `renew` and `approveInKeychain` never settle. `popup`: the keychain opens
+   * in a popup and they settle; a blocked popup falls back to the redirect. `frame`: the keychain
+   * opens in a frame over the page and they settle; nothing is reloaded.
+   */
+  mode?: 'redirect' | 'popup' | 'frame';
+  /** Popup mode settings. */
+  popup?: PopupOptions;
+  /** Frame mode settings. */
+  frame?: FrameOptions;
 };
 
 /** The calls of a `wallet_addInvokeTransaction` request. */
@@ -139,6 +156,18 @@ export class KamuiWallet {
   private resumeError: string | null = null;
   private approved: string | null = null;
   private ended: SessionEnd | null = null;
+  /** Each active `watch`: how to move it onto another connection, and how to cancel it. */
+  private readonly watches = new Map<(connection: Connection) => void, () => void>();
+  /** A popup or frame renewal in flight (`renew`), until it settles. */
+  private renewal: Promise<Connection> | null = null;
+  /**
+   * A frame renewal that ended with `outcome-unknown` before the chain showed it: the connection
+   * it would give. If the watch later sees the session replaced and the chain shows this one, the
+   * wallet carries on with it instead of ending the session. `nonceBase` is the session's nonce
+   * base before the renewal: every registration moves it, so it tells the renewal apart from the
+   * session it replaces even when both have the same deadline.
+   */
+  private unsettled: { connection: Connection; nonceBase: string | null } | null = null;
   /** Sponsored calls go one at a time, so two of them never sign the same nonce. */
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners: Record<WalletEvent, Set<WalletListener>> = { accountsChanged: new Set(), networkChanged: new Set() };
@@ -198,6 +227,12 @@ export class KamuiWallet {
 
   private async readPage(): Promise<Connection | null> {
     if (!this.available()) return null;
+    // In frame mode the keychain is loaded now, hidden, so the first request finds it ready.
+    if (this.options.mode === 'frame' && typeof document !== 'undefined') {
+      try {
+        prepareFrame(this.options.keychainUrl, this.options.frame);
+      } catch { /* no page to mount in: the request mounts it later */ }
+    }
     const { store, page } = this;
     const fragment = page.fragment();
     let fresh: Connection | null = null;
@@ -235,26 +270,123 @@ export class KamuiWallet {
     const existing = await this.resume();
     if (existing) return existing;
     if (this.current) return this.current;
+    const options = this.connectOptions();
+    if (this.options.mode === 'popup') return this.adopt(() => connectWithPopup(options, this.store, this.options.popup));
+    if (this.options.mode === 'frame') return this.adopt(() => connectWithFrame(options, this.store, this.options.frame));
+    this.page.navigate(beginConnect(options, this.store));
+    return new Promise<never>(() => {});
+  }
+
+  private connectOptions(): ConnectOptions {
     const { session } = this.options;
     const request = typeof session === 'function' ? session() : session;
-    const url = beginConnect({ ...request, keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri() }, this.store);
-    this.page.navigate(url);
-    return new Promise<never>(() => {});
+    return { ...request, keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri() };
+  }
+
+  /** Runs a popup or frame request for a connection and takes its answer as the live session. */
+  private async adopt(run: () => Promise<Connection>): Promise<Connection> {
+    try {
+      const connection = await run();
+      this.carryOn(connection);
+      this.resumeError = null;
+      this.emit('accountsChanged', [connection.account]);
+      return connection;
+    } catch (error) {
+      this.resumeError = (error as Error).message;
+      throw error;
+    }
   }
 
   /**
    * Sends the user to the keychain to renew the session under the key it already has: a new
-   * deadline and a fresh count of calls, from the `session` option. Leaves the page and never
-   * settles; `resume()` picks the renewed session up when the user is back. If they deny it,
-   * the session stays as it was.
+   * deadline and a fresh count of calls, from the `session` option. In redirect mode this leaves
+   * the page and never settles; `resume()` picks the renewed session up when the user is back.
+   * In popup and frame mode it resolves with the renewed session. If the user denies it, the
+   * session stays as it was.
    */
-  async renew(): Promise<never> {
+  async renew(): Promise<Connection> {
     const connection = this.connected();
-    const { session } = this.options;
-    const request = typeof session === 'function' ? session() : session;
-    const url = beginExtend(connection, { ...request, keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri() }, this.store);
-    this.page.navigate(url);
+    const options = this.connectOptions();
+    if (this.options.mode === 'popup') return this.renewing(this.adopt(() => extendWithPopup(connection, options, this.store, this.options.popup)));
+    if (this.options.mode === 'frame') {
+      return this.renewing(
+        this.adopt(async () => {
+          // Read before anything is posted, so the renewal cannot have landed yet.
+          const nonceBase = await this.nonceBase(connection);
+          return extendWithFrame(connection, options, this.store, this.options.frame).catch((error) => this.renewalOutcome(error, connection, options, nonceBase));
+        }),
+      );
+    }
+    this.page.navigate(beginExtend(connection, options, this.store));
     return new Promise<never>(() => {});
+  }
+
+  /**
+   * A frame renewal the app aborted or timed out after the user approved it, with no answer from
+   * the keychain (`outcome-unknown`). The renewal keeps the session key, so the chain tells
+   * whether it landed: if it did, the renewed connection is stored and taken as the answer; if
+   * not (yet), the error stands and the wallet remembers the renewal, so that a `replaced` seen
+   * later is taken for it rather than for the session's end.
+   */
+  private async renewalOutcome(error: unknown, connection: Connection, options: ConnectOptions, nonceBase: string | null): Promise<Connection> {
+    if (!(error instanceof KeychainFrameError) || error.code !== 'outcome-unknown') throw error;
+    const renewed: Connection = {
+      account: connection.account,
+      chainId: connection.chainId,
+      classHash: connection.classHash,
+      session: {
+        privateKey: connection.session.privateKey,
+        publicKey: connection.session.publicKey,
+        validUntil: options.validUntil,
+        maxCalls: options.maxCalls,
+        calls: options.calls,
+      },
+    };
+    if (await this.landed(renewed, nonceBase)) {
+      storeConnection(renewed, this.store);
+      return renewed;
+    }
+    this.unsettled = { connection: renewed, nonceBase };
+    throw error;
+  }
+
+  /** The session's nonce base, or null when the node cannot be asked. */
+  private async nonceBase(connection: Connection): Promise<string | null> {
+    try {
+      return await new KamuiReader(this.options.provider, connection.account).sessionNonceBase(connection.session.publicKey);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether the renewal to `connection` is on chain: the account holds the session with its
+   * deadline, registered again since `before` (its nonce base moved). A deadline alone cannot tell,
+   * since a renewal may keep it. False when the node cannot be asked or `before` is unknown.
+   */
+  private async landed(connection: Connection, before: string | null): Promise<boolean> {
+    if (before === null) return false;
+    try {
+      const reader = new KamuiReader(this.options.provider, connection.account);
+      const [data, base] = await Promise.all([reader.session(connection.session.publicKey), reader.sessionNonceBase(connection.session.publicKey)]);
+      return data.exists && data.validUntil === connection.session.validUntil && BigInt(base) !== BigInt(before);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Marks a popup or frame renewal as in flight until it settles. The keychain registers the
+   * renewal on chain before it answers, so a watch can see it (`replaced`) before the renewed
+   * connection is stored; the watch waits for the renewal instead of ending the session.
+   */
+  private renewing(adopting: Promise<Connection>): Promise<Connection> {
+    this.renewal = adopting;
+    const settled = () => {
+      if (this.renewal === adopting) this.renewal = null;
+    };
+    adopting.then(settled, settled);
+    return adopting;
   }
 
   /** Forgets the session key. The session itself stays on the account until it expires or the user revokes it. */
@@ -262,9 +394,25 @@ export class KamuiWallet {
     this.drop(null);
   }
 
+  /**
+   * Takes `connection` as the live session in place of the current one (a renewal, or a first
+   * connection), and moves every active watch onto it: a watch left on the connection it replaced
+   * would stop at the renewal's own `replaced` and leave the new session unwatched.
+   */
+  private carryOn(connection: Connection): void {
+    this.current = connection;
+    this.unsettled = null;
+    this.resuming = Promise.resolve(connection);
+    for (const restart of [...this.watches.keys()]) restart(connection);
+  }
+
   private drop(end: SessionEnd | null): void {
+    // No session to watch any more: the watches end here, and a later connection starts its own.
+    for (const cancel of [...this.watches.values()]) cancel();
+    this.watches.clear();
     if (this.available()) forgetConnection(this.store);
     this.current = null;
+    this.unsettled = null;
     this.resuming = Promise.resolve(null);
     this.ended = end;
     this.emit('accountsChanged', []);
@@ -371,39 +519,68 @@ export class KamuiWallet {
     let stopped = false;
     let stop = () => {};
     const start = (connection: Connection) => {
-      stop = watchSession(
-        connection,
-        this.options.provider,
-        (end) => {
-          if (stopped || this.current !== connection) return;
-          const renewed = end.reason === 'replaced' ? renewedConnection(connection, this.store) : null;
-          if (renewed) {
-            this.current = renewed;
-            this.resuming = Promise.resolve(renewed);
-            return start(renewed);
-          }
-          this.drop(end);
-          onEnded(end);
-        },
-        options,
-      );
+      stop();
+      if (stopped) return;
+      const ended = (end: SessionEnd): void => {
+        if (stopped || this.current !== connection) return;
+        const renewed = end.reason === 'replaced' ? renewedConnection(connection, this.store) : null;
+        // Moves this watch, and any other, onto the renewed session.
+        if (renewed) return this.carryOn(renewed);
+        // This wallet's own renewal is in flight: seen on chain before the keychain answered
+        // (`replaced`), or still waiting for the user when the old deadline passed (`expired`).
+        // The watch stays listed: a renewal that is adopted moves it (and `current` changes, so
+        // this returns); one that is refused or cancelled leaves the session replaced or expired,
+        // and it ends here.
+        const renewable = end.reason === 'replaced' || end.reason === 'expired';
+        if (renewable && this.renewal) {
+          const again = () => ended(end);
+          return void this.renewal.then(again, again);
+        }
+        // This wallet's own renewal whose outcome the keychain could not tell (the app gave up on
+        // it after the user approved): if the chain shows it, the session was renewed, not ended.
+        const unsettled = renewable ? this.unsettled : null;
+        if (unsettled && sameFelt(unsettled.connection.session.publicKey, connection.session.publicKey)) {
+          return void this.landed(unsettled.connection, unsettled.nonceBase).then((renewed) => {
+            if (stopped || this.current !== connection) return;
+            if (!renewed) return finish(end);
+            storeConnection(unsettled.connection, this.store);
+            this.carryOn(unsettled.connection);
+          });
+        }
+        finish(end);
+      };
+      const finish = (end: SessionEnd): void => {
+        this.watches.delete(start);
+        this.drop(end);
+        onEnded(end);
+      };
+      stop = watchSession(connection, this.options.provider, ended, options);
     };
-    start(this.connected());
-    return () => {
+    const cancel = () => {
       stopped = true;
+      this.watches.delete(start);
       stop();
     };
+    start(this.connected());
+    this.watches.set(start, cancel);
+    return cancel;
   }
 
   /**
    * Sends the user to the keychain to approve one transaction with the account's full
-   * authority: the way to make a call the session does not cover. Leaves the page and never
-   * settles; after the user is back, `resume()` puts the transaction hash in `lastApproved`.
+   * authority: the way to make a call the session does not cover. In redirect mode this leaves
+   * the page and never settles; after the user is back, `resume()` puts the transaction hash in
+   * `lastApproved`. In popup and frame mode it resolves with the hash, also kept in `lastApproved`.
    */
-  approveInKeychain(calls: Call[], appName?: string): Promise<never> {
+  async approveInKeychain(calls: Call[], appName?: string): Promise<{ transactionHash: string }> {
     this.connected();
-    const url = beginExecute({ keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri(), appName, calls }, this.store);
-    this.page.navigate(url);
+    const options = { keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri(), appName, calls };
+    if (this.options.mode === 'popup' || this.options.mode === 'frame') {
+      const approved = this.options.mode === 'popup' ? await executeWithPopup(options, this.store, this.options.popup) : await executeWithFrame(options, this.options.frame);
+      this.approved = approved.transactionHash;
+      return approved;
+    }
+    this.page.navigate(beginExecute(options, this.store));
     return new Promise<never>(() => {});
   }
 
@@ -473,10 +650,28 @@ export class KamuiWallet {
   }
 }
 
+/** What `injectKamuiWallet` needs from the page: the global object, and its events when it is a window. */
+export type InjectTarget = Record<string, unknown> & Partial<Pick<EventTarget, 'addEventListener' | 'removeEventListener' | 'dispatchEvent'>>;
+
 /**
- * Makes the wallet discoverable the way extension wallets are (`window.starknet_kamui`), for
- * get-starknet v4 and anything else that scans for `starknet_*` objects.
+ * Makes the wallet discoverable the way extension wallets are: as `window.starknet_kamui`, for
+ * get-starknet v4 and every connector that reads `window.starknet_<id>`, and announced with
+ * `starknet:announceWallet`, now and whenever a page asks with `starknet:requestWallets`, for
+ * discovery that listens rather than scans. Returns how to undo it. Does nothing to events where
+ * `target` has none (a server).
  */
-export function injectKamuiWallet(wallet: KamuiWallet, target: Record<string, unknown> = globalThis as Record<string, unknown>): void {
-  target[`starknet_${wallet.id}`] = wallet;
+export function injectKamuiWallet(wallet: KamuiWallet, target: InjectTarget = globalThis as InjectTarget): () => void {
+  const key = `starknet_${wallet.id}`;
+  target[key] = wallet;
+  const events = typeof target.dispatchEvent === 'function' && typeof target.addEventListener === 'function' && typeof CustomEvent !== 'undefined';
+  const announce = () => void target.dispatchEvent!(new CustomEvent('starknet:announceWallet', { detail: wallet }));
+  if (events) {
+    target.addEventListener!('starknet:requestWallets', announce);
+    announce();
+  }
+  return () => {
+    if (events) target.removeEventListener!('starknet:requestWallets', announce);
+    // Only this wallet is removed: a newer one under the same key is left alone.
+    if (target[key] === wallet) delete target[key];
+  };
 }

@@ -25,6 +25,7 @@ import type { Call, TypedData } from 'starknet';
 import {
   beginConnect,
   beginExecute,
+  beginExtend,
   beginSignMessage,
   finishConnect,
   finishExecute,
@@ -33,7 +34,7 @@ import {
   type ConnectOptions,
   type Connection,
   type KeyValueStore,
-} from './keychain';
+} from './keychain.js';
 
 /** Added to `redirectUri` in popup mode: tells the app's page that it is the popup. */
 export const POPUP_MARKER = 'kamui_popup';
@@ -248,6 +249,18 @@ export function connectWithPopup(options: ConnectOptions, store: KeyValueStore, 
     (redirectUri, pending) => beginConnect({ ...options, redirectUri }, pending),
     // The pending request, with the session's private key, is read from this page's memory;
     // only the connection is written to the app's store.
+    (fragment, pending) =>
+      finishConnect(fragment, { getItem: (key) => pending.getItem(key), setItem: (key, value) => store.setItem(key, value), removeItem: (key) => pending.removeItem(key) }),
+    options.redirectUri,
+    store,
+    popup,
+  );
+}
+
+/** App side: renews `connection`'s session in a popup, keeping its key (`beginExtend`). Same rules and failures as `connectWithPopup`. */
+export function extendWithPopup(connection: Connection, options: ConnectOptions, store: KeyValueStore, popup: PopupOptions = {}): Promise<Connection> {
+  return viaPopup(
+    (redirectUri, pending) => beginExtend(connection, { ...options, redirectUri }, pending),
     (fragment, pending) =>
       finishConnect(fragment, { getItem: (key) => pending.getItem(key), setItem: (key, value) => store.setItem(key, value), removeItem: (key) => pending.removeItem(key) }),
     options.redirectUri,

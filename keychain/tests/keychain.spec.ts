@@ -119,7 +119,7 @@ test.describe('signing in', () => {
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
     await expect(page.getByText(ACCOUNT)).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Devices (1 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
 
     // What the keychain sent out: a key proof to the pepper service, and one relay request
@@ -586,13 +586,13 @@ test.describe('the account page', () => {
     const other = '0x5f513650a95ebc650404cfb1da39de4eba808aab4273f0c9a0d6d3bb09d3966';
     world.owners.unshift(other);
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Devices (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     // Only the other key can be removed from here.
     await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(1);
 
     await page.getByRole('button', { name: 'Remove' }).click();
     await answer(page, true);
-    await expect(page.getByRole('heading', { name: 'Devices (1 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
 
     expect(world.sponsorRequests).toHaveLength(1);
     const [call] = world.sponsorRequests[0]!.calls;
@@ -608,7 +608,7 @@ test.describe('the account page', () => {
     await page.goto('/');
     await page.getByRole('button', { name: 'Remove' }).click();
     await answer(page, false);
-    await expect(page.getByRole('heading', { name: 'Devices (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     expect(world.sponsorRequests).toHaveLength(0);
     // The page is still usable.
     await expect(page.getByRole('button', { name: 'Remove' })).toBeEnabled();
@@ -1102,7 +1102,7 @@ test.describe('signing in with a recovery file', () => {
     await second.goto(`${KEYCHAIN}/`);
     await choose(second, text);
     await second.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(second.getByRole('heading', { name: 'Devices (2 of 5)' })).toBeVisible();
+    await expect(second.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     expect(world.pepperRequests).toHaveLength(0);
     await other.close();
   });
@@ -1272,7 +1272,7 @@ test.describe('signing in with Apple', () => {
     await page.locator('#recovery-file').setInputFiles({ name: 'kamui-recovery.json', mimeType: 'application/json', buffer: Buffer.from(text) });
     await expect(page.locator('#recovery-file-note')).toContainText('Recovery file for the account');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Devices (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     expect(world.pepperRequests).toHaveLength(0);
   });
 

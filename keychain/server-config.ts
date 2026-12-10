@@ -22,10 +22,25 @@ export function keychainOrigin(settings: { port: number; publicOrigin?: string }
   return { origin: url.origin, redirectUri: `${url.origin}/callback` };
 }
 
-const publicPosts = new Set(['/recover/status', '/deploy/authenticated', '/relay', '/sponsor', '/wallet/sponsor', '/registry/sessions', '/registry/sessions/list', '/registry/sessions/remove']);
+const publicPosts = new Set(['/recover/status', '/deploy/authenticated', '/relay', '/sponsor', '/wallet/sponsor', '/registry/sessions', '/registry/sessions/list', '/registry/sessions/remove', '/recovery/guardian']);
 /** Explicit routes only: never expose metrics, operator commands, or legacy proving. */
 export function apiProxyAllowed(path: string, method: string): boolean {
   return method === 'POST' ? publicPosts.has(path) : method === 'GET' && (path === '/live' || path === '/health/api');
+}
+
+/**
+ * The origin an app names in `/frame?app=...`, checked: a bare origin, https, or http on a
+ * loopback name (a developer's app against a deployed keychain). It becomes the frame page's
+ * `frame-ancestors`, so only that origin can embed it. Null for anything else.
+ */
+export function frameAncestor(app: string | null): string | null {
+  if (!app || app.length > 300) return null;
+  let url: URL;
+  try { url = new URL(app); } catch { return null; }
+  if (url.origin !== app || url.origin === 'null') return null;
+  const loopback = url.hostname === 'localhost' || url.hostname.endsWith('.localhost') || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return null;
+  return url.origin;
 }
 
 export function publicHttpsUrl(value: string | undefined, name: string): string {

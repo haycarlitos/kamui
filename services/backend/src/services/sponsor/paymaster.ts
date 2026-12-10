@@ -4,6 +4,7 @@ import { OutsideExecutionVersion, outsideExecution, shortString, type Call } fro
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { fetchWithTimeout, type Fetch } from '../../net';
+import { isOwnerSignature } from '../owner-signature';
 
 const PRIME = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const ANY_CALLER = shortString.encodeShortString('ANY_CALLER');
@@ -51,7 +52,8 @@ export function decodeOutsideExecution(calldata: string[], chainId: string): Sig
     calls.push({ contractAddress, entrypoint, calldata: data });
   }
   const signature = Array.from({ length: count() }, take);
-  if (offset !== calldata.length || ![2, 4].includes(signature.length)) throw new HttpError(400, 'BAD_CALLDATA');
+  // An owner's `[r, s]`, a session's four felts, or an owner envelope of any kind.
+  if (offset !== calldata.length || (![2, 4].includes(signature.length) && !isOwnerSignature(signature))) throw new HttpError(400, 'BAD_CALLDATA');
   const typedData = outsideExecution.getTypedData(chainId as Parameters<typeof outsideExecution.getTypedData>[0],
       { caller, execute_after: Number(after), execute_before: Number(before) }, nonce, calls, OutsideExecutionVersion.V2);
   // getTypedData hashes entrypoint names. Here the Cairo payload already holds selectors;
@@ -102,9 +104,14 @@ export function avnuPaymaster(options: { url: string; chainId: string; apiKey?: 
   };
 }
 
-/** Disabled by default. Mainnet waits for external spending controls and an end-to-end run. */
+/**
+ * Disabled by default. Sepolia needs only PAYMASTER_URL. Any other chain also needs
+ * PAYMASTER_MAINNET=enabled, an explicit operator decision taken after the external spending
+ * controls (FUNDING.md) and an end-to-end run on that chain; see PAYMASTER.md.
+ */
 export function paymasterFromEnvironment(chainId: string, env: Record<string, string | undefined> = process.env): SponsoredPaymaster | undefined {
   if (!env.PAYMASTER_URL) return undefined;
-  if (chainId !== shortString.encodeShortString('SN_SEPOLIA')) throw new Error('AVNU sponsorship is enabled only on Sepolia until validated');
+  if (env.PAYMASTER_MAINNET !== undefined && env.PAYMASTER_MAINNET !== 'enabled') throw new Error('PAYMASTER_MAINNET must be "enabled" or unset');
+  if (chainId !== shortString.encodeShortString('SN_SEPOLIA') && env.PAYMASTER_MAINNET !== 'enabled') throw new Error('AVNU sponsorship is enabled only on Sepolia unless PAYMASTER_MAINNET=enabled');
   return avnuPaymaster({ url: env.PAYMASTER_URL, chainId, apiKey: env.PAYMASTER_API_KEY });
 }

@@ -12,6 +12,7 @@
 //                     its roles are handed to the Foundation's admin later). Pin its address in
 //                     src/social/component.cairo and rebuild before `declare`.
 //   declare           declare the three verifier classes, DevAccount and KamuiAccount
+//   declare-verifiers declare the seven registry verifier classes (M2) and KmsK1Admin
 //   deploy            deploy a DevAccount with a fresh STARK owner key, fund it with 1 STRK
 //   owners            STARK tx; add a passkey owner, passkey self-paid and sponsored tx; add a
 //                     Starknet wallet owner, wallet tx; passkey approves a session; session txs
@@ -44,8 +45,12 @@ if (!phase || !RPC || (!READ_ONLY && (!DEPLOYER || !DEPLOYER_KEY))) {
 }
 
 const ARTIFACTS = `${import.meta.dir}/../target/dev`;
-const STATE = `${import.meta.dir}/mainnet-proof.state.json`;
-const DOC = `${import.meta.dir}/../docs/mainnet-proof.md`;
+// A second account's evidence (for instance on a redeclared class while the first account's
+// recovery is still maturing) keeps its own state file: MAINNET_PROOF_STATE names it.
+const STATE = process.env.MAINNET_PROOF_STATE ?? `${import.meta.dir}/mainnet-proof.state.json`;
+const SECOND = Boolean(process.env.MAINNET_PROOF_STATE);
+// A second state writes its own document next to the first one.
+const DOC = SECOND ? `${import.meta.dir}/../docs/mainnet-proof-final-class.md` : `${import.meta.dir}/../docs/mainnet-proof.md`;
 const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const ANY_CALLER = '0x414e595f43414c4c4552';
 const TAG = shortString.encodeShortString('KAMUI_SIGNER_V1');
@@ -256,6 +261,12 @@ switch (phase) {
     for (const name of ['StarkVerifier', 'WebAuthnP256Verifier', 'StarkSnip12Verifier', 'DevAccount', 'KamuiAccount', 'Target']) await declareClass(name);
     break;
   }
+  case 'declare-verifiers': {
+    // The seven classes an account adopts through its registry (M2), and the registry
+    // administrator class for the Foundation's KMS key.
+    for (const name of ['Secp256k1Verifier', 'EIP191Secp256k1Verifier', 'EIP712Secp256k1Verifier', 'P256Verifier', 'Ed25519Verifier', 'JwtES256AppleVerifier', 'JwtES256AppleSubVerifier', 'KmsK1Admin']) await declareClass(name);
+    break;
+  }
   case 'deploy': {
     if (state.account) throw new Error(`already deployed at ${state.account}`);
     const salt = felt(BigInt(Date.now()));
@@ -407,9 +418,11 @@ switch (phase) {
 
 // Rewrite the evidence document from the state.
 const lines = [
-  '# Milestone 1 on Starknet mainnet',
+  SECOND ? '# The final M1 class on Starknet mainnet' : '# Milestone 1 on Starknet mainnet',
   '',
-  'Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.ts` with amounts of a hundredth of a cent or less. Fees are what the account under test or the relayer paid.',
+  SECOND
+    ? 'The KamuiAccount and DevAccount classes were redeclared on 10 December 2026 with the fixes from the review of PR #50 (the hashes in `mainnet-proof.md`). This is a second account, of the redeclared DevAccount class, taken through the owner and session phases again; the first account keeps its guardian recovery running in `mainnet-proof.md`. Same script, same amounts.'
+    : 'Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.ts` with amounts of a hundredth of a cent or less. Fees are what the account under test or the relayer paid. The account below is of the DevAccount class declared on 1 December; the class redeclared on 10 December with the review fixes is exercised by a second account in `mainnet-proof-final-class.md`.',
   '',
   state.classes ? '## Classes\n\n| Class | Hash |\n|---|---|\n' + Object.entries(state.classes).map(([k, v]) => `| ${k} | \`${v}\` |`).join('\n') : '',
   '',
