@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { createHash, randomUUID } from 'node:crypto';
-import { FUNDING_SCHEMA_SQL, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, sponsorBudgetsFromFundingPolicy, type FundingLimit, type FundingPolicy } from './funding';
+import { FUNDING_SCHEMA_SQL, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, sponsorBudgetsFromFundingPolicy, type FundingLimit, type FundingPolicy } from './funding';
 import { MemoryLedger } from './budgets';
 import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponsor';
 import { journaledTransaction, signedMaxFee, signedTransactionHash } from '../recovery/transaction';
@@ -69,6 +69,21 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       await sql.unsafe(FUNDING_SCHEMA_SQL);
       expect(await funding.isPaused()).toBe(false);
     }, true);
+  });
+  test('a definitive recovery refusal releases only the matching non-guardian debit', async () => {
+    await withDatabase(async sql => {
+      const funding = new PostgresFunding(sql, policy());
+      const rejected = { kind: 'recovery' as const, account: '0x1', maxFee: 10n, id: '0x10' };
+      const guardian = { ...rejected, id: '0x20' };
+      await funding.debit(rejected);
+      await funding.debitGuardianRelayAttempt(guardian, { base: '0x1', attempt: 0, transactionHash: '0x20', expiresAt: null });
+      await sql.begin(tx => releaseRejectedRecoveryDebit(tx, '0x2', rejected.id));
+      await sql.begin(tx => releaseRejectedRecoveryDebit(tx, guardian.account, guardian.id));
+      await expect(funding.debit(rejected)).rejects.toThrow('FUNDING_ALREADY_DEBITED');
+      await expect(funding.debit(guardian)).rejects.toThrow('FUNDING_ALREADY_DEBITED');
+      await sql.begin(tx => releaseRejectedRecoveryDebit(tx, rejected.account, rejected.id));
+      await funding.debit(rejected);
+    });
   });
   test('concurrent cross-connection debits enforce the combined global count atomically', async () => {
     await withDatabase(async (sql, other) => {

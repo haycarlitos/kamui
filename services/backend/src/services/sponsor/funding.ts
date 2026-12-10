@@ -1,5 +1,5 @@
-// Durable paid-attempt accounting. No automatic refunds: a failed response may hide a send.
-import type { SQL } from 'bun';
+// Durable paid-attempt accounting. An ambiguous response never releases a debit.
+import type { SQL, TransactionSQL } from 'bun';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { HttpError } from '../../http';
@@ -125,6 +125,16 @@ const relayBase = (base: string): string => {
   if (typeof base !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(base)) throw new Error('FUNDING_DEBIT_INVALID');
   return 'guardian:' + BigInt(base).toString(16);
 };
+
+/** Release the debit in the same SQL transaction that settles the recorded refusal. */
+export async function releaseRejectedRecoveryDebit(tx: TransactionSQL, account: string, transactionHash: string): Promise<void> {
+  const normalized = '0x' + BigInt(account).toString(16);
+  const id = 'tx:' + BigInt(transactionHash).toString(16);
+  await accountingLock(tx);
+  await tx`DELETE FROM funding_debits WHERE id = ${id} AND account = ${normalized}
+    AND kind = 'recovery' AND external = false
+    AND NOT EXISTS (SELECT 1 FROM guardian_relay_attempts WHERE debit_id = ${id})`;
+}
 
 export class PostgresFunding implements FundingController {
   constructor(private readonly sql: SQL, private readonly policy: FundingPolicy, private readonly now = Date.now) {}
