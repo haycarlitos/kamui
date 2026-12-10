@@ -143,6 +143,8 @@ One multicall from the admin, nonce 0:
 
    Google rotates its keys. Run the planner again just before signing; it fetches the keys again.
 
+The operator tooling does not take these calls on trust from the plan file. It decodes each one and shows the issuer, audience, kid and a fingerprint of each modulus before the confirmation phrase. It refuses an `initialize` whose Google audience is not the one above, and it refuses a `set_key` whose modulus is not the key Google publishes under that kid when the tool itself fetches `https://www.googleapis.com/oauth2/v3/certs`. See [What the tooling enforces on mainnet](#what-the-tooling-enforces-on-mainnet). The `KeySet modulus_hash` it prints for each key is the value to compare with the `KeySet` events in the checks below.
+
 What Cloud KMS signs is the V3 INVOKE transaction hash, as a 32-byte big-endian digest. With the planner's bounds at block 19279844 (nonce 0, tip 0, L1 DA, no paymaster) that hash was `0x1933e17e…6a9`; for the registry address above, at block 19293464, it was `0x148c6704f69001dc98af0d55af57024765306e4fc046c5e1c08368c6469393d`. **This value is for illustration only.** It changes with the bounds and with Google's keys. The operator tooling recomputes it at signing time and shows it for `SIGN <hash>`. Use the planner's `--json` output to fill the operator input: `transaction.kind = "invoke"`, `calls`, and `details` with `walletAddress` = admin and `cairoVersion` `"1"`.
 
 Checks after C1:
@@ -253,13 +255,25 @@ With `network: 'sepolia'` the signer refuses the mainnet key ring, the mainnet p
 
 On mainnet the signer also only signs these calls, all on the registry `0x5dbb76de…c7e8` (`KMS_OPERATION_FORBIDDEN` otherwise, before the review prompt):
 - `initialize`, `set_key`, `add_whitelisted`;
-- `grant_role(REVOKER_ROLE, holder)` and `grant_role(DEFAULT_ADMIN_ROLE, holder)`, where the holder is neither zero nor the admin;
+- `grant_role(DEFAULT_ADMIN_ROLE, governance)` and `grant_role(REVOKER_ROLE, holder)`, where each account is the one pinned in `networks.ts` (`MAINNET_PINS.governance`, and `MAINNET_PINS.revoker` or governance when that is unset). Any other address is `KMS_HOLDER_MISMATCH`. **No governance account is pinned yet** (decision 9), so today every grant is refused with `KMS_GOVERNANCE_UNPINNED`: C2 cannot be signed until the address is pinned in a reviewed change. C1 is not affected;
 - `renounce_role(REVOKER_ROLE, admin)`;
 - `renounce_role(DEFAULT_ADMIN_ROLE, admin)`, only when the same transaction has already granted `DEFAULT_ADMIN_ROLE` to another account, so the registry is never left without an admin.
 
 No `propose_upgrade`, `cancel_upgrade` or `upgrade`, no `propose_key_writer`, `cancel_key_writer` or `grant_key_writer`, no `KEY_WRITER_ROLE` grant or renounce, no `revoke_role`, no `remove_key`, no other contract. After C2 the registry itself refuses everything in this list from the KMS admin except `set_key`. Adding one needs its own reviewed change. The per-transaction fee ceiling is 5 STRK, whatever the input says.
 
-Tests: `infra/aws/registry-admin/mainnet.test.ts`. It reuses the planner's KMS digest known-answer vector (`KAT_INVOKE_HASH`, from `mainnet-registry-plan.test.ts`) and checks that the production-pinned mainnet signer asks to sign exactly that hash. It also checks that a Sepolia key or chain cannot yield a mainnet signature, and the other way round. They use synthetic keys and fake KMS/RPC only.
+The arguments of those calls are checked too. Each call must decode exactly into what its entrypoint takes, with no felt missing or left over (`KMS_OPERATION_FORBIDDEN` otherwise):
+- an issuer is index 0 (Google) or 1 (Apple);
+- a kid or an audience is a well-formed ByteArray of printable ASCII, not empty;
+- a key is 24 limbs below 2^96, least significant first, forming an odd modulus of exactly 2048 bits;
+- an audience, in `initialize` and in `add_whitelisted` alike, must be the Google one, `900868881003-lf9r4l2cb9hei61lovavrscur3gc8r3c.apps.googleusercontent.com`, pinned in `networks.ts` (`KMS_AUDIENCE_MISMATCH` otherwise). No Apple audience is pinned, so every Apple audience is refused with the same code until one is decided (decision 5) and pinned. Any other Google audience, such as D3's, is refused too: after C2 it is the governance account that adds audiences, not the KMS admin.
+
+**Issuer check.** For every `set_key`, the operator tool fetches the issuer's published keys itself (`https://www.googleapis.com/oauth2/v3/certs` or `https://appleid.apple.com/auth/keys`, and no other URL) and requires that kid to be published exactly once, as an RS256 signing key with `e` = `AQAB` and the same modulus. A different modulus or an unpublished kid stops with `OPERATOR_JWK_MISMATCH`; keys that cannot be fetched stop with `OPERATOR_JWK_UNAVAILABLE`. It runs in `prepare`, in `check`, and in `sign` both before the prompt and again after the confirmation, before Cloud KMS is called. This matters because `prepare`'s hash comparison takes both the calls and `kmsSignsHash` from the same plan file: a plan edited to replace a key's modulus, with its hash recomputed, passes that comparison. It does not pass the issuer check.
+
+**Decoded review.** `sign` prints the raw calls, then each call decoded: issuer and audience for `initialize` and `add_whitelisted`; issuer, kid, the modulus's SHA-256, the ends of its base64url `n` and its `KeySet` modulus hash for `set_key`; role and holder for the role calls; and a line for each key the issuer check matched. The confirmation phrase comes after that. `infra/aws/registry-admin/OPERATOR.md` shows a sample.
+
+**What these checks do not do.** They are in the operator tool, so they protect only signatures made through it. A principal with `cloudkms.signerVerifier` on the key can ask Cloud KMS to sign any digest directly, and neither the allowlist nor the decoding nor the issuer check applies. No issuer publishes its audiences, so an audience is compared with the pin in `networks.ts` and with nothing else: a wrong pin would be signed. The tool still does not simulate the transaction or estimate its fee.
+
+Tests: `infra/aws/registry-admin/mainnet.test.ts`. It reuses the planner's KMS digest known-answer vector (`KAT_INVOKE_HASH`, from `mainnet-registry-plan.test.ts`) and checks that the production-pinned mainnet signer asks to sign exactly that hash. It also checks that a Sepolia key or chain cannot yield a mainnet signature, and the other way round, that malformed or arbitrary calldata is refused before the review, and that a `set_key` whose modulus is not the issuer's is refused before Cloud KMS. They use synthetic keys, fake KMS/RPC and fixture issuer keys only.
 
 ### Who runs it, and with which key
 
@@ -283,7 +297,7 @@ Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (
    bun operator.ts prepare --network mainnet --step C1 --plan /abs/private/plan.json \
      --base /abs/private/base.json --output /abs/private/c1-input.json
    ```
-   It takes the calls, nonce and bounds of step C1 from the plan. It recomputes the hash KMS will sign and stops unless it equals the planner's `kmsSignsHash` (`OPERATOR_PLAN_HASH_MISMATCH`). It then runs the normal preflight at one accepted block: chain `SN_MAIN`, admin class, full public key on chain and the **live nonce**. If the nonce has moved since the planner ran, it stops with `OPERATOR_NONCE_MISMATCH`: run the planner again. It prints `OPERATOR_PREPARED_NOT_SIGNED`.
+   It takes the calls, nonce and bounds of step C1 from the plan. It recomputes the hash KMS will sign and stops unless it equals the planner's `kmsSignsHash` (`OPERATOR_PLAN_HASH_MISMATCH`). It decodes every call and compares each `set_key` with the key Google publishes now (`OPERATOR_JWK_MISMATCH`; if Google has rotated since the planner ran, run the planner again). It then runs the normal preflight at one accepted block: chain `SN_MAIN`, admin class, full public key on chain and the **live nonce**. If the nonce has moved since the planner ran, it stops with `OPERATOR_NONCE_MISMATCH`: run the planner again. It prints `OPERATOR_PREPARED_NOT_SIGNED`.
 4. **Replace the fee bounds with a validation-enabled estimate. This is required before step 5.** The bounds `prepare` copied are the planner's: a proxy estimate plus an unmeasured 40M L2 gas allowance for `__validate__`. Do not sign a real transaction with them. Instead:
    1. Copy `c1-input.json` to `c1-estimate-input.json`. Set `version` to the query version `"0x100000000000000000000000000000003"` and all six resource-bound values to `"0"`.
    2. Run `bun operator.ts sign --network mainnet --input …/c1-estimate-input.json --output …/c1-estimate-signed.json`, and type **`SIGN SN_MAIN ESTIMATE <hash>`**. A query-version signature can never be submitted. Its `unsentRequest` is a `starknet_estimateFee` request with validation enabled (`simulation_flags: []`), so the KMS admin's real secp256k1 `__validate__` is counted.
@@ -296,7 +310,7 @@ Prerequisites: A, A2 and B have landed and their checks passed, and decision 3 (
    bun operator.ts check --network mainnet --input /abs/private/c1-input.json
    bun operator.ts sign  --network mainnet --input /abs/private/c1-input.json --output /abs/private/c1-signed.json
    ```
-   `sign` prints a mainnet banner and the full review, then asks you to type **`SIGN SN_MAIN <hash>`**. The Sepolia phrase `SIGN <hash>` does not work on mainnet. It re-runs the preflight right before Cloud KMS is called and prints `OPERATOR_SIGNED_NOT_BROADCAST`.
+   Both commands repeat the issuer check. `sign` prints a mainnet banner, the full review and then the decoded calls. Read them before typing anything: the audience is the one in step C1, each kid is one the planner listed, and each `KeySet modulus_hash` equals the planner's modulus hash for that kid. Then it asks you to type **`SIGN SN_MAIN <hash>`**. The Sepolia phrase `SIGN <hash>` does not work on mainnet. It re-runs the preflight and the issuer check right before Cloud KMS is called and prints `OPERATOR_SIGNED_NOT_BROADCAST`.
 
 ### Before submitting
 
@@ -321,6 +335,9 @@ Wait for the receipt (`starknet_getTransactionReceipt`) and run the "Checks afte
 
 ### Still not covered
 
+- **Direct use of Cloud KMS.** Everything in "What the tooling enforces on mainnet" constrains this tool, not the key. IAM on the key decides who else can sign.
+- **Simulation.** The tool does not simulate a transaction before signing it. The decoded review says what the calls are, not what they will do on chain.
+- **Audiences.** Only the Google audience of `initialize` is pinned. Other audiences are shown decoded and checked against nothing.
 - **Automatic fee estimation.** The validation-enabled estimate in step 4 is done by hand. The tooling signs the query, and its RPC transport does not call `starknet_estimateFee` itself.
 - **A KMS-signed `DEPLOY_ACCOUNT`** for the admin. The signer supports it on mainnet (pinned class, key and address), but `prepare` does not build it. The runbook deploys the admin through the UDC in step A instead, which needs no KMS signature.
 - **The Sepolia live-budget journal and paid submitter** (`live-budget.ts`, `submit.ts`) stay Sepolia-only on purpose.
@@ -362,8 +379,8 @@ bun run src/scripts/plan-mainnet-registry.ts \
    The holder must be able to act quickly, since revocation has no delay. It must not be the relayer. A holder separate from governance can also cancel a proposed upgrade on its own; if governance holds the role itself, only governance can.
 3. **Custody/security review of `kms_admin.cairo`.** It is marked unaudited, and its header says registry roles must not be handed over before such a review. Step B hands over the three roles at construction, so this has to be decided before B. After C2 the account holds `KEY_WRITER_ROLE` only, which narrows what a flaw in it can reach, but not to nothing: it still writes the keys. Related: an upgrade by whoever holds `DEFAULT_ADMIN_ROLE` takes 48 hours and can be cancelled by a revoker (see [Roles](#roles)).
 4. **Whether to use the mainnet KMS operator tooling** described in [Signing C1 and C2 with Cloud KMS](#signing-c1-and-c2-with-cloud-kms). The change that adds it (behind `--network mainnet`) has not signed anything on mainnet. It still needs its own review, and the `kms_admin.cairo` review (decision 3) still applies.
-5. **Apple's recovery audience.** Initialize with Google only and add Apple later with `add_whitelisted(1, aud)` plus Apple `set_key`s, or include Apple in C1.
-6. **When to add D3, the override-recovery client.** It can be any time after B, with `add_whitelisted(0, <D3 aud>)` from the governance account (from the KMS admin before C2). It does not have to be in `initialize`.
+5. **Apple's recovery audience.** Initialize with Google only and add Apple later with `add_whitelisted(1, aud)` plus Apple `set_key`s, or include Apple in C1. The operator tooling refuses every Apple audience from the KMS admin until one is pinned in `networks.ts`, so including Apple in C1 needs that pin first.
+6. **When to add D3, the override-recovery client.** It can be any time after B, with `add_whitelisted(0, <D3 aud>)` from the governance account (from the KMS admin before C2). It does not have to be in `initialize`. The operator tooling only lets the KMS admin whitelist the pinned Google audience, so in practice D3 is added by the governance account after C2, or after a reviewed change to the pin.
 7. **Who writes Google's key rotations on mainnet.** Under the offline-admin model, no service holds a role. Each new kid needs a KMS-signed `set_key`, and each retired kid a revoker `remove_key`. Users cannot recover with a token under a new kid until it is set.
 8. **The salts** `'kamui_registry_admin_v1'` and `'jwk_registry_snf_v1'`. Both are proposals. Changing either changes the addresses and needs a rebuild of the class.
 9. **The governance account** that takes `DEFAULT_ADMIN_ROLE` in C2: a Foundation multisig (for example 3 of 5) whose signers are not the Cloud KMS operators, deployed and exercised on mainnet before B. It can upgrade the registry and replace the key writer, so it is the registry's root of trust from C2 on. It is not in the constructor, so choosing it does not change any address.
