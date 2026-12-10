@@ -19,6 +19,9 @@ on:
   pull_request:
     paths:
       - 'sdk/**'
+      # A preset-only pull request is checked too: the keychain drops the whole registry if one
+      # preset is invalid (keychain/src/context.ts), and the backend trusts CI for the full check.
+      - 'presets/**'
       - '.github/workflows/sdk-package.yml'
   workflow_dispatch:
     inputs:
@@ -71,6 +74,11 @@ jobs:
 
       - name: Build
         run: bun run build
+
+      # Every file in presets/ against the SDK's rules (sdk/src/presets.ts): schema, id matching
+      # the file name, no origin claimed by two presets, and the demo's preset resolving.
+      - name: Check the committed preset registry
+        run: bun test test/presets.test.ts
 
       - name: Pack, and use the tarball from a scratch project
         run: node scripts/check-package.mjs "$RUNNER_TEMP/sdk-package"
