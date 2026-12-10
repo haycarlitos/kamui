@@ -39,6 +39,21 @@ import { connectWithPopup, executeWithPopup, extendWithPopup, type PopupOptions 
 import { KamuiReader } from './reader.js';
 import { SessionAccount, SessionSigner, createSessionAccount } from './sessionAccount.js';
 import { sameFelt } from './utils.js';
+
+type Scope = Connection['session']['calls'];
+/** What a renewal may have registered as its scope; `verify` when it must be read back from the account. */
+type Scopes = { candidates: Scope[]; verify: boolean };
+
+/**
+ * The scopes a renewal whose answer was lost may have registered. Without a preset (or with
+ * `override`) it is the one asked for. A preset's scope replaces what was asked when the keychain
+ * has one, and only the lost answer said which: the scope this connection had under the preset,
+ * then the one asked for, each checked against the account.
+ */
+function renewalScopes(connection: Connection, options: ConnectOptions): Scopes {
+  if (options.preset === undefined || options.override) return { candidates: [options.calls], verify: false };
+  return { candidates: [connection.session.calls, options.calls], verify: true };
+}
 import { renewedConnection, watchSession, type SessionEnd, type WatchSessionOptions } from './watch.js';
 
 export const KAMUI_WALLET_ID = 'kamui';
@@ -167,7 +182,7 @@ export class KamuiWallet {
    * base before the renewal: every registration moves it, so it tells the renewal apart from the
    * session it replaces even when both have the same deadline.
    */
-  private unsettled: { connection: Connection; nonceBase: string | null } | null = null;
+  private unsettled: { connection: Connection; scopes: Scopes; nonceBase: string | null } | null = null;
   /** Sponsored calls go one at a time, so two of them never sign the same nonce. */
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners: Record<WalletEvent, Set<WalletListener>> = { accountsChanged: new Set(), networkChanged: new Set() };
@@ -339,14 +354,15 @@ export class KamuiWallet {
         publicKey: connection.session.publicKey,
         validUntil: options.validUntil,
         maxCalls: options.maxCalls,
-        calls: options.calls,
       },
     };
-    if (await this.landed(renewed, nonceBase)) {
-      storeConnection(renewed, this.store);
-      return renewed;
+    const scopes = renewalScopes(connection, options);
+    const landed = await this.landed(renewed, scopes, nonceBase);
+    if (landed) {
+      storeConnection(landed, this.store);
+      return landed;
     }
-    this.unsettled = { connection: renewed, nonceBase };
+    this.unsettled = { connection: renewed, scopes, nonceBase };
     throw error;
   }
 
@@ -360,18 +376,29 @@ export class KamuiWallet {
   }
 
   /**
-   * Whether the renewal to `connection` is on chain: the account holds the session with its
-   * deadline, registered again since `before` (its nonce base moved). A deadline alone cannot tell,
-   * since a renewal may keep it. False when the node cannot be asked or `before` is unknown.
+   * The renewal to `connection` (without its scope), if it is on chain: the account holds the
+   * session with its deadline, registered again since `before` (its nonce base moved). A deadline
+   * alone cannot tell, since a renewal may keep it. Its scope is the first of `scopes.candidates`
+   * that the account allows entry by entry, or the only one when there is nothing to choose.
+   * Null when it has not landed, no candidate matches, the node cannot be asked or `before` is unknown.
    */
-  private async landed(connection: Connection, before: string | null): Promise<boolean> {
-    if (before === null) return false;
+  private async landed(connection: Connection, scopes: Scopes, before: string | null): Promise<Connection | null> {
+    if (before === null) return null;
     try {
       const reader = new KamuiReader(this.options.provider, connection.account);
-      const [data, base] = await Promise.all([reader.session(connection.session.publicKey), reader.sessionNonceBase(connection.session.publicKey)]);
-      return data.exists && data.validUntil === connection.session.validUntil && BigInt(base) !== BigInt(before);
+      const key = connection.session.publicKey;
+      const [data, base] = await Promise.all([reader.session(key), reader.sessionNonceBase(key)]);
+      if (!data.exists || data.validUntil !== connection.session.validUntil || BigInt(base) === BigInt(before)) return null;
+      const scoped = (calls: Scope) => ({ ...connection, session: { ...connection.session, ...(calls ? { calls } : {}) } });
+      if (!scopes.verify) return scoped(scopes.candidates[0]);
+      for (const calls of scopes.candidates) {
+        if (!calls || calls.length === 0) continue;
+        const allowed = await Promise.all(calls.map((call) => reader.isSessionCallAllowed(key, call.to, call.entrypoint)));
+        if (allowed.every(Boolean)) return scoped(calls);
+      }
+      return null;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -540,11 +567,11 @@ export class KamuiWallet {
         // it after the user approved): if the chain shows it, the session was renewed, not ended.
         const unsettled = renewable ? this.unsettled : null;
         if (unsettled && sameFelt(unsettled.connection.session.publicKey, connection.session.publicKey)) {
-          return void this.landed(unsettled.connection, unsettled.nonceBase).then((renewed) => {
+          return void this.landed(unsettled.connection, unsettled.scopes, unsettled.nonceBase).then((renewed) => {
             if (stopped || this.current !== connection) return;
             if (!renewed) return finish(end);
-            storeConnection(unsettled.connection, this.store);
-            this.carryOn(unsettled.connection);
+            storeConnection(renewed, this.store);
+            this.carryOn(renewed);
           });
         }
         finish(end);

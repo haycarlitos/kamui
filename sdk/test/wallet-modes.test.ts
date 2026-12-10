@@ -3,11 +3,12 @@
 // answering through a fake popup or a fake frame.
 import { describe, expect, test } from 'bun:test';
 import { hash } from 'starknet';
+import { toFragment } from '../src';
 import { FRAME_CANCEL, FRAME_COMMITTED, FRAME_READY, FRAME_REQUEST, FRAME_RESULT, KamuiWallet, fragmentId, type FrameEnvironment, type FrameOptions, type PopupEnvironment, type SessionEnd } from '../src';
 
 // The popup relay's message, as popup.ts spells it (not exported: apps never post it themselves).
 const POPUP_RESULT = 'popup-result';
-import { ACCOUNT, APP, FUTURE, KEYCHAIN, TX, keychainAnswers, sessionRequest, world } from './wallet-helpers';
+import { ACCOUNT, APP, FUTURE, GAME, KEYCHAIN, TX, keychainAnswers, sessionRequest, world } from './wallet-helpers';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -432,6 +433,70 @@ describe('KamuiWallet modes', () => {
     expect(error.code).toBe('outcome-unknown');
     expect(wallet.connection).toBe(connection);
   });
+
+  for (const lands of [true, false] as const) {
+    test(`frame mode: an aborted renewal under a preset takes the scope the account holds, not the one asked for (${lands ? 'preset scope' : 'neither scope'} on chain)`, async () => {
+      const later = FUTURE + 3600;
+      let asked = 0;
+      // The app asks for `move`; its preset replaces that with `play`, which the keychain says.
+      const session = () => sessionRequest({ preset: 'example-game', validUntil: asked++ === 0 ? FUTURE : later });
+      const PRESET_SCOPE = [{ to: GAME, entrypoint: 'play' }];
+      const listeners = new Set<(event: { origin: string; source: unknown; data: unknown }) => void>();
+      const frameWindow = {};
+      const deliver = (data: unknown) => { for (const listener of [...listeners]) listener({ origin: KEYCHAIN, source: frameWindow, data }); };
+      let requests = 0;
+      const environment: FrameEnvironment = {
+        origin: APP,
+        mount() {
+          queueMicrotask(() => deliver({ kamui: FRAME_READY }));
+          return {
+            post(data: any) {
+              if (data.kamui === FRAME_CANCEL) return queueMicrotask(() => deliver({ kamui: FRAME_COMMITTED, id: data.id, transactionHash: TX }));
+              if (data.kamui !== FRAME_REQUEST) return;
+              const id = fragmentId(data.fragment)!;
+              if (requests++ === 0) {
+                return queueMicrotask(() => deliver({ kamui: FRAME_RESULT, fragment: toFragment({ v: 1, id, ok: true, account: ACCOUNT, chainId: '0x534e5f5345504f4c4941', classHash: '0x1', calls: PRESET_SCOPE }) }));
+              }
+              queueMicrotask(() => deliver({ kamui: FRAME_COMMITTED, id, transactionHash: TX }));
+            },
+            show() {},
+            hide() {},
+            owns: (source) => source === frameWindow,
+          };
+        },
+        onWindowMessage(listener) {
+          listeners.add(listener);
+          return () => void listeners.delete(listener);
+        },
+      };
+      const frame: FrameOptions = { environment, outcomeTimeoutMs: 30 };
+      const w = world({ mode: 'frame', session, frame });
+      const wallet = new KamuiWallet(w.options);
+      const connection = await wallet.connect();
+      expect(connection.session.calls).toEqual(PRESET_SCOPE);
+
+      const controller = new AbortController();
+      frame.signal = controller.signal;
+      const renewing = wallet.renew();
+      await Bun.sleep(5);
+      // The renewal lands: registered again, with the preset's scope or (to model a scope we cannot
+      // tell) with a third one.
+      w.node.state.base += 1000n;
+      w.node.state.validUntil = later;
+      w.node.state.scope = new Set([`${BigInt(GAME)}:${BigInt(hash.getSelectorFromName(lands ? 'play' : 'rest'))}`]);
+      controller.abort();
+      if (lands) {
+        const renewed = await renewing;
+        expect(renewed.session.validUntil).toBe(later);
+        expect(renewed.session.calls).toEqual(PRESET_SCOPE);
+        expect(JSON.parse(w.store.getItem('kamui.connection')!).session.calls).toEqual(PRESET_SCOPE);
+      } else {
+        const error = await renewing.catch((e) => e);
+        expect(error.code).toBe('outcome-unknown');
+        expect(wallet.connection).toBe(connection);
+      }
+    });
+  }
 
   test('redirect mode is unchanged: connect navigates and never settles', async () => {
     const w = world();
