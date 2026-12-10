@@ -328,6 +328,58 @@ test.describe('frame mode', () => {
     expect(await approve.getAttribute('data-running')).toBeNull();
   });
 
+  test('an app that cancels after the user approved, while the transaction is being sent, gets the real answer and nothing is sent twice', async ({ page, context }) => {
+    const world = await setup(context, page);
+    const sending = await hold(context, new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`));
+    await start(page, 'execute');
+    await consent(page, 'Approve');
+    await sending.reached;
+    // The app gives up (a user's click elsewhere, its own timeout) after the relayer has the transaction.
+    await page.evaluate(() => (window as any).controller.abort());
+    await expect(page.locator(FRAME)).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => 'outcome' in window)).toBe(false);
+    sending.release();
+    const result = await outcome(page);
+    expect(result.ok).toBe(true);
+    expect(result.value.transactionHash).toMatch(/^0x[0-9a-f]+$/);
+    expect(world.sponsorRequests).toHaveLength(1);
+
+    // The frame is free again, and the next request is its own.
+    await start(page, 'execute');
+    const frame = page.frameLocator(FRAME);
+    await expect(frame.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+    await afterFrameAppears(page);
+    await frame.getByRole('button', { name: 'Deny' }).click();
+    expect(await outcome(page)).toMatchObject({ ok: false, message: 'keychain: denied by the user' });
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('an app that cancels after the user approved learns when the keychain could not finish', async ({ page, context }) => {
+    const world = await setup(context, page);
+    let fail!: () => void;
+    const failed = new Promise<void>((resolve) => (fail = resolve));
+    let arrived!: () => void;
+    const reached = new Promise<void>((resolve) => (arrived = resolve));
+    await context.route(new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`), async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fallback();
+      arrived();
+      await failed;
+      await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'RELAYER_UNAVAILABLE' }) });
+    });
+    await start(page, 'execute');
+    await consent(page, 'Approve');
+    await reached;
+    await page.evaluate(() => (window as any).controller.abort());
+    fail();
+    const result = await outcome(page);
+    expect(result).toMatchObject({ ok: false, code: 'outcome-unknown' });
+    expect(world.sponsorRequests).toHaveLength(0);
+    // The keychain put the request away: the next one is taken, not refused as busy.
+    await start(page, 'execute');
+    await expect(page.frameLocator(FRAME).getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+  });
+
   test('a request withdrawn while its page is loading never draws over the next one, and the next one is answered', async ({ page, context }) => {
     const world = await setup(context, page);
     // The connect page reads the session from the account before it draws; that read waits here.

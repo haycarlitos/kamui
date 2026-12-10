@@ -16,7 +16,7 @@
 //     consent button is armed only after a pause that starts again whenever it comes back into
 //     view, only while it and the whole request card are in view and, where the browser can
 //     tell, actually visible, and only when the frame is large enough to show the request.
-import { FRAME_CANCEL, FRAME_READY, FRAME_REQUEST, FRAME_RESULT, isLoopbackHost, toFragment } from '../../sdk/src';
+import { FRAME_CANCEL, FRAME_CANCELLED, FRAME_COMMITTED, FRAME_READY, FRAME_REQUEST, FRAME_RESULT, isLoopbackHost, toFragment } from '../../sdk/src';
 import { useIndexedDb } from './vault';
 import { CONSENT_RECHECK } from './ui';
 
@@ -93,6 +93,20 @@ export function postFrameResult(redirectOrigin: string, result: Parameters<typeo
   const to = frameApp();
   if (redirectOrigin !== to) throw new Error('the answer is for another origin than the one embedding Kamui');
   window.parent.postMessage({ kamui: FRAME_RESULT, fragment: toFragment(result) }, to);
+}
+
+/**
+ * Tells the app that request `id` is committed: the user approved it and the keychain is sending
+ * its transaction (with its hash once the relayer has returned it), so a cancel can no longer
+ * withdraw it and the answer will come. Carries only the id the app gave and the hash.
+ */
+export function postFrameCommitted(id: string, transactionHash?: string): void {
+  window.parent.postMessage({ kamui: FRAME_COMMITTED, id, ...(transactionHash ? { transactionHash } : {}) }, frameApp());
+}
+
+/** Tells the app that its cancel of request `id` was honoured: nothing was or will be sent for it. */
+export function postFrameCancelled(id: string): void {
+  window.parent.postMessage({ kamui: FRAME_CANCELLED, id }, frameApp());
 }
 
 type StorageAccessDocument = Document & {
