@@ -161,9 +161,9 @@ describe('preflight refusals are free; possible paid sends consume the budget', 
     (ctx.relayer as any).execute = execute;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
     expect(sent[4].details.nonce).toBe(21n);
-    // The gateway refused the nonce itself: what was remembered is wrong and the chain is read again.
+    // The gateway refused the nonce itself: the client is told the relayer is busy (nothing was sent, the debit is released), what was remembered is wrong and the chain is read again.
     (ctx.relayer as any).execute = async () => { throw new RpcError({ code: 52, message: 'Invalid transaction nonce' } as any, 'starknet_addInvokeTransaction', {}); };
-    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('400 REVERTED: the account refused the call');
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
     (ctx.relayer as any).getNonce = async () => 30n;
     (ctx.relayer as any).execute = execute;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
