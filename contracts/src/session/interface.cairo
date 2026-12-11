@@ -114,7 +114,8 @@ pub fn is_blocked_selector(selector: felt252) -> bool {
         || selector == selector!("add_owner")
         || selector == selector!("add_owner_of_kind")
         || selector == selector!("remove_owner")
-        // Verifier registry
+        // Verifier registry (kept blocked for parity with SDK's BLOCKED_ENTRYPOINTS, which still
+        // protects accounts on the previous class)
         || selector == selector!("propose_verifier_class")
         || selector == selector!("execute_verifier_class")
         || selector == selector!("propose_remove_verifier_class")
