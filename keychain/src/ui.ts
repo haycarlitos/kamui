@@ -35,6 +35,27 @@ export function errorNode(error: unknown): HTMLElement {
   return box;
 }
 
+/** Removes the errors shown so far: a new one replaces them, so they never stack. */
+export function clearErrors() {
+  for (const node of view.querySelectorAll('.error[role="alert"]')) node.remove();
+}
+
+/**
+ * Shows one error, right after the control that was clicked (past the buttons it sits with, so a
+ * row of buttons stays together), or at the top of the page when that control is gone.
+ */
+export function showError(error: unknown, near?: Element | null) {
+  clearErrors();
+  const box = errorNode(error);
+  if (near && view.contains(near)) {
+    let anchor: Element = near;
+    while (anchor.nextElementSibling instanceof HTMLButtonElement) anchor = anchor.nextElementSibling;
+    anchor.after(box);
+  } else {
+    view.prepend(box);
+  }
+}
+
 /**
  * A button that disables every button on the page while its action runs. An action normally
  * ends by drawing another page or leaving this one. One that does neither (a declined
@@ -48,16 +69,18 @@ export function button(label: string, onClick: () => void | false | Promise<void
   node.onclick = async () => {
     if (node.dataset.running === 'true') return;
     node.dataset.running = 'true';
+    node.setAttribute('aria-busy', 'true');
     for (const b of view.querySelectorAll('button')) b.disabled = true;
     let handedBack = false;
     try {
       if ((await onClick()) === false) handedBack = true;
     } catch (error) {
       status('');
-      view.append(errorNode(error));
+      showError(error, node);
       handedBack = true;
     } finally {
       delete node.dataset.running;
+      node.removeAttribute('aria-busy');
     }
     if (handedBack) enable();
   };
@@ -87,6 +110,11 @@ export function ask(question: string, yes: string): Promise<boolean> {
     const answer = (value: boolean) => {
       box.remove();
       resolve(value);
+      // Focus goes back to the button that asked, once the page has enabled it again (a declined
+      // confirmation) and if it is still on the page (an accepted one usually redraws it).
+      setTimeout(() => {
+        if (asker?.isConnected && !asker.disabled) asker.focus();
+      }, 0);
     };
     accept.onclick = () => answer(true);
     cancel.onclick = () => answer(false);
