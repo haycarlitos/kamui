@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { RpcError } from 'starknet';
+import { RpcError, type Account } from 'starknet';
 import { HttpError } from '../../http';
 import { metrics, resetMetrics } from '../../metrics';
 import {
@@ -11,6 +11,7 @@ import {
   type FundingPolicy,
 } from '../sponsor/funding';
 import { MAX_SPONSORED_CALLDATA, maxFee, requireSignedFeeBounds, parseSponsorRequest, sponsorOutsideExecution, type SponsorContext } from './sponsor';
+import { RELAYER_NONCE_MEMORY_MS, nextRelayerNonce } from './transaction';
 
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const OTHER_ACCOUNT = '0x4ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
@@ -132,6 +133,33 @@ describe('preflight refusals are free; possible paid sends consume the budget', 
     expect(sent).toHaveLength(1);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'reverted' })).toBe(120);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'sponsored' })).toBe(1);
+  });
+
+  test('relayer sends in one block carry consecutive nonces, and a refused send forgets them', async () => {
+    const { ctx, sent } = context({ anonymous: { txPerPeriod: 10 } });
+    // The chain still answers 7 while the first sends sit in the pool.
+    (ctx.relayer as any).getNonce = async () => 7n;
+    for (let i = 0; i < 3; i++) expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(sent.map((s) => s.details.nonce)).toEqual([7n, 8n, 9n]);
+    // The pool caught up past what was remembered: the chain wins.
+    (ctx.relayer as any).getNonce = async () => 20n;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(sent[3].details.nonce).toBe(20n);
+    // A send the gateway refused never entered the pool: the next nonce is read again.
+    const execute = ctx.relayer.execute;
+    (ctx.relayer as any).execute = async () => { throw reverted(); };
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('400 REVERTED: Kamui: invalid owner signature');
+    (ctx.relayer as any).execute = execute;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(sent[4].details.nonce).toBe(20n);
+  });
+
+  test('a remembered relayer nonce expires, and a relayer without getNonce is left alone', async () => {
+    const relayer = { getNonce: async () => "0x3" } as unknown as Pick<Account, 'getNonce'>;
+    expect(await nextRelayerNonce(relayer, 1_000)).toBe(3n);
+    expect(await nextRelayerNonce(relayer, 2_000)).toBe(4n);
+    expect(await nextRelayerNonce(relayer, 2_000 + RELAYER_NONCE_MEMORY_MS)).toBe(3n);
+    expect(await nextRelayerNonce({} as Partial<Pick<Account, 'getNonce'>>, 0)).toBeUndefined();
   });
 
   test('an uncertain local submission consumes budget and cannot be retried as free', async () => {

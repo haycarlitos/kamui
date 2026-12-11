@@ -26,6 +26,27 @@ export async function waitForAcceptedTransaction(provider: Pick<RpcProvider, 'wa
   if (!accepted || !('execution_status' in receipt) || receipt.execution_status !== 'SUCCEEDED') throw new HttpError(503, 'TRANSACTION_NOT_ACCEPTED');
 }
 
+/**
+ * The relayer's next nonce while earlier sends are still in the pool. starknet.js reads an
+ * account's nonce from the latest block, so two sends inside one block would carry the same
+ * nonce and the gateway refuses the second. Under the relayer lock, the next nonce is the larger
+ * of the chain's pre_confirmed nonce and the last one handed out plus one. A remembered nonce
+ * older than RELAYER_NONCE_MEMORY_MS is dropped: by then the chain has caught up, or the
+ * transaction left the pool, and a fresh read is the right answer either way.
+ */
+const relayerNonces = new WeakMap<object, { next: bigint; at: number }>();
+export const RELAYER_NONCE_MEMORY_MS = 120_000;
+export async function nextRelayerNonce(relayer: Partial<Pick<Account, 'getNonce'>>, now = Date.now()): Promise<bigint | undefined> {
+  if (typeof relayer.getNonce !== 'function') return undefined;
+  const chain = BigInt(await relayer.getNonce('pre_confirmed').catch(() => relayer.getNonce!()));
+  const remembered = relayerNonces.get(relayer);
+  const next = remembered && now - remembered.at < RELAYER_NONCE_MEMORY_MS && remembered.next > chain ? remembered.next : chain;
+  relayerNonces.set(relayer, { next: next + 1n, at: now });
+  return next;
+}
+/** A send failed before the pool took it: the next nonce comes from the chain again. */
+export function forgetRelayerNonce(relayer: object): void { relayerNonces.delete(relayer); }
+
 const relayerLocks = new WeakMap<Account, Promise<void>>();
 export async function withRelayerLock<T>(relayer: Account, work: () => Promise<T>): Promise<T> {
   const previous = relayerLocks.get(relayer) ?? Promise.resolve();

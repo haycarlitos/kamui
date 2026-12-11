@@ -8,12 +8,12 @@ import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paym
 import type { FundingController } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
 import { maxFee, requireSignedFeeBounds, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
-import { withRelayerLock } from './transaction';
+import { forgetRelayerNonce, nextRelayerNonce, withRelayerLock } from './transaction';
 import { shortStringFelt } from '../../short-string';
 
 export type WalletSponsorContext = {
   provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'>;
-  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'>;
+  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'> & Partial<Pick<Account, 'getNonce'>>;
   classHash: string;
   chainId: string;
   funding?: FundingController;
@@ -164,9 +164,10 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     await ctx.assertPaidAvailable?.();
     assertWindow(parsed.execution,now());
     // No refund after this boundary: an error can conceal a paid submission.
-    return ctx.paymaster
-      ? ctx.paymaster.execute(parsed.request.account,parsed.execution)
-      : ctx.relayer.execute(call,{resourceBounds:estimate.resourceBounds,tip:0n});
+    if (ctx.paymaster) return ctx.paymaster.execute(parsed.request.account,parsed.execution);
+    const relayerNonce=await nextRelayerNonce(ctx.relayer);
+    try {return await ctx.relayer.execute(call,{resourceBounds:estimate.resourceBounds,tip:0n,...(relayerNonce===undefined?{}:{nonce:relayerNonce})});}
+    catch(error) {forgetRelayerNonce(ctx.relayer); throw error;}
   });
 }
 

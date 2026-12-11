@@ -21,7 +21,7 @@ import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
 import { type RecoverContext } from './recover';
-import { withRelayerLock } from './transaction';
+import { forgetRelayerNonce, nextRelayerNonce, withRelayerLock } from './transaction';
 import type { FundingController } from '../sponsor/funding';
 
 export type SponsorRequest = { account: string; calldata: string[] };
@@ -173,10 +173,13 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
         }
         await ctx.assertPaidAvailable?.();
         if (ctx.paymaster && execution) return ctx.paymaster.execute(req.account, execution);
-        return ctx.relayer.execute(call, { resourceBounds: estimate.resourceBounds, tip: 0n });
+        // Under the lock: consecutive nonces let a player's moves overlap instead of waiting a block each.
+        const nonce = await nextRelayerNonce(ctx.relayer);
+        return ctx.relayer.execute(call, { resourceBounds: estimate.resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) });
       };
       ({ transaction_hash } = ctx.paymaster ? await send() : await withRelayerLock(ctx.relayer, send));
     } catch (e) {
+      if (!ctx.paymaster) forgetRelayerNonce(ctx.relayer);
       if (e instanceof RpcError) {
         decide('reverted');
         throw new HttpError(400, `REVERTED: ${revertReason(e)}`);
