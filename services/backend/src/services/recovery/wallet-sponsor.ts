@@ -8,12 +8,12 @@ import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paym
 import type { FundingController } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
 import { maxFee, requireSignedFeeBounds, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
-import { withRelayerLock } from './transaction';
+import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, withRelayerLock } from './transaction';
 import { shortStringFelt } from '../../short-string';
 
 export type WalletSponsorContext = {
   provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'>;
-  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'>;
+  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'> & Partial<Pick<Account, 'getNonce'>>;
   classHash: string;
   chainId: string;
   funding?: FundingController;
@@ -160,13 +160,19 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     requireSignedFeeBounds(estimate);
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();
-    await ctx.funding!.debit({kind:'wallet',account:parsed.request.account,maxFee:maxFee(estimate),id:parsed.debitId,external:Boolean(ctx.paymaster)});
-    await ctx.assertPaidAvailable?.();
-    assertWindow(parsed.execution,now());
+    // The relayer's nonce is read before the debit: a read that fails must not leave the attempt
+    // paid with nothing sent, since the same signed request would then be refused as already
+    // debited. The signed window is checked again after the read, which took network time.
+    const relayerNonce=ctx.paymaster?undefined:await nextRelayerNonce(ctx.relayer);
+    await beforeRelayerSend(ctx.relayer,relayerNonce,async()=>{
+      assertWindow(parsed.execution,now());
+      await ctx.funding!.debit({kind:'wallet',account:parsed.request.account,maxFee:maxFee(estimate),id:parsed.debitId,external:Boolean(ctx.paymaster)});
+      await ctx.assertPaidAvailable?.();
+      assertWindow(parsed.execution,now());
+    });
     // No refund after this boundary: an error can conceal a paid submission.
-    return ctx.paymaster
-      ? ctx.paymaster.execute(parsed.request.account,parsed.execution)
-      : ctx.relayer.execute(call,{resourceBounds:estimate.resourceBounds,tip:0n});
+    if (ctx.paymaster) return ctx.paymaster.execute(parsed.request.account,parsed.execution);
+    return sendWithRelayerNonce(ctx.relayer,relayerNonce,()=>ctx.relayer.execute(call,{resourceBounds:estimate.resourceBounds,tip:0n,...(relayerNonce===undefined?{}:{nonce:relayerNonce})}));
   });
 }
 
