@@ -6,7 +6,7 @@ import { KamuiReader, OWNER_KINDS, addOwnerOfKindCall, evmOwnerSigner, signNewOw
 export async function addEthereumOwner(provider: RpcProvider, account: string, ethereum: Eip1193Provider) {
   const reader = new KamuiReader(provider, account);
   if (BigInt(await reader.verifierClass(OWNER_KINDS.EIP191_SECP256K1)) === 0n) {
-    throw new Error('this account has not registered the EIP-191 verifier class yet');
+    throw new Error('This account does not accept EIP-191 Ethereum wallet signatures.');
   }
   const [address] = (await ethereum.request({ method: 'eth_requestAccounts' })) as string[];
   const signer = evmOwnerSigner({ provider: ethereum, address: address! });
