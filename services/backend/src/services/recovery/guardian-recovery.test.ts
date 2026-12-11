@@ -3,7 +3,7 @@ import { RpcError, hash } from 'starknet';
 import { shortStringFelt } from '../../short-string';
 import { OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { HttpError } from '../../http';
-import type { FundingDebit, GuardianRelayAttempt } from '../sponsor/funding';
+import { MemoryFunding, disabledFundingPolicy, type FundingDebit, type GuardianRelayAttempt } from '../sponsor/funding';
 import { parseGuardianRecovery, sponsorGuardianRecovery, type GuardianRecoveryContext, type GuardianRecoveryRequest } from './guardian-recovery';
 import { signedTransactionHash } from './transaction';
 import fixture from './fixtures/invoke-v3.json';
@@ -155,6 +155,7 @@ test('shapes are refused before any RPC: action, kind, key, expiry, approvals', 
 test('durable funding, the right chain and class, and a passing estimate are required; nothing is paid otherwise', async () => {
   const { ctx, seen } = context();
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, funding: undefined })).rejects.toThrow('DURABLE_FUNDING_REQUIRED');
+  await expect(sponsorGuardianRecovery(initiate(), { ...ctx, funding: new MemoryFunding(disabledFundingPolicy()) })).rejects.toThrow('DURABLE_FUNDING_REQUIRED');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, provider: { ...ctx.provider, getClassHashAt: async () => '0x999' } })).rejects.toThrow('WRONG_CLASS');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, chainId: '0x534e5f4d41494e' })).rejects.toThrow('WALLET_CHAIN_MISMATCH');
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, relayer: { ...ctx.relayer, estimateInvokeFee: async () => ({ overall_fee: 3n } as any) } })).rejects.toThrow();
@@ -174,8 +175,9 @@ test('the backend builds the same guardian recovery calls as the SDK', async () 
   expect(local.clearExpiredGuardianRecoveryCall(account)).toEqual(sdk.clearExpiredGuardianRecoveryCall(account));
 });
 
-test('the API image needs nothing outside services/backend: no source file imports past it', async () => {
-  // services/api/Dockerfile copies only this package (and presets/ as data); tests may reach the SDK, the server may not.
+test('the API image needs nothing outside its copied workspace sources (services/backend, packages/shared, sdk/src)', async () => {
+  // services/api/Dockerfile copies services/backend, packages/shared/src, sdk/src (and presets/ as data).
+  // Relative imports escaping services/backend may only target sdk/src; shared code uses @kamui/shared/*.
   const glob = new Bun.Glob('**/*.ts');
   const offenders: string[] = [];
   for await (const file of glob.scan({ cwd: `${import.meta.dir}/../..` })) {
@@ -184,7 +186,7 @@ test('the API image needs nothing outside services/backend: no source file impor
     for (const [, spec] of text.matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
       const depth = file.split('/').length - 1; // directories below src/
       const ups = spec!.split('/').filter((part) => part === '..').length;
-      if (ups > depth + 1) offenders.push(`${file}: ${spec}`);
+      if (ups > depth + 1 && !spec!.includes('/sdk/src/')) offenders.push(`${file}: ${spec}`);
     }
   }
   expect(offenders).toEqual([]);

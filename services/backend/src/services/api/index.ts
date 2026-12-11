@@ -28,10 +28,9 @@ import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
-import { mainnetStartupRefusal } from '../../class-registry';
-import { sponsorBudgetsFromFundingPolicy } from '../sponsor/funding';
+import { mainnetStartupRefusal } from '@kamui/shared/class-registry';
+import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
-import { MemoryLedger, loadBudgets, type Budgets } from '../sponsor/budgets';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
 import { loadSponsoredPresets, type SponsoredPresets } from '../sponsor/presets';
 import { buildApp, metricsResponse, parseLimits } from './app';
@@ -45,22 +44,27 @@ const number = (name: string, fallback: number) => {
 
 /**
  * The reviewed presets (presets/README.md) from PRESETS_DIR, by default the repository's
- * presets/ folder. A budget that names a preset the folder does not hold, or that has no
- * sponsored method on this chain, stops the api: it would refuse every call, silently.
+ * presets/ folder. A funding policy entry that names a preset the folder does not hold, or that
+ * has no sponsored method on this chain, stops the api: it would refuse every call, silently.
  */
-function loadPresetsFor(budgets: Budgets, chain: string): SponsoredPresets {
+function loadPresetsFor(policy: FundingPolicy, chain: string): SponsoredPresets {
   const dir = process.env.PRESETS_DIR ?? new URL('../../../../../presets', import.meta.url).pathname;
   const presets = loadSponsoredPresets(dir);
-  for (const budget of [budgets.anonymous, ...budgets.byKey.values()]) {
-    if (!budget.preset) continue;
-    const sponsored = presets[budget.preset]?.sponsored[chain];
-    if (!sponsored) throw new Error(`PRESET_MISSING ${budget.preset} for ${budget.name} on ${chain} (PRESETS_DIR=${dir})`);
-    if (sponsored.size === 0) throw new Error(`PRESET_SPONSORS_NOTHING ${budget.preset} on ${chain}`);
+  const entries: { name: string; preset?: string }[] = [
+    ...(policy.anonymous ? [{ name: 'anonymous', preset: policy.anonymous.preset }] : []),
+    ...Object.entries(policy.apps).map(([key, app]) => ({ name: app.name ?? key, preset: app.preset })),
+  ];
+  for (const entry of entries) {
+    if (!entry.preset) continue;
+    const sponsored = presets[entry.preset]?.sponsored[chain];
+    if (!sponsored) throw new Error(`PRESET_MISSING ${entry.preset} for ${entry.name} on ${chain} (PRESETS_DIR=${dir})`);
+    if (sponsored.size === 0) throw new Error(`PRESET_SPONSORS_NOTHING ${entry.preset} on ${chain}`);
   }
   return presets;
 }
 
 async function main(): Promise<void> {
+  try { assertNoLegacySponsorBudgetsEnv(process.env); } catch { log('error', 'sponsor_budgets_file_removed', { replacement: 'FUNDING_POLICY_FILE' }); process.exit(1); }
   try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
   await loadRuntimeSecretFiles().catch(() => { log('error', 'runtime_secret_configuration_failed'); process.exit(1); });
   const provider = makeProvider();
@@ -103,9 +107,8 @@ async function main(): Promise<void> {
     ? await gcpKmsRelayerSigner({ env: process.env, provider, chainId }).catch((e) => { log('error', relayerStartupEvent(e)); process.exit(1); })
     : await secrets.get('RELAYER_PRIVATE_KEY');
   if (relayerMode === 'gcp-kms') log('info', 'relayer_signer_ready', { signer: 'gcp-kms' });
-  // Kamui: in process. Replace both with shared implementations when the api is replicated.
+  // Kamui: in process. Replace with a shared implementation when the api is replicated.
   const limiter = new MemoryLimiter();
-  const ledger = new MemoryLedger();
 
   const ctx: RecoverContext = {
     provider,
@@ -156,14 +159,18 @@ async function main(): Promise<void> {
   void recoveryJobs.reconcile(provider, undefined, dropCheck).catch(() => log('error', 'recovery_reconciliation_failed'));
   setInterval(() => { void recoveryJobs.reconcile(provider, undefined, dropCheck).catch(() => log('error', 'recovery_reconciliation_failed')); }, 15_000).unref();
 
-  const budgets = storage.fundingPolicy ? sponsorBudgetsFromFundingPolicy(storage.fundingPolicy) : loadBudgets(chain, { file: process.env.SPONSOR_BUDGETS_FILE, sponsoredPerHour: process.env.SPONSORED_PER_HOUR });
-  const presets = loadPresetsFor(budgets, chain);
+  const fundingPolicy = storage.fundingPolicy
+    ?? (process.env.FUNDING_POLICY_FILE ? loadFundingPolicy(process.env.FUNDING_POLICY_FILE) : defaultDevFundingPolicy(chain, process.env.SPONSORED_PER_HOUR));
+  // Keep ctx.funding restricted to durable PostgreSQL funding so SQLite mode never unlocks
+  // durable-only routes or debits deploys/recoveries against the in-memory dev sponsor policy.
+  const sponsorFunding = storage.funding ?? new MemoryFunding(fundingPolicy, { requireCredentials: Boolean(process.env.FUNDING_POLICY_FILE) });
+  const presets = loadPresetsFor(fundingPolicy, chain);
   const app = buildApp({
     recoveryJobs,
     admissionGuard: () => assertRestoreReady(process.env),
     chain,
     ctx,
-    sponsor: { ...ctx, budgets, ledger, paymaster: paymasterFromEnvironment(chainId), presets, chainId },
+    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId },
     registry: { provider, classHash: ctx.classHash, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),
