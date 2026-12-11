@@ -30,7 +30,7 @@ import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcce
 import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight } from './guardians';
 import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
-import { ask, button, code, el, sameFelt, short, show, status, table } from './ui';
+import { ask, button, code, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
 
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
 // is no Google or Apple sign-in to fall back on.
@@ -41,12 +41,18 @@ const RETURN_WITHOUT_KEY = config.browserProving === false
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
 type Resume = () => Promise<void>;
 
-/** Sends calls from the account, signed by this device's owner and sponsored, and waits for them. */
-async function sendAsOwner(signing: Signing, record: AccountRecord, calls: Call[]): Promise<string> {
+/**
+ * Sends calls from the account, signed by this device's owner and paid by Kamui, and waits for
+ * them. A transaction the network accepts and then reverts is a failure, not a success: it is
+ * thrown, and explain.ts says what the account refused. `done` is the line the next page shows,
+ * with the transaction linked.
+ */
+async function sendAsOwner(signing: Signing, record: AccountRecord, calls: Call[], done: string): Promise<string> {
   const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
   const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
   status('Waiting for the network…');
-  await provider.waitForTransaction(transaction);
+  await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
+  noteDone(done, { hash: transaction, chainId: record.chainId });
   return transaction;
 }
 
@@ -97,12 +103,11 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
     box.append(
       button('Revoke', async () => {
         status('Revoking the session…');
-        await sendAsOwner(signing, record, [revokeSessionCall(record.account, session.publicKey)]);
+        await sendAsOwner(signing, record, [revokeSessionCall(record.account, session.publicKey)], `Session for ${session.origin} revoked.`);
         if ((await reader.session(session.publicKey)).exists) throw new Error('The revocation was sent but the account still shows the session.');
         // The session is gone. Its records are tidied here if possible, and on the next visit if not.
         await saveUnrecordedSessions((await loadUnrecordedSessions()).filter((other) => !sameFelt(other.publicKey, session.publicKey))).catch(() => {});
         await registryFor(signing, record).remove(session.publicKey).catch(() => {});
-        status('');
         await showHome(signing, record, resume);
       }),
     );
@@ -113,9 +118,8 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
     button('Revoke all sessions', async () => {
       if (!(await ask('Revoke every session on your account? Each site will have to ask you again.', 'Yes, revoke all'))) return false;
       status('Revoking every session…');
-      await sendAsOwner(signing, record, [revokeAllSessionsCall(record.account)]);
+      await sendAsOwner(signing, record, [revokeAllSessionsCall(record.account)], 'Every session on your account revoked.');
       await saveUnrecordedSessions([]).catch(() => {});
-      status('');
       // Drawing the page again finds the registry's records dead and removes them.
       await showHome(signing, record, resume);
     }),
@@ -157,7 +161,7 @@ async function addPasskey(signing: Signing, record: AccountRecord, reader: Kamui
   status(retire ? 'Adding the passkey and retiring this device key…' : 'Adding the passkey to your account…');
   const calls = [addOwnerOfKindCall(record.account, signer.kind, signer.pubkey, acceptance)];
   if (retire) calls.push(removeOwnerCall(record.account, retire));
-  await sendAsOwner(signing, record, calls);
+  await sendAsOwner(signing, record, calls, retire ? 'Done: this device now signs with the passkey, and its old key was removed from your account.' : 'Passkey added to your account.');
   if ((await reader.ownerSlot(signer.kind, signer.pubkey)) === null) throw new Error('The passkey was sent but the account does not show it. If another device changed your account meanwhile, try again.');
   const publicKey = { x: bytesToHex(passkey.publicKey.x), y: bytesToHex(passkey.publicKey.y) };
   if (retire) {
@@ -205,7 +209,6 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
   if (!room) nodes.push(el('p', `Your account has ${MAX_OWNERS} owners, the most it can hold. Remove one before adding a wallet.`, 'note'));
   const added = async (kind: string, pubkey: string[]) => {
     if ((await reader.ownerSlot(kind, pubkey)) === null) throw new Error('The wallet was sent but the account does not show it. If another device changed your account meanwhile, try again.');
-    status('');
     await showHome(signing, record, resume);
   };
   for (const wallet of wallets) {
@@ -216,7 +219,7 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
         status(`${wallet.name} accepts ownership…`);
         const { signer, call } = await starknetWalletAcceptance(wallet, record.chainId, record.account, owners, anchor);
         status('Adding the wallet to your account…');
-        await sendAsOwner(signing, record, [call]);
+        await sendAsOwner(signing, record, [call], `${wallet.name} added as an owner of your account.`);
         await added(signer.kind, signer.pubkey);
       }),
     );
@@ -232,7 +235,7 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
         status('The Ethereum wallet accepts ownership…');
         const { signer, call } = await ethereumWalletAcceptance(ethereum, record.account, owners, anchor);
         status('Adding the wallet to your account…');
-        await sendAsOwner(signing, record, [call]);
+        await sendAsOwner(signing, record, [call], 'Ethereum wallet added as an owner of your account.');
         await added(signer.kind, signer.pubkey);
       }),
     );
@@ -260,11 +263,10 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
     if (isGuardian(c)) throw new Error(`This ${c.label} is already a guardian.`);
     status('Proposing the guardian…');
     await saveGuardianCandidates([...remembered.filter((p) => !sameFelt(ownerKey(p.kind, p.pubkey), ownerKey(c.kind, c.pubkey))), c]);
-    await send([guardianCalls.proposeAdd(record.account, c)]);
+    await send([guardianCalls.proposeAdd(record.account, c)], 'Guardian proposed. Come back in 48 hours to finish adding it.');
   };
-  const send = async (calls: Call[]) => {
-    await sendAsOwner(signing, record, calls);
-    status('');
+  const send = async (calls: Call[], done: string) => {
+    await sendAsOwner(signing, record, calls, done);
     await showHome(signing, record, resume);
   };
 
@@ -274,7 +276,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
       button('Cancel this recovery', async () => {
         if (!(await ask('Cancel the recovery your guardians started? They can start another one after twelve hours.', 'Yes, cancel it'))) return false;
         status('Cancelling the recovery…');
-        await send([guardianCalls.veto(record.account)]);
+        await send([guardianCalls.veto(record.account)], 'Recovery cancelled. Your sessions and guardians are unchanged; remove a guardian you no longer trust.');
       }, true),
     );
   }
@@ -286,7 +288,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
       table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), code(short(ownerKey(g.kind, g.pubkey))), ...(counted ? [] : [String(g.weight)]), button('Remove', async () => {
         if (!(await ask(`Remove this ${ownerKindName(g.kind)} as a guardian? The removal takes 24 hours.`, 'Yes, remove it'))) return false;
         status('Proposing the removal…');
-        await send([guardianCalls.proposeRemove(record.account, g.id)]);
+        await send([guardianCalls.proposeRemove(record.account, g.id)], 'Removal proposed. Come back in 24 hours to finish it.');
       })])),
       counted
         ? el('p', `${state.threshold} of ${state.guardians.length} guardian${state.guardians.length === 1 ? '' : 's'} must approve a recovery.`, 'note')
@@ -299,7 +301,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
       nodes.push(button(`Require ${t} of ${state.guardians.length}`, async () => {
         if (!(await ask(`Require ${t} of ${state.guardians.length} guardians to approve a recovery? The change takes 48 hours and cancels any recovery in flight.`, 'Yes, change it'))) return false;
         status('Proposing the threshold…');
-        await send([guardianCalls.proposeThreshold(record.account, t)]);
+        await send([guardianCalls.proposeThreshold(record.account, t)], 'Change proposed. Come back in 48 hours to finish it.');
       }));
     }
   } else {
@@ -312,7 +314,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
       p.ready
         ? button(`Finish: ${what.toLowerCase()}`, async () => {
             status('Completing the change…');
-            await send([p.execute]);
+            await send([p.execute], 'Change completed.');
           })
         : el('p', `${what} is proposed; it can be completed ${inWords(p.op.validAfter)}.`, 'note'),
     );
@@ -350,6 +352,8 @@ function ownerLabel(owner: OwnerRecord, signing: Signing): string {
 }
 
 export async function showHome(signing: Signing, record: AccountRecord, resume: Resume) {
+  // The page before this one stays visible while the account is read; the status line says so.
+  status('Reading your account…');
   const reader = new KamuiReader(provider, record.account);
   // Older accounts may still use the runtime registry. A failed lookup must leave the rest of the page usable.
   const [owners, anchor, ethereumSupport] = await Promise.all([
@@ -374,14 +378,16 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
           const what = sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : sameFelt(owner.kind, OWNER_KINDS.STARK) ? 'this device key' : `this ${ownerKindName(owner.kind)}`;
           if (!(await ask(`Remove ${what} from your account? Every session on your account will end.`, 'Yes, remove it'))) return false;
           status('Removing the owner…');
-          await sendAsOwner(signing, record, [removeOwnerCall(record.account, key)]);
-          status('');
+          await sendAsOwner(signing, record, [removeOwnerCall(record.account, key)], 'Owner removed. Every session on your account has ended.');
           await showHome(signing, record, resume);
         });
     return [mine ? ownerLabel(owner, signing) : ownerKindName(owner.kind), code(short(key)), action];
   });
 
+  // What the action before this draw achieved, if there was one.
+  const done = takeDone();
   const nodes: Node[] = [
+    ...(done ? [done] : []),
     el('h2', 'Your account'),
     table([], [['Address', code(record.account)]]),
     el('h2', `Owners (${owners.length} of ${MAX_OWNERS})`),
@@ -400,13 +406,11 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
         button('Replace this device key with a passkey', async () => {
           if (!(await ask('Replace this device\'s key with a passkey? The key in this browser stops being an owner, and every session on your account will end.', 'Yes, use a passkey'))) return false;
           await addPasskey(signing, record, reader, owners, anchor, device.publicKey);
-          status('');
           await resume(); // This device now signs as the passkey; main.ts reads the vault again.
         }, true),
         button('Add a passkey and keep this device key', async () => {
           if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
           await addPasskey(signing, record, reader, owners, anchor);
-          status('');
           await showHome(signing, record, resume);
         }),
       );
@@ -416,7 +420,6 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
         button('Add a passkey', async () => {
           if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
           await addPasskey(signing, record, reader, owners, anchor);
-          status('');
           await showHome(signing, record, resume);
         }),
       );

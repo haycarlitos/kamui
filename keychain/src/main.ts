@@ -36,7 +36,7 @@ import { explain } from './explain';
 
 /** Shows the right page for where things stand: sign in, a pending request, or home. */
 async function resume() {
-  status('');
+  status('Loading…');
   const login = await loadLogin();
   if (!login) return showSignIn(resume);
   // The key or passkey may have been removed from another device since the last visit.

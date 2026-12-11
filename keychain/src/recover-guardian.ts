@@ -23,7 +23,7 @@ import {
 import type { TypedData } from 'starknet';
 import { config, provider } from './context';
 import { storedStarkOwner } from './owner';
-import { ask, button, code, el, sameFelt, short, show, status } from './ui';
+import { ask, button, code, el, noteDone, sameFelt, short, show, status } from './ui';
 import { clearPendingGuardianRecovery, loadPendingGuardianRecovery, saveLogin, savePendingGuardianRecovery, type PendingGuardianRecoveryRecord } from './vault';
 import { ethereumProvider, inWords, starknetWallets } from './wallets';
 
@@ -161,7 +161,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
             const tx = await relay({ account, action: 'initiate', newKind: OWNER_KINDS.STARK, newPubkey: [device.publicKey], expiresAt, approvals });
             saved = { ...saved, transactionHash: tx };
             await savePendingGuardianRecovery(saved);
-            await provider.waitForTransaction(tx);
+            await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
           } catch (error) {
             if (error instanceof RelayRefused) {
               // Refused before anything was sent: the key was never offered to the chain.
@@ -191,7 +191,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
 async function clearExpired(account: string): Promise<void> {
   status('Clearing the expired recovery…');
   const tx = await relay({ account, action: 'clear' });
-  await provider.waitForTransaction(tx);
+  await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
   status('');
 }
 
@@ -222,14 +222,14 @@ export async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, 
   const reader = new KamuiReader(provider, record.account);
   const nodes: Node[] = [el('h2', 'Recovery in progress'), el('p', `Account ${short(record.account)}, new key for this device ${short(record.device.publicKey)}.`, 'note')];
   const [pending, alreadyOwner] = await Promise.all([reader.pendingGuardianRecovery(), reader.isOwner(record.device.publicKey)]);
-  const finish = async () => {
+  const finish = async (transaction?: string) => {
     await saveLogin(storedStarkOwner(record.device), { account: record.account, chainId: record.chainId, classHash: record.classHash });
     await clearPendingGuardianRecovery();
-    status('');
+    noteDone('Recovery complete: this device\'s key is now an owner of your account, and every session on it has ended. The owners you lost are still listed; remove the ones you no longer hold.', transaction ? { hash: transaction, chainId: record.chainId } : undefined);
     await resume();
   };
   if (alreadyOwner) {
-    nodes.push(el('p', 'The recovery is complete: this device\'s key is an owner of the account.'), button('Open the account', finish, true));
+    nodes.push(el('p', 'The recovery is complete: this device\'s key is an owner of the account.'), button('Open the account', () => finish(), true));
   } else if (!pending.active || !sameFelt(pending.newCommitment, ownerCommitment(OWNER_KINDS.STARK, [record.device.publicKey]))) {
     if (await initiationSettled(record, reader)) {
       nodes.push(
@@ -264,9 +264,9 @@ export async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, 
       button('Complete the recovery', async () => {
         status('Completing the recovery…');
         const tx = await relay({ account: record.account, action: 'finalize', newKind: OWNER_KINDS.STARK, newPubkey: [record.device.publicKey] });
-        await provider.waitForTransaction(tx);
+        await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
         if (!(await reader.isOwner(record.device.publicKey))) throw new Error('The recovery was sent but the account does not list the new key yet. Check again in a moment.');
-        await finish();
+        await finish(tx);
       }, true),
     );
   }

@@ -32,7 +32,7 @@ import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
-import { button, el, sameFelt, short, show, status } from './ui';
+import { button, el, noteDone, sameFelt, short, show, status } from './ui';
 
 const ATTEMPT = 'kamui.keychain.attempt';
 /** A recovery file is a few hundred bytes. Anything much larger is not one. */
@@ -140,6 +140,7 @@ async function signInWithPasskey(resume: Resume) {
     },
     { account: found.account, chainId, classHash },
   );
+  noteDone('Signed in with your passkey. No session was ended.');
   await resume();
 }
 
@@ -294,5 +295,10 @@ export async function finishLogin() {
     keyVersion: pepper.keyVersion,
     pepperFile: exportPepper({ chainId, classHash: config.classHash, claims: response.claims, pepper: pepper.pepper, keyVersion: pepper.keyVersion }),
   });
+  const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
+  noteDone(
+    login.existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.',
+    transaction,
+  );
   status('');
 }

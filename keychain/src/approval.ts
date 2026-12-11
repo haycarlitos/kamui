@@ -37,6 +37,7 @@ import { explainProblem } from './explain';
 //
 
 export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord) {
+  status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
   // A reviewed preset (presets/README.md). When the request names one that this keychain has,
   // for this origin and this network, its scope and spending limits replace the request's and
@@ -117,7 +118,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
     const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
     status('Waiting for the network…');
-    await provider.waitForTransaction(transaction);
+    await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
     const stored = await new KamuiReader(provider, record.account).session(session.publicKey);
     if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
     await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
@@ -133,6 +134,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
 //
 
 export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord) {
+  status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
   const problems = executeProblems(record.account, request.calls);
   const described = request.calls.map(describeCall);
@@ -191,7 +193,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     const call = await signing.outside(callsFromWire(request.calls), Math.floor(Date.now() / 1000) + 600);
     const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
     status('Waiting for the network…');
-    await provider.waitForTransaction(transactionHash);
+    await provider.waitForTransaction(transactionHash, { errorStates: ['REVERTED'] });
     answer(request, { ok: true, transactionHash });
   }, true);
   nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
@@ -216,6 +218,7 @@ function domainText(value: unknown): string {
 }
 
 export async function showMessage(request: SignMessageRequest, signing: Signing, record: AccountRecord) {
+  status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
   const data = request.typedData;
   const problems = signMessageProblems(record.chainId, data);

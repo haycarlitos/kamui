@@ -11,11 +11,59 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cla
   return node;
 }
 
+/** Draws a page. A page drawn is a wait over, so the status line is cleared with it. */
 export function show(...nodes: Node[]) {
   view.replaceChildren(...nodes);
+  statusLine.textContent = '';
 }
 
 export const status = (text: string) => (statusLine.textContent = text);
+
+/** Where a transaction can be looked at, per network. Compared by value: a chain id may be padded. */
+const EXPLORERS: Record<string, string> = {
+  [BigInt('0x534e5f4d41494e').toString()]: 'https://voyager.online/tx/',
+  [BigInt('0x534e5f5345504f4c4941').toString()]: 'https://sepolia.voyager.online/tx/',
+};
+
+/** The shortened transaction hash, linked to the network's explorer when there is one for it. */
+export function transactionLink(chainId: string, hash: string): Node {
+  const text = `Transaction ${short(hash)}`;
+  let explorer: string | undefined;
+  try {
+    explorer = EXPLORERS[BigInt(chainId).toString()];
+  } catch { /* not a chain id: no link */ }
+  if (!explorer) {
+    const node = code(hash);
+    node.textContent = text;
+    node.title = hash;
+    return node;
+  }
+  const link = el('a', text);
+  link.href = `${explorer}${hash}`;
+  link.target = '_blank';
+  link.rel = 'noreferrer';
+  link.title = hash;
+  return link;
+}
+
+let done: Node | null = null;
+
+/**
+ * What just succeeded, for the next page to show once: one line, with the transaction linked to
+ * the explorer when there was one. Pages that redraw after an action take it with `takeDone`.
+ */
+export function noteDone(text: string, transaction?: { hash: string; chainId: string }) {
+  const node = el('p', text, 'done');
+  node.setAttribute('role', 'status');
+  if (transaction) node.append(' ', transactionLink(transaction.chainId, transaction.hash));
+  done = node;
+}
+
+export function takeDone(): Node | null {
+  const node = done;
+  done = null;
+  return node;
+}
 
 /**
  * An error as the page shows it: what happened and what to do next (explain.ts), with the text
