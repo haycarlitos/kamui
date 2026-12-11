@@ -20,7 +20,7 @@ const PROVING_ENDPOINTS: Record<string, string> = { SN_SEPOLIA: SEPOLIA_PROVER_R
 /** Accepts only the pinned endpoint of the keychain's own network. */
 export function assertBrowserProvingSupported(endpoint: string, chain: string) {
   if (!PROVING_ENDPOINTS[chain] || endpoint !== PROVING_ENDPOINTS[chain]) throw new Error('Browser proving requires the pinned public RPC endpoint of this keychain\'s network.');
-  if (!provingSupported()) throw new Error('Recovery proving requires a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB device RAM recommended).');
+  if (!provingSupported()) throw new Error('Verifying a sign-in in the browser needs a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB recommended).');
 }
 const felt = (v: string | bigint | number) => num.toHex(v);
 const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -71,8 +71,8 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
     let controller: Controller | undefined;
     let timedOut = false;
     const interruption = () => new Error(timedOut
-      ? 'Browser proving timed out. Start a fresh sign-in to continue.'
-      : 'Browser proving cancelled. Start a fresh sign-in to continue.');
+      ? 'Verifying your sign-in took too long and stopped. Start a fresh sign-in to continue.'
+      : 'Verifying your sign-in was cancelled. Start a fresh sign-in to continue.');
     let rejectInterrupted!: (reason: Error) => void;
     const interrupted = new Promise<never>((_, reject) => { rejectInterrupted = reject; });
     const abort = () => {
@@ -90,7 +90,7 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
       if (args.signal?.aborted) abort();
       check();
       const claims = decodeIdToken(request.jwt);
-      if (claims.exp - Date.now() / 1000 < 15 * 60) throw new Error('Sign in again: this token expires too soon for browser proving.');
+      if (claims.exp - Date.now() / 1000 < 15 * 60) throw new Error('Sign in again: this sign-in expires too soon to be verified here.');
       const provider = new RpcProvider({ nodeUrl: args.rpcUrl, baseFetch: (input, init) => fetch(input, {
         ...init, signal: lifetime.signal, credentials: 'omit', redirect: 'error',
       }) });
@@ -131,14 +131,14 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
           save: async () => {}, // Never persist receipts, private requests, captures or PIE.
           onStatus: (s: { kind: string; phase?: string }) => {
             // No raw worker errors, panics, captures or request data in UI/logs/telemetry.
-            if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
+            if (s.kind === 'error' || s.kind === 'panic') fail('Verifying your sign-in failed in this browser. Try a fresh sign-in in desktop Chrome with enough free memory.');
             else if (s.kind === 'cancelled') fail(interruption().message);
-            else if (s.kind === 'phase') args.onStatus(s.phase === 'recursive proving' ? 'Proving in this browser. Keep this page open…' : 'Executing the recovery in this browser…');
+            else if (s.kind === 'phase') args.onStatus(s.phase === 'recursive proving' ? 'Verifying your sign-in in this browser. Keep this page open…' : 'Preparing your sign-in in this browser…');
           },
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
-        args.onStatus('Loading the browser prover (about 98 MiB on first use)…');
+        args.onStatus('Loading the verifier (about 98 MiB on first use)…');
         controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } });
       });
       check();

@@ -220,7 +220,7 @@ export function showSignIn(resume: Resume, reason = '') {
       if (!chosen) return;
       try {
         file = await readRecoveryFile(chosen);
-        fileNote.textContent = `Recovery file for the account ${short(file.account)}. Your account will be taken from this file, and Kamui's lookup service will not be asked.`;
+        fileNote.textContent = `Recovery file for the account ${short(file.account)}. Your account will be taken from this file, and Kamui's account lookup will not be asked.`;
       } catch (error) {
         input.value = '';
         fileNote.className = 'error';
@@ -318,7 +318,7 @@ const SIGN_IN_STEPS = [
 const STEP_OF: [RegExp, number][] = [
   [/^(Looking up|Checking) your account/, 0],
   [/^Deploying your account/, 1],
-  [/^(Preparing the browser proof|Loading the browser prover|Executing the recovery|Proving in this browser)/, 2],
+  [/^(Preparing the browser proof|Loading the verifier|Preparing your sign-in|Verifying your sign-in in this browser)/, 2],
   [/^Submitting your proof/, 3],
 ];
 
@@ -431,7 +431,7 @@ export async function finishLogin() {
 
     tell('Checking your account on Starknet…');
     const proving = new AbortController();
-    const cancel = button('Cancel proving', () => proving.abort());
+    const cancel = button('Cancel the sign-in', () => proving.abort());
     view.append(cancel);
     // Leaving the page now would lose minutes of proving, or a submission in flight.
     const unguard = guardLeaving();

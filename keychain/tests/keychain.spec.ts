@@ -342,7 +342,7 @@ test.describe('key storage', () => {
     });
     await page.reload();
     await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey added to the account')).toBeVisible();
-    await expect(page.getByText('signing in again means proving again')).toHaveCount(0);
+    await expect(page.getByText('signing in again means verifying your sign-in again')).toHaveCount(0);
     await page.getByRole('button', { name: 'Sign out' }).click();
     // This device's key is the account's only owner here.
     await expect(page.getByRole('alertdialog')).toContainText('only guardian recovery gets you back in');
@@ -1443,7 +1443,7 @@ test.describe('signing in with a recovery file', () => {
     world.pepperDown = true;
     await page.goto('/');
     await choose(page, fileFor());
-    await expect(page.locator('#recovery-file-note')).toContainText("Kamui's lookup service will not be asked");
+    await expect(page.locator('#recovery-file-note')).toContainText("Kamui's account lookup will not be asked");
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
     await expect(page.getByText(ACCOUNT)).toBeVisible();
@@ -1759,7 +1759,7 @@ test.describe('message requests', () => {
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.getByRole('row', { name: /^Your account / }).locator('code')).toHaveAttribute('title', ACCOUNT);
     await expect(page.getByRole('row', { name: 'Network Starknet Sepolia (testnet)' })).toBeVisible();
-    await expect(page.getByText('Nothing is sent to the network')).toBeVisible();
+    await expect(page.getByText('Nothing is sent to Starknet')).toBeVisible();
     // The domain, with the network spelled out, and every value of the message with its type.
     await expect(page.getByRole('row', { name: 'name Example Game' })).toBeVisible();
     await expect(page.getByRole('row', { name: `chainId SN_SEPOLIA (${CHAIN_ID})` })).toBeVisible();

@@ -77,7 +77,7 @@ test.describe('reviewed presets', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     const session = page.locator('.session');
-    await expect(session.getByText('Reviewed preset: Example Game.')).toBeVisible();
+    await expect(session.getByText('Reviewed by Kamui: Example Game.')).toBeVisible();
     await expect(session.getByRole('cell', { name: 'Move move', exact: true })).toBeVisible();
   });
 
@@ -125,7 +125,7 @@ test.describe('reviewed presets', () => {
     await signIn(page);
     const store = await requestFrom(page, APP, { preset: 'mainnet-only', calls: [{ to: GAME, entrypoint: 'move' }] });
 
-    await expect(page.getByText('The preset "mainnet-only" has no reviewed scope for this network.')).toBeVisible();
+    await expect(page.getByText('Kamui\'s review of "mainnet-only" does not cover this Starknet network.')).toBeVisible();
     await expect(page.locator('.reviewed')).toHaveCount(0);
     await expect(page.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Approve' }).click();
@@ -139,7 +139,7 @@ test.describe('reviewed presets', () => {
     await signIn(page);
     const store = await requestFrom(page, APP, { preset: 'example-game', override: true, calls: [{ to: GAME, entrypoint: 'rest' }] });
 
-    await expect(page.getByText('The site asked for its own scope instead of its reviewed preset.')).toBeVisible();
+    await expect(page.getByText('This site asked for more than Kamui reviewed for it.')).toBeVisible();
     await expect(page.locator('.reviewed')).toHaveCount(0);
     await expect(page.getByRole('cell', { name: 'rest', exact: true })).toBeVisible();
     await expect(page.getByText('Game board')).toHaveCount(0);

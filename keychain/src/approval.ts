@@ -138,7 +138,7 @@ async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls
       if (mayHaveBeenSent(error)) throw new Error(`Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`, { cause: error });
       throw error;
     }
-    status('Waiting for the network…');
+    status('Waiting for Starknet…');
     try {
       await provider.waitForTransaction(attempt.transaction, { errorStates: ['REVERTED'] });
     } catch (error) {
@@ -239,11 +239,11 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     ...(existing ? [existing] : []),
     el('h2', 'What it may call'),
     ...(reviewed
-      ? [el('p', `Reviewed: the maintainers of Kamui checked this scope for "${reviewed.preset.name}". The names below come from that review; the addresses are shown with them.`, 'reviewed')]
+      ? [el('p', `Reviewed by Kamui: its maintainers checked what "${reviewed.preset.name}" may call. The names below come from that review; the addresses are shown with them.`, 'reviewed')]
       : resolution?.status === 'chain'
-        ? [el('p', `The preset "${request.preset}" has no reviewed scope for this network. What follows is the site's own request.`, 'warn')]
+        ? [el('p', `Kamui's review of "${request.preset}" does not cover this Starknet network. What follows is the site's own request.`, 'warn')]
         : resolution?.status === 'ok'
-          ? [el('p', 'The site asked for its own scope instead of its reviewed preset. What follows is unverified.', 'warn')]
+          ? [el('p', 'This site asked for more than Kamui reviewed for it. What follows is unverified.', 'warn')]
           : []),
     ...scopeNodes(session.calls, reviewed?.chain ?? null),
     el('h2', 'Limits'),
@@ -384,7 +384,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   const nodes: Node[] = [
     ...requestHead('Signature request', origin, request, record),
     ...earlier.notes,
-    el('p', 'It asks you to sign one message as your account. Nothing is sent to the network and no fee is paid, but a signature can commit you to what the message says. Sign only what you understand, for a site you trust.', 'warn'),
+    el('p', 'It asks you to sign one message as your account. Nothing is sent to Starknet and no fee is paid, but a signature can commit you to what the message says. Sign only what you understand, for a site you trust.', 'warn'),
     el('h2', 'Who the message is for'),
     el('p', 'These values are written by the site. Kamui cannot check them.', 'note'),
     table([], Object.keys(domain).map((key) => [key, code(domainText(domain[key]))])),

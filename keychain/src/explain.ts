@@ -44,8 +44,8 @@ const CODES: Record<string, string> = {
   FUNDING_DISABLED: 'Kamui has paused paying for transactions. Try again later.',
   SPONSOR_DISABLED: 'Kamui has paused paying for transactions. Try again later.',
   SPENDING_PAUSED: 'Kamui has paused paying for transactions. Try again later.',
-  FUNDING_FEE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when the network is quieter.',
-  FEE_ABOVE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when the network is quieter.',
+  FUNDING_FEE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when Starknet is quieter.',
+  FEE_ABOVE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when Starknet is quieter.',
   FUNDING_ALREADY_DEBITED: ALREADY_SENT,
   DURABLE_FUNDING_REQUIRED: `Kamui's service is not ready to pay for transactions right now. Nothing was sent. ${TRY_LATER}`,
   DURABLE_JOURNAL_REQUIRED: `Kamui's service is not ready to add devices right now. Nothing was sent. ${TRY_LATER}`,
@@ -162,12 +162,12 @@ const ISSUER_CANCELLED = /^(access_denied|user_cancelled_authorize|consent_requi
 const DOM_EXCEPTIONS: Record<string, Explained> = {
   NotAllowedError: { title: 'You cancelled, or the passkey prompt timed out. Try again when you are ready.', raw: '', cancelled: true },
   AbortError: { title: 'The passkey prompt was interrupted. Try again.', raw: '', cancelled: true },
-  InvalidStateError: { title: 'This passkey is already registered on this authenticator for your account. Nothing was added.', raw: '' },
+  InvalidStateError: { title: 'This passkey is already registered on this device for your account. Nothing was added.', raw: '' },
   SecurityError: { title: 'This browser does not allow passkeys for this site from here. Open Kamui in its own tab and try again.', raw: '' },
-  NotSupportedError: { title: 'This browser or authenticator cannot make the kind of passkey Kamui needs. Try another authenticator, or a password manager that syncs passkeys.', raw: '' },
-  ConstraintError: { title: 'This browser or authenticator cannot make the kind of passkey Kamui needs. Try another authenticator, or a password manager that syncs passkeys.', raw: '' },
+  NotSupportedError: { title: 'This browser or device cannot make the kind of passkey Kamui needs. Try another device or a security key, or a password manager that syncs passkeys.', raw: '' },
+  ConstraintError: { title: 'This browser or device cannot make the kind of passkey Kamui needs. Try another device or a security key, or a password manager that syncs passkeys.', raw: '' },
   QuotaExceededError: { title: 'This browser has no room left to store Kamui\'s data. Free some storage, or allow site data for this site, and try again.', raw: '' },
-  UnknownError: { title: 'The authenticator failed without saying why. Try again.', raw: '' },
+  UnknownError: { title: 'Your device or security key failed without saying why. Try again.', raw: '' },
 };
 
 const sentence = (title: string, raw: string, detail?: string): Explained => (detail ? { title, detail, raw } : { title, raw });
@@ -270,9 +270,9 @@ function signersSentence(text: string): Explained {
   const raw = `signers: ${text}`;
   if (/did not verify the user/.test(text)) return sentence('The passkey did not confirm it was you (no PIN, fingerprint or face check). Try again and complete the check.', raw);
   if (/used from|inside a frame/.test(text)) return sentence('This passkey answered for another site, so Kamui cannot use its signature here. Open Kamui in its own tab and try again.', raw);
-  if (/answered with another passkey/.test(text)) return sentence('Your authenticator answered with a different passkey than the one this device signs with. Choose the passkey for this account.', raw);
+  if (/answered with another passkey/.test(text)) return sentence('Your device answered with a different passkey than the one it signs with here. Choose the passkey for this account.', raw);
   if (/no credentials API|returned no credential|returned no assertion/.test(text)) return sentence('This browser did not return a passkey. Try again, or use another browser.', raw);
-  if (/chose algorithm/.test(text)) return sentence('Your authenticator made a kind of passkey Kamui cannot use. Try another authenticator, or a password manager that syncs passkeys.', raw);
+  if (/chose algorithm/.test(text)) return sentence('This device made a kind of passkey Kamui cannot use. Try another device or a security key, or a password manager that syncs passkeys.', raw);
   if (/another account selected/.test(text)) return sentence('Your wallet has another account selected than the one that started this. Select it again and retry.', raw);
   if (/is not supported|out of range/.test(text)) return sentence('Your wallet signed in a way Kamui cannot use. An account with a guardian, a hardware signer or several signers is not supported.', raw);
   if (/returned no signature/.test(text)) return sentence('Your wallet returned no signature. Try again.', raw);
