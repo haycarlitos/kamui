@@ -28,11 +28,11 @@ import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
 import { config, presets, provider } from './context';
 import { scopeNodes } from './presets';
-import { answer } from './request';
-import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSession } from './sessions';
+import { answer, forgetCommitted, noteCommitted } from './request';
+import { recordSession, recordedOrigin, recordedSessionsFor, settleCommitted, type RecordedLiveSession } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
-import { localTimeWithZone, plural, relative } from './time';
-import { button, code, el, guardLeaving, short, show, status, table } from './ui';
+import { localTime, localTimeWithZone, plural, relative } from './time';
+import { button, code, el, guardLeaving, sameFelt, short, show, status, table } from './ui';
 import { explainProblem, mayHaveBeenSent } from './explain';
 
 //
@@ -73,7 +73,7 @@ function attemptOf(call: Call): Attempt {
  * the transaction's hash, or null when an earlier attempt landed without the service ever handing
  * its hash over.
  */
-async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls: Call[], url: string, saying: string, what: string): Promise<string | null> {
+async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls: Call[], url: string, saying: string, what: string, onSigned: (attempt: Attempt) => void): Promise<string | null> {
   const now = Math.floor(Date.now() / 1000);
   let attempt = kept.attempt && now <= kept.attempt.executeBefore + WINDOW_MARGIN_SECONDS ? kept.attempt : undefined;
   if (attempt) {
@@ -84,6 +84,9 @@ async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls
   if (!attempt) {
     attempt = attemptOf(await signing.outside(calls, now + WINDOW_SECONDS));
     kept.attempt = attempt;
+    // Noted before it goes out: if this tab is closed before the site gets its answer, the next
+    // request from the site finds the note (request.ts).
+    onSigned(attempt);
   }
   const again = 'When you are ready, press Approve again: Kamui first checks whether it went through, and never sends it twice.';
   const unguard = guardLeaving();
@@ -105,6 +108,22 @@ async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls
     unguard();
   }
   return attempt.transaction;
+}
+
+/**
+ * What this keychain sent for `origin` earlier and could not answer, because the tab or popup
+ * was closed first (request.ts, sessions.ts): one line per call that landed, said once. Returns
+ * the lines and the keys of the sessions among them, so the page does not name them twice.
+ */
+async function earlierNotes(reader: KamuiReader, origin: string, screen: 'connect' | 'other'): Promise<{ notes: Node[]; sessionKeys: string[] }> {
+  const landed = await settleCommitted(reader, origin);
+  const lost = 'went through, but the site may never have received Kamui\'s answer: the window was closed before it could be sent back.';
+  const notes = landed.map((record) =>
+    record.kind === 'connect'
+      ? el('p', `Your earlier approval for this site (${localTime(record.at)}) ${lost} That session is on your account until ${localTimeWithZone(record.session.validUntil)}; it is listed on your account page, where you can revoke it.${screen === 'connect' ? ' Approving this request creates a second one.' : ''}`, 'warn')
+      : el('p', `Your earlier transaction for this site (${localTime(record.at)}) ${lost} What it did is visible from the site.`, 'warn'),
+  );
+  return { notes, sessionKeys: landed.flatMap((record) => (record.kind === 'connect' ? [record.session.publicKey] : [])) };
 }
 
 //
@@ -153,9 +172,16 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   if (approvedFor !== null && approvedFor !== origin) {
     problems.push(`this session key already belongs to a session approved for ${approvedFor}`);
   }
-  // A first connection from a site that already has a session here says so (B16): the site may
-  // have lost its key, or be asking twice.
-  const existing = renewal ? null : await existingSessionNote(reader, await recordedSessionsFor(signing, record, reader, origin, session.publicKey), session.calls);
+  // What was sent for this site earlier and never answered, then (B16) a first connection from a
+  // site that already has a session here: the site may have lost its key, or be asking twice.
+  const earlier = await earlierNotes(reader, origin, 'connect');
+  const existing = renewal
+    ? null
+    : await existingSessionNote(
+        reader,
+        (await recordedSessionsFor(signing, record, reader, origin, session.publicKey)).filter((live) => !earlier.sessionKeys.some((key) => sameFelt(key, live.publicKey))),
+        session.calls,
+      );
 
   const nodes: Node[] = [
     el('h2', renewal ? 'Session renewal' : 'Connection request'),
@@ -170,6 +196,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     ...(renewal && approvedFor === null
       ? [el('p', 'Kamui could not check which site this session was first approved for. Approve only if you came from the site above.', 'warn')]
       : []),
+    ...earlier.notes,
     ...(existing ? [existing] : []),
     el('h2', 'What it may call'),
     ...(reviewed
@@ -212,10 +239,13 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   const kept: Kept = {};
   const approve = button('Approve', async () => {
     const calls = createSessionCalls(record.account, params, limits);
-    await sendOnce(signing, reader, kept, calls, `${config.apiUrl}/wallet/sponsor`, 'Approving the session…', 'the session');
+    const recorded = { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) };
+    await sendOnce(signing, reader, kept, calls, `${config.apiUrl}/wallet/sponsor`, 'Approving the session…', 'the session', (attempt) =>
+      noteCommitted({ kind: 'connect', origin, nonce: attempt.nonce, executeBefore: attempt.executeBefore, at: Math.floor(Date.now() / 1000), session: recorded }));
     const stored = await reader.session(session.publicKey);
     if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
-    await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
+    await recordSession(signing, record, recorded);
+    forgetCommitted(kept.attempt!.nonce);
     // With a preset, the site learns what the session covers: it did not choose it.
     answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash, ...(reviewed ? { calls: session.calls } : {}) });
   }, true);
@@ -233,11 +263,14 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   const problems = executeProblems(record.account, request.calls);
   const described = request.calls.map(describeCall);
   const tokenOf = await lookUpTokens(described.flatMap((what) => (what.kind === 'other' ? [] : [what.token])));
+  const reader = new KamuiReader(provider, record.account);
+  const earlier = await earlierNotes(reader, origin, 'other');
 
   const nodes: Node[] = [
     el('h2', 'Transaction request'),
     el('p', origin, 'origin'),
     el('p', request.appName ? `It calls itself "${request.appName}". Trust the address above, not the name.` : 'Check that this is the site you came from.', 'note'),
+    ...earlier.notes,
     el('p', 'It asks you to approve one transaction from your account. This uses your full authority: no session limit or spending limit applies to it.', 'warn'),
   ];
 
@@ -284,7 +317,9 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
 
   const kept: Kept = {};
   const approve = button('Approve', async () => {
-    const transactionHash = await sendOnce(signing, new KamuiReader(provider, record.account), kept, callsFromWire(request.calls), `${config.apiUrl}/sponsor`, 'Sending the transaction…', 'the transaction');
+    const transactionHash = await sendOnce(signing, reader, kept, callsFromWire(request.calls), `${config.apiUrl}/sponsor`, 'Sending the transaction…', 'the transaction', (attempt) =>
+      noteCommitted({ kind: 'execute', origin, nonce: attempt.nonce, executeBefore: attempt.executeBefore, at: Math.floor(Date.now() / 1000) }));
+    forgetCommitted(kept.attempt!.nonce);
     if (transactionHash === null) {
       // It landed on an attempt whose hash the service never handed over, so there is none to give
       // the site. The site is told it was sent; what it did is visible from the site itself.
@@ -324,11 +359,13 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   const data = request.typedData;
   const problems = signMessageProblems(record.chainId, data);
   const domain = data.domain as Record<string, unknown>;
+  const earlier = await earlierNotes(new KamuiReader(provider, record.account), origin, 'other');
 
   const nodes: Node[] = [
     el('h2', 'Signature request'),
     el('p', origin, 'origin'),
     el('p', request.appName ? `It calls itself "${request.appName}". Trust the address above, not the name.` : 'Check that this is the site you came from.', 'note'),
+    ...earlier.notes,
     el('p', 'It asks you to sign one message as your account. Nothing is sent to the network and no fee is paid, but a signature can commit you to what the message says. Sign only what you understand, for a site you trust.', 'warn'),
     el('h2', 'Who the message is for'),
     el('p', 'These values are written by the site. Kamui cannot check them.', 'note'),

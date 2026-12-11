@@ -1152,6 +1152,42 @@ test.describe('sessions', () => {
     await expect(page.getByText(/^This site already has 2 sessions on your account, the latest until .*\. Approving creates another; they keep working until they expire or you revoke them from your account page\./)).toBeVisible();
   });
 
+  test('a session approved in a window closed before the site got the answer is found, told and listed on the next request from that site', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP);
+    // The relayer is slow; the user closes the window while Kamui waits for it. The grant lands all the same.
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(0);
+    await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await page.close();
+    await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
+    expect(world.registry.size).toBe(0);
+
+    // The site asks again, with a new key: the earlier grant is named, once, and is not counted twice.
+    const again = await context.newPage();
+    const store = await requestFrom(again, APP);
+    await expect(again.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    const note = again.getByText(/^Your earlier approval for this site \(.*\) went through, but the site may never have received Kamui's answer: the window was closed before it could be sent back\./);
+    await expect(note).toContainText('That session is on your account until');
+    await expect(note).toContainText('Approving this request creates a second one.');
+    await expect(again.getByText('This site already has')).toHaveCount(0);
+    await again.getByRole('button', { name: 'Deny' }).click();
+    expect((await answerAt(again, store)).ok).toBe(false);
+
+    // The grant is now in this device's records: the account page lists it and the registry gets it.
+    await again.goto(`${KEYCHAIN}/`);
+    await expect(again.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await expect(again.locator('.session .origin')).toHaveText(APP);
+    await expect.poll(() => world.registry.size).toBe(1);
+
+    // Said once: the next request from the site sees an ordinary existing session.
+    await requestFrom(again, APP);
+    await expect(again.getByText('Your earlier approval')).toHaveCount(0);
+    await expect(again.getByText(/^This site already has a session on your account/)).toBeVisible();
+  });
+
   test('a site cannot renew a session that was approved for another site', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
