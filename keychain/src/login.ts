@@ -28,7 +28,7 @@ import {
   type Pepper,
   type PepperFile,
 } from '../../sdk/src';
-import { loadLogin, loadPendingAccount, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingAccount, savePendingDevice, savePendingPepperFile, takePendingPepperFile, type AccountRecord } from './vault';
+import { askToKeepStorage, loadLogin, loadPendingAccount, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingAccount, savePendingDevice, savePendingPepperFile, takePendingPepperFile, type AccountRecord } from './vault';
 import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, signInServices, view } from './context';
@@ -160,6 +160,7 @@ async function signInWithPasskey(resume: Resume) {
     { account: found.account, chainId, classHash },
   );
   noteDone('Signed in with your passkey. No session was ended.');
+  await askToKeepStorage();
   await resume();
 }
 
@@ -181,6 +182,7 @@ export async function resumeInterruptedLogin(): Promise<'signed-in' | string | n
   if (listed) {
     await saveLogin(storedStarkOwner(device), account);
     noteDone('An earlier sign-in on this device had finished after all: this device is signed in. Every session on your account ended when it was added.');
+    await askToKeepStorage();
     return 'signed-in';
   }
   return `A sign-in on this device was interrupted before it finished. Nothing was added to your account; continue with ${signInServices()} to finish it.`;
@@ -439,5 +441,6 @@ export async function finishLogin() {
     login.existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.',
     transaction,
   );
+  await askToKeepStorage();
   status('');
 }

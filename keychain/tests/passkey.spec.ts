@@ -87,8 +87,8 @@ test.describe('passkeys', () => {
     await expect(page.getByRole('alert')).toBeVisible();
     expect(world.kindOwners).toHaveLength(1);
 
-    // Forget this device: the passkey stays an owner, and signs the user back in without a login.
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    // Sign out: the passkey stays an owner, and signs the user back in without a login.
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
     const visits = world.issuerVisits;
@@ -149,7 +149,7 @@ test.describe('passkeys', () => {
     await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     // Another device removed the passkey meanwhile.
     world.kindOwners = [];
@@ -166,7 +166,7 @@ test.describe('passkeys', () => {
     await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
 
@@ -255,7 +255,7 @@ test.describe('passkeys', () => {
     expect(world.kindOwners).toHaveLength(1);
     expect(BigInt(world.kindOwners[0]!.kind)).toBe(BigInt(OWNER_KINDS.WEBAUTHN_P256));
 
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     await page.getByRole('button', { name: 'Use a passkey' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
@@ -268,7 +268,7 @@ test.describe('passkeys', () => {
     await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
     // A browser that never added the passkey: it has no record of it, only the synced credential.
     await dropVaultKey(page, 'passkeys');
@@ -298,7 +298,7 @@ test.describe('passkeys', () => {
     await confirm(page, true);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     const first = world.kindOwners[0]!;
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await confirm(page, true);
 
     // Another account (the fake chain serves one state at both addresses, so its owners are reset

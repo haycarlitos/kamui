@@ -234,6 +234,38 @@ test.describe('signing in', () => {
     expect(world.owners).toEqual([world.pepperRequests[0].public_key]);
   });
 
+  test('after a sign-in the browser is asked once to keep the site\'s storage, and a refusal is said in one line', async ({ page, context }) => {
+    await setup(context);
+    await context.addInitScript(() => {
+      (window as any).persistAsked = 0;
+      navigator.storage.persisted = async () => false;
+      navigator.storage.persist = async () => {
+        (window as any).persistAsked += 1;
+        return false;
+      };
+    });
+    await signIn(page);
+    await expect(page.getByText('Your account is ready, and this device is signed in.')).toBeVisible();
+    await expect(page.getByText('This browser has not promised to keep Kamui\'s data for this site.', { exact: false })).toBeVisible();
+    expect(await page.evaluate(() => (window as any).persistAsked)).toBe(1);
+    // A later visit does not ask again, and does not repeat the hint.
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByText('This browser has not promised to keep', { exact: false })).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).persistAsked)).toBe(0);
+  });
+
+  test('a browser that promises to keep the storage gets no hint', async ({ page, context }) => {
+    await setup(context);
+    await context.addInitScript(() => {
+      navigator.storage.persisted = async () => false;
+      navigator.storage.persist = async () => true;
+    });
+    await signIn(page);
+    await expect(page.getByText('Your account is ready, and this device is signed in.')).toBeVisible();
+    await expect(page.getByText('This browser has not promised to keep', { exact: false })).toHaveCount(0);
+  });
+
   test('a device whose key was removed elsewhere is asked to sign in again', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
@@ -311,7 +343,7 @@ test.describe('key storage', () => {
     await page.reload();
     await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey added to the account')).toBeVisible();
     await expect(page.getByText('signing in again means proving again')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     // This device's key is the account's only owner here.
     await expect(page.getByRole('alertdialog')).toContainText('only guardian recovery gets you back in');
     await answer(page, false);
@@ -326,7 +358,7 @@ test.describe('key storage', () => {
       nativeDialogs.push(dialog.type());
       void dialog.dismiss();
     });
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     expect(nativeDialogs).toEqual([]);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -343,6 +375,30 @@ test.describe('key storage', () => {
     });
     expect(left).not.toContain('device');
     expect(left).not.toContain('account');
+  });
+});
+
+test.describe('when the page cannot start', () => {
+  test('a browser without IndexedDB gets a sentence, not a blank page', async ({ page, context }) => {
+    await setup(context);
+    await context.addInitScript(() => {
+      Object.defineProperty(window, 'indexedDB', { value: undefined, configurable: true });
+    });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Something went wrong' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This browser does not let Kamui keep anything for this site, so it cannot sign you in here. Allow site data for this site, or open Kamui outside a private window, then reload the page.');
+    await expect(page.getByRole('alert')).toContainText('storage: indexedDB is unavailable');
+    await expect(page.getByRole('button', { name: 'Start again' })).toBeVisible();
+  });
+
+  test('a site whose settings cannot be loaded gets a sentence, not a blank page', async ({ page, context }) => {
+    await setup(context);
+    await context.route(`${KEYCHAIN}/config.json`, (route) => route.fulfill({ status: 503, contentType: 'text/plain', body: 'down' }));
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Something went wrong' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Kamui could not load this site\'s settings, so nothing can be shown. Reload the page; if it keeps happening, the site is down.');
+    await expect(page.getByRole('alert')).toContainText('config: 503');
+    await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
   });
 });
 
@@ -773,7 +829,7 @@ test.describe('the account page', () => {
     expect(pepperFileMatchesLogin(file, CLAIMS, CHAIN_ID)).toBe(true);
     expect(text).not.toContain(CLAIMS.sub);
     // The page is still usable after the download.
-    await expect(page.getByRole('button', { name: 'Forget this device' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeEnabled();
   });
 });
 
@@ -1488,7 +1544,7 @@ test.describe('signing in with Apple', () => {
     expect(pepperFileMatchesLogin(file, APPLE_CLAIMS, CHAIN_ID)).toBe(true);
     expect(text).not.toContain(APPLE_CLAIMS.sub);
 
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     world.pepperRequests.length = 0;
     await page.locator('#recovery-file').setInputFiles({ name: 'kamui-recovery.json', mimeType: 'application/json', buffer: Buffer.from(text) });

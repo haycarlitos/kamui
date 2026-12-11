@@ -26,7 +26,7 @@ import { hash, num, type TypedData } from 'starknet';
 import { config, provider, signInServices } from './context';
 import { storedStarkOwner } from './owner';
 import { ask, button, code, el, errorNode, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
-import { clearPendingGuardianRecovery, loadPendingGuardianRecovery, saveLogin, savePendingGuardianRecovery, type PendingGuardianRecoveryRecord } from './vault';
+import { askToKeepStorage, clearPendingGuardianRecovery, loadPendingGuardianRecovery, saveLogin, savePendingGuardianRecovery, type PendingGuardianRecoveryRecord } from './vault';
 import { localTime, relative } from './time';
 import { ethereumProvider, inWords, starknetWallets } from './wallets';
 
@@ -270,6 +270,7 @@ export async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, 
     await saveLogin(storedStarkOwner(record.device), { account: record.account, chainId: record.chainId, classHash: record.classHash, recoveredAt: Math.floor(Date.now() / 1000) });
     await clearPendingGuardianRecovery();
     noteDone('Recovery complete: this device\'s key is now an owner of your account, and every session on it has ended.', transaction ? { hash: transaction, chainId: record.chainId } : undefined);
+    await askToKeepStorage();
     await resume();
   };
   if (alreadyOwner) {

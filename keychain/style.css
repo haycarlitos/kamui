@@ -17,6 +17,7 @@ pre { font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break:
 .error { background: #fdecec; border: 1px solid #e59a9a; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
 .reviewed { background: #e9f6ec; border: 1px solid #7fc48f; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
 .done { background: #e9f6ec; border: 1px solid #7fc48f; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
+.done p { margin: 0 0 4px; }
 .contract { margin: 12px 0; }
 .contract-name { margin: 4px 0; }
 #status { color: #5c5c66; min-height: 1.5em; position: sticky; bottom: 0; background: #fafafa; padding: 6px 0; margin: 0; }

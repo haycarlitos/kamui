@@ -495,12 +495,15 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   // Forgetting removes the account record, and with it the recovery file this device holds.
   const fileWarning = record.pepperFile ? ' The recovery file stored on this device is deleted too; download it first if you have no copy.' : '';
   nodes.push(
-    el('h2', 'This device'),
-    button('Forget this device', async () => {
+    el('h2', 'Sign out'),
+    el('p', passkeyHere
+      ? 'Signing out forgets your account on this device. The passkey stays in your authenticator and stays an owner of your account.'
+      : 'Signing out forgets this device\'s key here. The key stays an owner of your account on Starknet until you remove it from a device that is still signed in.', 'note'),
+    button('Sign out', async () => {
       const question = passkeyHere
-        ? 'Forget this account on this device? The passkey stays in your authenticator and stays an owner of your account; it can be removed from the owners list on a device that is still signed in.' + fileWarning
-        : 'Forget the key on this device? Its key stays on your account until you remove it from another device.' + fileWarning + keyOnlyWarning;
-      if (!(await ask(question, 'Yes, forget it'))) return false;
+        ? 'Sign out on this device? Kamui forgets your account here; the passkey stays in your authenticator and stays an owner of your account, and can be removed from the owners list on a device that is still signed in.' + fileWarning
+        : 'Sign out on this device? Kamui forgets this device\'s key here; the key stays an owner of your account until you remove it from another device.' + fileWarning + keyOnlyWarning;
+      if (!(await ask(question, 'Yes, sign out'))) return false;
       await forget();
       await resume();
     }),

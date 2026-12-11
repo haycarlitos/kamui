@@ -280,6 +280,21 @@ function signersSentence(text: string): Explained {
   return sentence('The signature did not check out. Try again.', raw);
 }
 
+/** The browser's storage for this site: `storage: ...` from vault.ts, where the device's key lives. */
+function storageSentence(text: string): Explained {
+  const raw = `storage: ${text}`;
+  if (/unavailable|SecurityError|not defined/.test(text)) return sentence('This browser does not let Kamui keep anything for this site, so it cannot sign you in here. Allow site data for this site, or open Kamui outside a private window, then reload the page.', raw);
+  if (/QuotaExceededError/.test(text)) return sentence(DOM_EXCEPTIONS.QuotaExceededError!.title, raw);
+  return sentence('This browser\'s storage for Kamui is not working right now: a private window, or a browser low on space, can do that. Open Kamui in a regular window, or free some space, then reload the page.', raw);
+}
+
+/** The site's own settings: `config: <status or reason>` from context.ts, before any page is drawn. */
+function configSentence(text: string): Explained {
+  const raw = `config: ${text}`;
+  if (/fetch|network|load failed/i.test(text)) return sentence('Kamui could not reach its own site to load its settings. Check your connection, then reload the page.', raw);
+  return sentence('Kamui could not load this site\'s settings, so nothing can be shown. Reload the page; if it keeps happening, the site is down.', raw);
+}
+
 /** The relay of a guardian recovery: "Kamui could not send the recovery (<CODE>)." */
 function relaySentence(code: string, raw: string): Explained {
   if (/^\d{3}$/.test(code) || /^(BAD_GATEWAY|API_UNAVAILABLE|UPSTREAM_UNAVAILABLE|WALLET_SUBMISSION_UNCERTAIN)$/.test(code)) {
@@ -331,7 +346,7 @@ export function explain(error: unknown): Explained {
   for (const [pattern, words] of PROVING) if (pattern.test(message)) return { ...words, raw: message };
 
   // The SDK's prefixes.
-  const prefixed = /^(sponsor|recover API|pepper service|prover|login|keychain|signers|registry|pepper file|session|token amount): ?(.*)$/s.exec(message);
+  const prefixed = /^(sponsor|recover API|pepper service|prover|login|keychain|signers|registry|pepper file|session|token amount|storage|config): ?(.*)$/s.exec(message);
   if (prefixed) {
     const prefix = prefixed[1]!;
     const rest = prefixed[2]!;
@@ -344,6 +359,8 @@ export function explain(error: unknown): Explained {
       case 'keychain': return keychainSentence(rest);
       case 'signers': return signersSentence(rest);
       case 'registry': return sentence('Kamui could not reach its list of your sessions. The session itself is unaffected. Reload the page to try again.', message);
+      case 'storage': return storageSentence(rest);
+      case 'config': return configSentence(rest);
       case 'session': return sentence(explainProblem(message), message);
       default: return sentence(`Kamui could not finish this. Try again; if it keeps happening, the details below say why.`, message);
     }
