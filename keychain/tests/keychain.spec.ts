@@ -179,6 +179,61 @@ test.describe('signing in', () => {
     expect(world.owners).toHaveLength(1);
   });
 
+  test('a sign-in interrupted while its submission was in flight is finished on the next visit, with no second key', async ({ page, context }) => {
+    const world = await setup(context);
+    // The relay lands (the fake account lists the key at once) but its status never comes back,
+    // and the user reloads the page while it still says "Submitting your proof".
+    await context.route(`${KEYCHAIN}/api/recover/status`, (route) => route.fulfill({ json: world.recoverRequests.length ? { status: 'running' } : { status: 'succeeded', result: { transaction_hash: '0xaaa' } } }));
+    page.on('dialog', (dialog) => void dialog.accept()); // the leave warning, if the browser shows it
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.locator('#status')).toHaveText(/Submitting your proof/);
+    expect(world.owners).toHaveLength(1);
+    await page.reload();
+
+    // The next visit finds the key already an owner: signed in, with the recovery file, without
+    // another trip to Google, another proof or another key.
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByText('An earlier sign-in on this device had finished after all', { exact: false })).toBeVisible();
+    await expect(page.getByText('this device', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Download recovery file' })).toBeVisible();
+    expect(world.issuerVisits).toBe(1);
+    expect(world.recoverRequests).toHaveLength(1);
+    expect(world.owners).toEqual([world.recoverRequests[0].newPubkey]);
+    const keys = await vaultKeys(page);
+    expect(keys).toContain('device');
+    expect(keys).not.toContain('pending-device');
+    expect(keys).not.toContain('pending-account');
+  });
+
+  test('a sign-in interrupted before its submission landed says so, and the next one uses the same key', async ({ page, context }) => {
+    const world = await setup(context);
+    // The relay request never arrives anywhere: the user reloads while it is in flight.
+    const held = async (route: import('@playwright/test').Route) => {
+      await new Promise<void>((resolve) => page.once('close', () => resolve()));
+      await route.abort().catch(() => {});
+    };
+    await context.route(`${KEYCHAIN}/api/relay`, held);
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.locator('#status')).toHaveText(/Submitting your proof/);
+    expect(world.owners).toHaveLength(0);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByText('A sign-in on this device was interrupted before it finished. Nothing was added to your account; continue with Google or Apple to finish it.')).toBeVisible();
+    expect(await vaultKeys(page)).toContain('pending-device');
+
+    // The key waiting here is used again, so a submission that lands late adds no second owner.
+    await context.unroute(`${KEYCHAIN}/api/relay`, held);
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    expect(world.issuerVisits).toBe(2);
+    expect(world.pepperRequests).toHaveLength(2);
+    expect(world.pepperRequests[1].public_key).toBe(world.pepperRequests[0].public_key);
+    expect(world.owners).toEqual([world.pepperRequests[0].public_key]);
+  });
+
   test('a device whose key was removed elsewhere is asked to sign in again', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);

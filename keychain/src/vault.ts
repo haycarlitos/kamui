@@ -113,6 +113,20 @@ export async function loadPendingDevice(): Promise<KeyPair | null> {
 }
 
 /**
+ * The account a pending key is being added to, known once the issuer has answered and before
+ * the proof starts. It is what lets the next visit tell whether a sign-in that was interrupted
+ * between proving and the account change landing did land after all. Null removes it.
+ */
+export async function savePendingAccount(record: AccountRecord | null): Promise<void> {
+  if (record) await put('pending-account', await seal(record));
+  else await remove('pending-account');
+}
+
+export async function loadPendingAccount(): Promise<AccountRecord | null> {
+  return unseal<AccountRecord>(await get<Sealed>('pending-account'));
+}
+
+/**
  * After a sign-in: the owner this device signs as (the pending key, or a passkey), with its
  * account. A device key is stored under `device`, as every earlier version of the keychain
  * stored it; a passkey under `owner`.
@@ -127,6 +141,7 @@ export async function saveLogin(owner: StoredOwner, account: AccountRecord): Pro
   }
   await put('account', await seal(account));
   await remove('pending-device');
+  await remove('pending-account');
 }
 
 export async function loadLogin(): Promise<{ owner: StoredOwner; account: AccountRecord } | null> {
@@ -204,6 +219,7 @@ export async function forget(): Promise<void> {
   await remove('owner');
   await remove('account');
   await remove('pending-device');
+  await remove('pending-account');
   await remove('pending-guardian-recovery');
   await remove('pending-pepper-file');
   await remove('unrecorded-sessions');

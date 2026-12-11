@@ -160,6 +160,34 @@ test.describe('passkeys', () => {
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
   });
 
+  test('a stale sign-in tab does not store a passkey login over a device that signed in meanwhile', async ({ page, context }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    // Another tab signs this device in with Google while the first still offers "Use a passkey".
+    const fresh = await context.newPage();
+    await fresh.goto('/');
+    await fresh.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(fresh.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    expect(world.owners).toHaveLength(2); // the forgotten key stays an owner on chain, and the new one joins it
+
+    // The passkey ceremony runs, but the device key is kept: it is what this device signs with.
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(page.getByText('This device was already signed in from another tab. Nothing was changed.')).toBeVisible();
+    await expect(page.getByText('this device', { exact: true })).toBeVisible();
+    await expect(page.getByText('this passkey', { exact: true })).toHaveCount(0);
+    const keys = await vaultKeys(page);
+    expect(keys).toContain('device');
+    expect(keys).not.toContain('owner');
+  });
+
   /** The keys in the vault's object store, so a test can see what the device keeps. */
   async function vaultKeys(page: Page): Promise<string[]> {
     return page.evaluate(async () => {

@@ -4,6 +4,7 @@ import { chainIdFelt } from '../server-config';
 import {
   KamuiReader,
   OWNER_KINDS,
+  accountAddressFromLogin,
   assertionIsForRpId,
   authUrl,
   beginLogin,
@@ -27,7 +28,7 @@ import {
   type Pepper,
   type PepperFile,
 } from '../../sdk/src';
-import { loadLogin, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingDevice, savePendingPepperFile, takePendingPepperFile } from './vault';
+import { loadLogin, loadPendingAccount, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingAccount, savePendingDevice, savePendingPepperFile, takePendingPepperFile, type AccountRecord } from './vault';
 import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, signInServices, view } from './context';
@@ -97,8 +98,13 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
     }
     if (file.aud !== clientIdOf(via)) throw new Error('This recovery file was made for another application and cannot be used here.');
   }
-  const device = newKeyPair();
+  // A key left by a sign-in that did not finish is used again rather than replaced: if its
+  // submission landed after the page was left, the account already lists it and no proof is
+  // needed; if it did not, nothing is lost. A fresh key each time would leave the old one an
+  // owner nobody holds.
+  const device = (await loadPendingDevice()) ?? newKeyPair();
   await savePendingDevice(device);
+  await savePendingAccount(null);
   // The file waits in the vault, sealed like the keys, and is taken out again by `finishLogin`.
   // Without a file, this also removes one left by a sign-in that was never finished.
   await savePendingPepperFile(file);
@@ -136,6 +142,14 @@ async function signInWithPasskey(resume: Resume) {
       `This passkey is not an owner of the account it names. It may have been removed; ${browserProving() ? `sign in with ${signInServices()} to add a key for this device instead` : 'use another passkey added to your account, or recover with your guardians'}.`,
     );
   }
+  // This page may be stale: the user may have signed in from another tab since it was drawn.
+  // Storing the passkey would forget that tab's device key here while it stays an owner on
+  // chain, so look again first, as `startLogin` does.
+  const existing = await loadLogin();
+  if (existing && (await signingFor(existing.owner, existing.account).isOwner())) {
+    noteDone('This device was already signed in from another tab. Nothing was changed.');
+    return resume();
+  }
   await saveLogin(
     {
       kind: 'WEBAUTHN_P256',
@@ -147,6 +161,29 @@ async function signInWithPasskey(resume: Resume) {
   );
   noteDone('Signed in with your passkey. No session was ended.');
   await resume();
+}
+
+/**
+ * A sign-in that was interrupted between proving and the account change landing (the tab closed
+ * or reloaded during "Submitting your proof"): the key it was adding is still here, with the
+ * account it was for. If the account lists the key by now, the sign-in did finish and this
+ * device is signed in with it, with no second trip to the issuer and no second key. If not, the
+ * sign-in page says what happened; `startLogin` then uses the same key again. Answers
+ * 'signed-in', the sentence for the sign-in page, or null when nothing was interrupted.
+ */
+export async function resumeInterruptedLogin(): Promise<'signed-in' | string | null> {
+  const [device, account] = await Promise.all([loadPendingDevice(), loadPendingAccount()]);
+  if (!device || !account) return null;
+  let listed = false;
+  try {
+    listed = await new KamuiReader(provider, account.account).isOwner(device.publicKey);
+  } catch { /* the chain could not be read: the sign-in page says the sign-in was interrupted */ }
+  if (listed) {
+    await saveLogin(storedStarkOwner(device), account);
+    noteDone('An earlier sign-in on this device had finished after all: this device is signed in. Every session on your account ended when it was added.');
+    return 'signed-in';
+  }
+  return `A sign-in on this device was interrupted before it finished. Nothing was added to your account; continue with ${signInServices()} to finish it.`;
 }
 
 export function showSignIn(resume: Resume, reason = '') {
@@ -337,6 +374,7 @@ export async function finishLogin() {
   };
   let login: Awaited<ReturnType<typeof completeLogin>>;
   let pepper: Pepper;
+  let record: AccountRecord;
   const chainId = await provider.getChainId();
   try {
     tell('Looking up your account…');
@@ -352,6 +390,17 @@ export async function finishLogin() {
     } else {
       pepper = await fetchPepper({ serviceUrl: config.pepperUrl, idToken: response.idToken, attempt, device });
     }
+    // Everything the login will store is known now. It waits with the key, so that a visit after
+    // an interrupted submission can tell whether the key landed (`resumeInterruptedLogin`).
+    record = {
+      account: accountAddressFromLogin(config.classHash, response.claims, pepper.pepper),
+      chainId,
+      classHash: config.classHash,
+      pepper: pepper.pepper,
+      keyVersion: pepper.keyVersion,
+      pepperFile: exportPepper({ chainId, classHash: config.classHash, claims: response.claims, pepper: pepper.pepper, keyVersion: pepper.keyVersion }),
+    };
+    await savePendingAccount(record);
 
     tell('Checking your account on Starknet…');
     const proving = new AbortController();
@@ -384,14 +433,7 @@ export async function finishLogin() {
     progress.stop();
   }
 
-  await saveLogin(storedStarkOwner(device), {
-    account: login.account,
-    chainId,
-    classHash: config.classHash,
-    pepper: pepper.pepper,
-    keyVersion: pepper.keyVersion,
-    pepperFile: exportPepper({ chainId, classHash: config.classHash, claims: response.claims, pepper: pepper.pepper, keyVersion: pepper.keyVersion }),
-  });
+  await saveLogin(storedStarkOwner(device), { ...record, account: login.account });
   const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
   noteDone(
     login.existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.',
