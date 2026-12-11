@@ -12,7 +12,7 @@ Run from `infra/aws/registry-admin`, with the repository's Bun 1.4.4. Select the
 export KAMUI_BUN=/Users/adrienlacombe/ws/kamui/spikes/s1/tools/node_modules/.bin/bun
 export KAMUI_KMS_LIVE_JOURNAL=/private/kamui/kms-sepolia-budget.json
 
-"$KAMUI_BUN" live-budget.ts inspect --journal "$KAMUI_KMS_LIVE_JOURNAL"
+"$KAMUI_BUN" submit.ts inspect --journal "$KAMUI_KMS_LIVE_JOURNAL"
 "$KAMUI_BUN" operator.ts check --network sepolia --input /absolute/private/operator-input.json
 "$KAMUI_BUN" operator.ts sign --network sepolia --input /absolute/private/operator-input.json \
   --output /absolute/private/operator-signed.json
@@ -22,11 +22,22 @@ export KAMUI_KMS_LIVE_JOURNAL=/private/kamui/kms-sepolia-budget.json
   --journal "$KAMUI_KMS_LIVE_JOURNAL"
 ```
 
-There is **no journal initialization, reset, refund or unlock path** in the sender. Do not create another directory/journal to renew the allowance. If the journal has not been initialized, use the reviewed [live-test sequence](LIVE_TEST.md), not an automatic fallback. Count any earlier external declaration/funding attempts and their signed maxima/principal before proceeding. Those operations must be reserved and reconciled in this same journal by their approved sender. Their keys are never entered into this tool.
+There is **no journal reset, refund or unlock path** in the sender, and `send` never auto-initializes a missing journal. Do not create another directory/journal to renew the allowance. If the journal has not been initialized yet, initialize it once explicitly with `"$KAMUI_BUN" submit.ts init --journal "$KAMUI_KMS_LIVE_JOURNAL"` (or with `--user-authorized-sepolia` when explicitly authorized for an uncapped Sepolia run). Count any earlier external declaration/funding attempts and their signed maxima/principal before proceeding. Those operations must be reserved and reconciled in this same journal by their approved sender. Their keys are never entered into this tool; only their public figures are recorded:
+
+```sh
+# Before the external declare/fund is sent: the exact hash, sender, nonce, signed maximum fee and principal (fri).
+"$KAMUI_BUN" submit.ts reserve --journal "$KAMUI_KMS_LIVE_JOURNAL" \
+  <declare|fund> <sender> <nonce> <transaction-hash> <max-fee-fri> <principal-fri> --confirm-exact-reservation
+# After its receipt is final: confirmed-success or confirmed-revert, the actual fee (fri) and the receipt's block number.
+"$KAMUI_BUN" submit.ts reconcile-attempt --journal "$KAMUI_KMS_LIVE_JOURNAL" \
+  <transaction-hash> <confirmed-success|confirmed-revert> <actual-fee-fri> <receipt-block>
+```
+
+`reserve` accepts only `declare` (principal `0`) and `fund` (non-zero principal); it counts against the same attempt, per-attempt fee and total caps, and refuses a transaction hash or sender/nonce already in the journal. `reconcile-attempt` accepts only those externally sent attempts, refuses a fee above the reserved maximum, and refuses a different result for an already reconciled one. The operator reads the receipt independently; this tool does not query it for external transactions. The sender's own deploy and Ping are reserved by `send` and reconciled by `reconcile`, which verify the receipt.
 
 `send` requires interactive stdin and stderr. It displays the exact transaction hash, operation, sender, nonce, maximum fee, zero principal, Sepolia chain and complete transaction. Type **`SEND <exact displayed hash>`** to authorize that one submission. There is no `--yes`, background mode or automatic confirmation. A prior `SIGN` approval is not a `SEND` approval. The tool checks chain/class/public key/nonce before the prompt and again after confirmation. The fixed ledger then durably reserves the exact hash, sender/nonce, maximum fee and zero principal **before the one add-transaction RPC**. A duplicate hash or sender/nonce is refused even if the earlier result was uncertain.
 
-The signed input and artifact must be private ordinary files owned by the operator, not symlinks; the artifact has mode `0600`. The journal directory is mode `0700`, its fixed filename is `kms-sepolia-budget.json`, and the sender checks its fixed run identity/caps through `live-budget.ts`. A stale `.lock`, malformed journal, exhausted cap, or existing evidence-file collision is a stop condition. Preserve the files and reconcile; do not delete them to retry.
+The signed input and artifact must be private ordinary files owned by the operator, not symlinks; the artifact has mode `0600`. The journal directory is mode `0700`, its fixed filename is `kms-sepolia-budget.json`, and the sender enforces its fixed run identity/caps in the journal. A stale `.lock`, malformed journal, exhausted cap, or existing evidence-file collision is a stop condition. Preserve the files and reconcile; do not delete them to retry.
 
 ## What is verified before send
 
@@ -48,7 +59,7 @@ Use read-only reconciliation for the original signed artifact:
 "$KAMUI_BUN" submit.ts reconcile --input /absolute/private/operator-input.json \
   --signed /absolute/private/operator-signed.json \
   --journal "$KAMUI_KMS_LIVE_JOURNAL"
-"$KAMUI_BUN" live-budget.ts inspect --journal "$KAMUI_KMS_LIVE_JOURNAL"
+"$KAMUI_BUN" submit.ts inspect --journal "$KAMUI_KMS_LIVE_JOURNAL"
 ```
 
 `reconcile` verifies the same artifact and exact existing reservation, checks Sepolia and queries the original receipt/canonical block. It performs no add-transaction RPC and needs no KMS access or interactive approval. Changed or conflicting receipt observations are refused by the journal. If an earlier submission returned a different hash, preserve that evidence and investigate both public transaction references independently; this helper follows the original expected hash and never treats an unrelated receipt as success.
@@ -57,7 +68,7 @@ A crash can leave a consumed reservation and only partial evidence, including a 
 
 ## Local verification
 
-The 27 focused submission tests use only mocked RPC/HTTP and ephemeral synthetic keys. They cover exact payload/hash/signature/fee binding, deploy and Ping acceptance, durable reservation before send, query/registry rejection, replay, fee/attempt/aggregate caps, rejection and state changes during approval, timeouts/hash mismatch/malformed/pending receipt continuation, accepted reverts, evidence-write failure, canonical-block mismatch and the actual HTTP-transport path for undeployed-account errors. These are local checks, not live KMS or sequencer acceptance.
+The focused submission and budget-journal tests use only mocked RPC/HTTP and ephemeral synthetic keys. They cover exact payload/hash/signature/fee binding, deploy and Ping acceptance, durable reservation before send, query/registry rejection, replay, fee/attempt/aggregate caps, rejection and state changes during approval, timeouts/hash mismatch/malformed/pending receipt continuation, accepted reverts, evidence-write failure, canonical-block mismatch, budget-journal schema/corruption/conflict/path enforcement, the `reserve` and `reconcile-attempt` commands (confirmation flag, kinds, replay, caps and receipt conflicts), and the actual HTTP-transport path for undeployed-account errors. These are local checks, not live KMS or sequencer acceptance.
 
 ```sh
 "$KAMUI_BUN" test submit.test.ts
