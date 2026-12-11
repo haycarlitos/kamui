@@ -47,6 +47,38 @@ export async function recordedOrigin(signing: Signing, record: AccountRecord, pu
   }
 }
 
+/** A live session recorded for a site, as the approval page names it. `calls` is what the record claims. */
+export type RecordedLiveSession = { publicKey: string; validUntil: number; calls: ScopedCall[] };
+
+/**
+ * The live sessions recorded for `origin` on this account, other than the key `except`: this
+ * device's own records and, when this owner is a device key, the registry's. A passkey owner
+ * would have to sign the registry request, and a passkey prompt before the request is even shown
+ * is not worth a line of text, so for one only this device's records are read. Each record is
+ * checked against the account. Never throws; a registry that cannot be reached adds nothing.
+ */
+export async function recordedSessionsFor(signing: Signing, record: AccountRecord, reader: KamuiReader, origin: string, except: string): Promise<RecordedLiveSession[]> {
+  try {
+    const waiting = await loadUnrecordedSessions();
+    const listed: RegistrySession[] = signing.owner.kind === 'STARK' ? await registryFor(signing, record).list().catch(() => []) : [];
+    const seen = new Set<string>();
+    const claimed = [...waiting, ...listed].filter((session) => {
+      const key = BigInt(session.publicKey).toString();
+      if (session.origin !== origin || sameFelt(session.publicKey, except) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const data = await Promise.all(claimed.map((session) => reader.session(session.publicKey)));
+    const now = Math.floor(Date.now() / 1000);
+    return claimed.flatMap((session, index) => {
+      const live = data[index]!;
+      return live.exists && live.validUntil >= now ? [{ publicKey: session.publicKey, validUntil: live.validUntil, calls: session.calls }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
 /** A session as the account page shows it. Everything but the site's names is read from the account. */
 export type LiveSession = {
   publicKey: string;

@@ -20,6 +20,7 @@ import {
   verifyMessageSignature,
   type ConnectRequest,
   type ExecuteRequest,
+  type ScopedCall,
   type SignMessageRequest,
   type WireSession,
 } from '../../sdk/src';
@@ -28,8 +29,9 @@ import type { Signing } from './owner';
 import { config, presets, provider } from './context';
 import { scopeNodes } from './presets';
 import { answer } from './request';
-import { recordSession, recordedOrigin } from './sessions';
+import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSession } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
+import { localTimeWithZone, plural, relative } from './time';
 import { button, code, el, guardLeaving, short, show, status, table } from './ui';
 import { explainProblem, mayHaveBeenSent } from './explain';
 
@@ -109,6 +111,23 @@ async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls
 // Session approval
 //
 
+/**
+ * What to say when the site already has a session on this account: a new key is a new session,
+ * and the protocol has no way to hand the site the old one, so approving adds a second. Whether
+ * the one session there is already allows the request is read from the account.
+ */
+async function existingSessionNote(reader: KamuiReader, existing: RecordedLiveSession[], calls: ScopedCall[]): Promise<Node | null> {
+  if (existing.length === 0) return null;
+  const latest = existing.reduce((a, b) => (b.validUntil > a.validUntil ? b : a));
+  const until = `until ${localTimeWithZone(latest.validUntil)} (${relative(latest.validUntil)})`;
+  if (existing.length > 1) {
+    return el('p', `This site already has ${plural(existing.length, 'session')} on your account, the latest ${until}. Approving creates another; they keep working until they expire or you revoke them from your account page.`, 'warn');
+  }
+  const allowed = await Promise.all(calls.map((call) => reader.isSessionCallAllowed(latest.publicKey, call.to, call.entrypoint).catch(() => false)));
+  const covers = allowed.every(Boolean) ? 'and it already allows everything asked for here' : 'which does not allow everything asked for here';
+  return el('p', `This site already has a session on your account ${until}, ${covers}. Approving creates a second one; the first keeps working until it expires or you revoke it from your account page.`, 'warn');
+}
+
 export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord) {
   status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
@@ -134,6 +153,9 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   if (approvedFor !== null && approvedFor !== origin) {
     problems.push(`this session key already belongs to a session approved for ${approvedFor}`);
   }
+  // A first connection from a site that already has a session here says so (B16): the site may
+  // have lost its key, or be asking twice.
+  const existing = renewal ? null : await existingSessionNote(reader, await recordedSessionsFor(signing, record, reader, origin, session.publicKey), session.calls);
 
   const nodes: Node[] = [
     el('h2', renewal ? 'Session renewal' : 'Connection request'),
@@ -148,6 +170,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     ...(renewal && approvedFor === null
       ? [el('p', 'Kamui could not check which site this session was first approved for. Approve only if you came from the site above.', 'warn')]
       : []),
+    ...(existing ? [existing] : []),
     el('h2', 'What it may call'),
     ...(reviewed
       ? [el('p', `Reviewed: the maintainers of Kamui checked this scope for "${reviewed.preset.name}". The names below come from that review; the addresses are shown with them.`, 'reviewed')]

@@ -304,6 +304,8 @@ test.describe('connection requests', () => {
     await expect(page.getByText('at most 20, all paid by Kamui')).toBeVisible();
     await expect(page.getByText('none: every transaction is paid by Kamui')).toBeVisible();
     await expect(page.getByText('can also sign messages as your account')).toBeVisible();
+    // No session for this site yet, so nothing is said of one.
+    await expect(page.getByText('This site already has')).toHaveCount(0);
     // The request left the address bar as soon as it was read.
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
 
@@ -1113,6 +1115,41 @@ test.describe('sessions', () => {
     expect(BigInt(call.data[2]!)).toBe(500n);
     expect(world.registry.size).toBe(1);
     expect(world.registry.get(felt(publicKey))).toMatchObject({ origin: APP, maxCalls: 500 });
+  });
+
+  test('a site that already has a session is told so, and that approving adds a second one', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    sessionOnChain(world, SESSION_KEY);
+    recorded(world, SESSION_KEY);
+
+    // A new key from the same site: a first connection as far as the protocol goes.
+    const listedBefore = requestsOf(world, 'list').length;
+    const store = await requestFrom(page, APP);
+    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    const note = page.getByText(/^This site already has a session on your account until /);
+    await expect(note).toContainText('and it already allows everything asked for here. Approving creates a second one; the first keeps working until it expires or you revoke it from your account page.');
+    // The registry was asked once more, by the device key, before the request was drawn.
+    expect(requestsOf(world, 'list')).toHaveLength(listedBefore + 1);
+
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.sessions.size).toBe(2);
+  });
+
+  test('an existing session that does not allow what is asked is named as such, and several are counted', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    sessionOnChain(world, SESSION_KEY);
+    recorded(world, SESSION_KEY);
+    await requestFrom(page, APP, { calls: [{ to: GAME, entrypoint: 'rest' }] });
+    await expect(page.getByText(/^This site already has a session on your account until .*, which does not allow everything asked for here\./)).toBeVisible();
+
+    const second = '0x6a513650a95ebc650404cfb1da39de4eba808aab4273f0c9a0d6d3bb09d3977';
+    sessionOnChain(world, second, [{ to: GAME, entrypoint: 'rest' }], later() + 7200);
+    recorded(world, second);
+    await requestFrom(page, APP);
+    await expect(page.getByText(/^This site already has 2 sessions on your account, the latest until .*\. Approving creates another; they keep working until they expire or you revoke them from your account page\./)).toBeVisible();
   });
 
   test('a site cannot renew a session that was approved for another site', async ({ page, context }) => {
