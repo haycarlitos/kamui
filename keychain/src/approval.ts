@@ -1,5 +1,6 @@
 // The three requests a site can make: a session (connect), one transaction (execute) and one
 // signed message (sign).
+import type { Call } from 'starknet';
 import { shortStringText } from '../../sdk/src/utils';
 import {
   KamuiReader,
@@ -29,8 +30,80 @@ import { scopeNodes } from './presets';
 import { answer } from './request';
 import { recordSession, recordedOrigin } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
-import { button, code, el, short, show, status, table } from './ui';
-import { explainProblem } from './explain';
+import { button, code, el, guardLeaving, short, show, status, table } from './ui';
+import { explainProblem, mayHaveBeenSent } from './explain';
+
+//
+// Sending, at most once
+//
+
+/** How long a signed call stays valid, in seconds. */
+const WINDOW_SECONDS = 600;
+/**
+ * How long after its window a signed call is still treated as able to land, in seconds: block
+ * time can trail the clock of this device, and a fresh signature made in that margin could land
+ * next to the old one.
+ */
+const WINDOW_MARGIN_SECONDS = 60;
+
+/** One signed `execute_from_outside_v2` call, kept between presses of Approve, with what came of it so far. */
+type Attempt = { call: Call; nonce: string; executeBefore: number; transaction?: string };
+type Kept = { attempt?: Attempt };
+
+function attemptOf(call: Call): Attempt {
+  // outsideExecutionCall (sdk/src/outside.ts): caller, nonce, execute_after, execute_before, ...
+  const calldata = call.calldata as string[];
+  return { call, nonce: calldata[1]!, executeBefore: Number(BigInt(calldata[3]!)) };
+}
+
+/**
+ * Sends `calls` from the account, signed by this owner and paid by Kamui, and waits for the
+ * network: on chain at most once, however many times Approve is pressed. The signed call is
+ * kept in `kept` between presses. When the service does not answer, or the network does not
+ * confirm, it is not known whether the attempt landed, and the next press asks the account
+ * whether the call's nonce was used before anything is sent. A used nonce means it landed, and
+ * nothing is sent again; an unused one means it did not, and the same signed call goes again.
+ * The account takes a nonce once, so two attempts can never both take effect, and a passkey
+ * owner is not asked to sign again. A fresh signature is made only once the kept call's window
+ * has closed and it can no longer land.
+ *
+ * `what` names the thing sent in the sentences shown ("the session", "the transaction"). Returns
+ * the transaction's hash, or null when an earlier attempt landed without the service ever handing
+ * its hash over.
+ */
+async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls: Call[], url: string, saying: string, what: string): Promise<string | null> {
+  const now = Math.floor(Date.now() / 1000);
+  let attempt = kept.attempt && now <= kept.attempt.executeBefore + WINDOW_MARGIN_SECONDS ? kept.attempt : undefined;
+  if (attempt) {
+    status('Checking whether the earlier attempt went through…');
+    if (!(await reader.isOutsideNonceAvailable(attempt.nonce))) return attempt.transaction ?? null;
+  }
+  status(saying);
+  if (!attempt) {
+    attempt = attemptOf(await signing.outside(calls, now + WINDOW_SECONDS));
+    kept.attempt = attempt;
+  }
+  const again = 'When you are ready, press Approve again: Kamui first checks whether it went through, and never sends it twice.';
+  const unguard = guardLeaving();
+  try {
+    try {
+      attempt.transaction = await sponsor(url, attempt.call);
+    } catch (error) {
+      if (mayHaveBeenSent(error)) throw new Error(`Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`, { cause: error });
+      throw error;
+    }
+    status('Waiting for the network…');
+    try {
+      await provider.waitForTransaction(attempt.transaction, { errorStates: ['REVERTED'] });
+    } catch (error) {
+      if (mayHaveBeenSent(error)) throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, { cause: error });
+      throw error;
+    }
+  } finally {
+    unguard();
+  }
+  return attempt.transaction;
+}
 
 //
 // Session approval
@@ -51,11 +124,12 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   if (resolution?.status === 'origin') problems.unshift(`the preset "${request.preset}" is not for ${origin}`);
   const { params, limits } = sessionFromWire(session);
   const tokenOf = await lookUpTokens(limits.map((limit) => limit.token));
+  const reader = new KamuiReader(provider, record.account);
 
   // A request for a key the account already has a session for is a renewal: approving it
   // replaces that session. Only the site the session was approved for may ask for that; the
   // flag is read from the account, not from the request.
-  const renewal = (await new KamuiReader(provider, record.account).session(session.publicKey)).exists;
+  const renewal = (await reader.session(session.publicKey)).exists;
   const approvedFor = renewal ? await recordedOrigin(signing, record, session.publicKey) : null;
   if (approvedFor !== null && approvedFor !== origin) {
     problems.push(`this session key already belongs to a session approved for ${approvedFor}`);
@@ -112,14 +186,11 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     return;
   }
 
+  const kept: Kept = {};
   const approve = button('Approve', async () => {
-    status('Approving the session…');
     const calls = createSessionCalls(record.account, params, limits);
-    const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
-    const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
-    status('Waiting for the network…');
-    await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
-    const stored = await new KamuiReader(provider, record.account).session(session.publicKey);
+    await sendOnce(signing, reader, kept, calls, `${config.apiUrl}/wallet/sponsor`, 'Approving the session…', 'the session');
+    const stored = await reader.session(session.publicKey);
     if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
     await recordSession(signing, record, { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
     // With a preset, the site learns what the session covers: it did not choose it.
@@ -188,12 +259,19 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     return;
   }
 
+  const kept: Kept = {};
   const approve = button('Approve', async () => {
-    status('Sending the transaction…');
-    const call = await signing.outside(callsFromWire(request.calls), Math.floor(Date.now() / 1000) + 600);
-    const transactionHash = await sponsor(`${config.apiUrl}/sponsor`, call);
-    status('Waiting for the network…');
-    await provider.waitForTransaction(transactionHash, { errorStates: ['REVERTED'] });
+    const transactionHash = await sendOnce(signing, new KamuiReader(provider, record.account), kept, callsFromWire(request.calls), `${config.apiUrl}/sponsor`, 'Sending the transaction…', 'the transaction');
+    if (transactionHash === null) {
+      // It landed on an attempt whose hash the service never handed over, so there is none to give
+      // the site. The site is told it was sent; what it did is visible from the site itself.
+      show(
+        el('h2', 'Transaction sent'),
+        el('p', `Your transaction went through on Starknet, but Kamui's service never handed over its reference, so Kamui cannot pass it to ${origin}. Go back to the site: what the transaction did is visible there.`),
+        button('Go back', () => answer(request, { ok: false, error: 'the transaction was sent but the keychain could not get its hash' }), true),
+      );
+      return;
+    }
     answer(request, { ok: true, transactionHash });
   }, true);
   nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));

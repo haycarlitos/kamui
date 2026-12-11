@@ -435,12 +435,58 @@ test.describe('connection requests', () => {
   test('if the relayer refuses, the user sees why and stays on the request', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
-    await requestFrom(page, APP);
+    const store = await requestFrom(page, APP);
     world.sponsorError = 'SPONSOR_CAP';
     await page.getByRole('button', { name: 'Approve' }).click();
     await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
     await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
+    // A refusal before anything was sent: approving again simply sends.
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('after an uncertain answer from the relayer, approving again asks the account first and does not send the session twice', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    // The relayer sent the transaction but its answer was lost: the service says it cannot tell.
+    world.sponsorUncertain = 'applied';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('did not confirm that the session was sent, so it may or may not have gone through');
+    await expect(alert).toContainText('press Approve again: Kamui first checks whether it went through, and never sends it twice');
+    await alert.getByText('Details').click();
+    await expect(alert.locator('code')).toHaveText('sponsor: WALLET_SUBMISSION_UNCERTAIN');
+    await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
+
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const answer = await answerAt(page, store);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(answer.connection.account).toBe(ACCOUNT);
+    // The first attempt had landed, which the account's used nonce told: nothing went out again.
+    expect(world.sponsorRequests).toHaveLength(1);
+    expect(world.sessions.size).toBe(1);
+  });
+
+  test('when the uncertain attempt did not land, approving again sends the same signed call, which the account can take only once', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    world.sponsorUncertain = 'dropped';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    // Sent twice, signed once: the same nonce and signature, so the chain can only take one.
+    expect(world.sponsorRequests).toHaveLength(2);
+    const [first, second] = world.sponsorRequests;
+    expect(second!.nonce).toBe(first!.nonce);
+    expect(second!.signature).toEqual(first!.signature);
+    expect(world.sessions.size).toBe(1);
   });
 });
 
@@ -538,6 +584,23 @@ test.describe('transaction requests', () => {
     expect((await transactionAnswer(page, store)).ok).toBe(true);
     expect(world.sponsorRequests[0]!.endpoint).toBe('/api/sponsor');
     expect(world.sponsorRequests[0]!.calls.map((call) => call.selector)).toEqual([selectorOf('move'), selectorOf('end_turn')]);
+  });
+
+  test('a transaction that landed while the relayer\'s answer was lost is not sent twice, and the site is told it was sent', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    world.sponsorUncertain = 'applied';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('did not confirm that the transaction was sent');
+
+    await page.getByRole('button', { name: 'Approve' }).click();
+    // It had gone through, but the service never gave its hash: the site is sent back without one.
+    await expect(page.getByRole('heading', { name: 'Transaction sent' })).toBeVisible();
+    await expect(page.getByText(`Kamui cannot pass it to ${APP}`)).toBeVisible();
+    await page.getByRole('button', { name: 'Go back' }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: the transaction was sent but the keychain could not get its hash' });
+    expect(world.sponsorRequests).toHaveLength(1);
   });
 
   test('a denied transaction tells the app and sends nothing', async ({ page, context }) => {
