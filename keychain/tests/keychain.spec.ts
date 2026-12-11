@@ -114,7 +114,7 @@ test.describe('signing in', () => {
     const world = await setup(context);
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
-    await expect(page.getByText('it ends every session your apps have')).toBeVisible();
+    await expect(page.getByText('ends every session your sites have')).toBeVisible();
 
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
@@ -1261,7 +1261,7 @@ test.describe('sessions', () => {
     await connectAndReturn(page);
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     expect(await vaultKeys(page)).toContain('unrecorded-sessions');
-    await page.getByRole('button', { name: 'Forget this device' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
     expect(await vaultKeys(page)).not.toContain('unrecorded-sessions');

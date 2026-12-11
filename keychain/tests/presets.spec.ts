@@ -59,7 +59,7 @@ test.describe('reviewed presets', () => {
 
     await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
-    await expect(page.locator('.reviewed')).toContainText('checked this scope for "Example Game"');
+    await expect(page.locator('.reviewed')).toContainText('checked what "Example Game" may call');
     await expect(page.getByText('Game board')).toBeVisible();
     await expect(page.getByText('Where moves are recorded.')).toBeVisible();
     await expect(page.getByText('0x2f8ce9fc…f43dfc')).toBeVisible();
