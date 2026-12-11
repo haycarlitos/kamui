@@ -32,10 +32,8 @@ export async function settleCommitted(reader: KamuiReader, origin: string): Prom
     const landed = all.filter((_, index) => used[index]);
     const inFlight = all.filter((record, index) => !used[index] && now <= record.executeBefore + WINDOW_MARGIN_SECONDS);
     const sessions = landed.flatMap((record) => (record.kind === 'connect' ? [record.session] : []));
-    if (sessions.length) {
-      const others = (await loadUnrecordedSessions()).filter((other) => !sessions.some((session) => sameFelt(session.publicKey, other.publicKey)));
-      await saveUnrecordedSessions([...others, ...sessions]);
-    }
+    // Queued for the registry: the account page lists it and sends it on its next visit.
+    for (const session of sessions) await queueSession(session);
     // What landed for another site is kept until that site asks again, so it is told too, or
     // until the session it is about has expired.
     saveCommitted([...inFlight, ...landed.filter((record) => record.origin !== origin && !(record.kind === 'connect' && record.session.validUntil < now))]);
@@ -120,7 +118,7 @@ export type RecordedLiveSession = { publicKey: string; validUntil: number; calls
  */
 export async function recordedSessionsFor(signing: Signing, record: AccountRecord, reader: KamuiReader, origin: string, except: string): Promise<RecordedLiveSession[]> {
   try {
-    const waiting = await loadUnrecordedSessions();
+    const waiting = (await pendingUploads()).map(({ session }) => session);
     const listed: RegistrySession[] = signing.owner.kind === 'STARK' ? await registryFor(signing, record).list().catch(() => []) : [];
     const seen = new Set<string>();
     const claimed = [...waiting, ...listed].filter((session) => {
