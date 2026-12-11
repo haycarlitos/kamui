@@ -300,6 +300,11 @@ test.describe('connection requests', () => {
     await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.getByText('It calls itself "Example Game"')).toBeVisible();
+    // Which account answers, on which network: the address short, with the whole of it as its title.
+    const account = page.getByRole('row', { name: /^Your account / }).locator('code');
+    await expect(account).toHaveText(`${ACCOUNT.slice(0, 10)}…${ACCOUNT.slice(-6)}`);
+    await expect(account).toHaveAttribute('title', ACCOUNT);
+    await expect(page.getByRole('row', { name: 'Network Starknet Sepolia (testnet)' })).toBeVisible();
     await expect(page.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await expect(page.getByText('at most 20, all paid by Kamui')).toBeVisible();
     await expect(page.getByText('none: every transaction is paid by Kamui')).toBeVisible();
@@ -379,9 +384,14 @@ test.describe('connection requests', () => {
     await expect(page.getByText('Kamui will not approve this request')).toBeVisible();
     await expect(page.getByText('no spending limit for transfer')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    // The refusal comes right under the account, with the way back next to it; the terms that
+    // will never apply are below it, for the record.
+    await expect(page.locator('#view > .error + a.back')).toHaveText(`Back to ${new URL(APP).host}`);
+    await expect(page.locator('#view > .error ~ h2', { hasText: 'What it may call' })).toBeVisible();
+    await expect(page.getByText('Below is what the site asked for. None of it was approved.')).toBeVisible();
+    await page.getByRole('link', { name: /^Back to / }).click();
     const answer = await answerAt(page, store);
-    expect(answer.ok).toBe(false);
+    expect(answer).toEqual({ ok: false, error: 'keychain: refused by the keychain: no spending limit for transfer on 0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d' });
     expect(world.sponsorRequests).toHaveLength(0);
   });
 
@@ -600,7 +610,7 @@ test.describe('transaction requests', () => {
     // It had gone through, but the service never gave its hash: the site is sent back without one.
     await expect(page.getByRole('heading', { name: 'Transaction sent' })).toBeVisible();
     await expect(page.getByText(`Kamui cannot pass it to ${APP}`)).toBeVisible();
-    await page.getByRole('button', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: /^Back to / }).click();
     expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: the transaction was sent but the keychain could not get its hash' });
     expect(world.sponsorRequests).toHaveLength(1);
   });
@@ -621,7 +631,7 @@ test.describe('transaction requests', () => {
     await expect(page.getByText('Kamui will not approve this request')).toBeVisible();
     await expect(page.getByText("'add_owner' targets your account itself")).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: /^Back to / }).click();
     expect((await transactionAnswer(page, store)).ok).toBe(false);
     expect(world.sponsorRequests).toHaveLength(0);
     expect(world.owners).toHaveLength(1);
@@ -1198,7 +1208,7 @@ test.describe('sessions', () => {
     await expect(page.getByRole('heading', { name: 'Session renewal' })).toBeVisible();
     await expect(page.getByText(`This session was first approved for ${APP}, so only that site may renew it.`)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: /^Back to / }).click();
     await page.waitForURL(`${OTHER_SITE}/**`);
     expect(() => finishConnect(new URL(page.url()).hash, store)).toThrow(/refused by the keychain/);
     expect(world.sponsorRequests).toHaveLength(0);
@@ -1546,6 +1556,8 @@ test.describe('message requests', () => {
 
     await expect(page.getByRole('heading', { name: 'Signature request' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
+    await expect(page.getByRole('row', { name: /^Your account / }).locator('code')).toHaveAttribute('title', ACCOUNT);
+    await expect(page.getByRole('row', { name: 'Network Starknet Sepolia (testnet)' })).toBeVisible();
     await expect(page.getByText('Nothing is sent to the network')).toBeVisible();
     // The domain, with the network spelled out, and every value of the message with its type.
     await expect(page.getByRole('row', { name: 'name Example Game' })).toBeVisible();
@@ -1604,7 +1616,7 @@ test.describe('message requests', () => {
     await expect(page.getByText('Kamui will not sign this message')).toBeVisible();
     await expect(page.getByText('it is a transaction written as a message')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sign', exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: /^Back to / }).click();
     expect(await messageAnswer(page, store)).toMatchObject({ ok: false, error: expect.stringContaining('refused by the keychain') });
     expect(world.signatureChecks).toHaveLength(0);
   });

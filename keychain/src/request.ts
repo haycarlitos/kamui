@@ -68,6 +68,20 @@ export function answer(request: { id: string; redirectUri: string }, result: Ans
 }
 
 /**
+ * The way back from a refused request: a link to the site, "Back to <host>", that carries the
+ * refusal to the site as `answer` would. A link, not a button: nothing is about to be done, and
+ * the address shows where it goes.
+ */
+export function refusalLink(request: { id: string; redirectUri: string }, error: string): HTMLAnchorElement {
+  const link = document.createElement('a');
+  link.className = 'back';
+  link.textContent = `Back to ${new URL(request.redirectUri).host}`;
+  link.href = resultUrl(request, { v: 1, id: request.id, ok: false, error });
+  link.onclick = () => sessionStorage.removeItem(REQUEST);
+  return link;
+}
+
+/**
  * Popup mode (sdk/src/popup.ts): when an app opened this window for a request, tells the app's
  * page that the window is about to visit the issuer. An issuer that sets
  * Cross-Origin-Opener-Policy cuts the link between the two windows, and the app's page would

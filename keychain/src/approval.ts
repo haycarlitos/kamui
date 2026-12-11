@@ -28,12 +28,53 @@ import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
 import { config, presets, provider } from './context';
 import { scopeNodes } from './presets';
-import { answer, forgetCommitted, noteCommitted } from './request';
+import { answer, forgetCommitted, noteCommitted, refusalLink } from './request';
 import { recordSession, recordedOrigin, recordedSessionsFor, settleCommitted, type RecordedLiveSession } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { localTime, localTimeWithZone, plural, relative } from './time';
-import { button, code, el, guardLeaving, sameFelt, short, show, status, table } from './ui';
+import { addressCode, button, code, el, guardLeaving, networkName, sameFelt, short, show, status, table } from './ui';
 import { explainProblem, mayHaveBeenSent } from './explain';
+
+//
+// What every request screen starts with, and how a refused one is shown
+//
+
+/**
+ * The first lines of a request screen: who asks, and which account on which network would
+ * answer (A2, A3). The address is shown short with the full value as its title, as everywhere.
+ */
+function requestHead(title: string, origin: string, request: { appName?: string }, record: AccountRecord): Node[] {
+  return [
+    el('h2', title),
+    el('p', origin, 'origin'),
+    el('p', request.appName ? `It calls itself "${request.appName}". Trust the address above, not the name.` : 'Check that this is the site you came from.', 'note'),
+    table([], [
+      ['Your account', addressCode(record.account)],
+      ['Network', networkName(record.chainId)],
+    ]),
+  ];
+}
+/** How many nodes `requestHead` makes: a refusal goes right after them. */
+const HEAD = 4;
+
+/**
+ * A refused request: the refusal and the way back to the site come first, right under the head,
+ * and what was asked stays below for the record. The site gets the raw first reason (it switches
+ * on it); the person reading gets `items`.
+ */
+function showRefused(nodes: Node[], heading: string, items: string[], request: { id: string; redirectUri: string }, problems: string[]) {
+  const list = el('ul');
+  for (const item of items) list.append(el('li', item));
+  const box = el('div', '', 'error');
+  box.append(el('p', heading), list);
+  show(
+    ...nodes.slice(0, HEAD),
+    box,
+    refusalLink(request, `refused by the keychain: ${problems[0]}`),
+    el('p', 'Below is what the site asked for. None of it was approved.', 'note'),
+    ...nodes.slice(HEAD),
+  );
+}
 
 //
 // Sending, at most once
@@ -184,9 +225,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       );
 
   const nodes: Node[] = [
-    el('h2', renewal ? 'Session renewal' : 'Connection request'),
-    el('p', origin, 'origin'),
-    el('p', request.appName ? `It calls itself "${request.appName}". Trust the address above, not the name.` : 'Check that this is the site you came from.', 'note'),
+    ...requestHead(renewal ? 'Session renewal' : 'Connection request', origin, request, record),
     el(
       'p',
       renewal
@@ -225,16 +264,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     el('p', 'While the session lasts, this site can also sign messages as your account. It ends when it expires, when you add or remove a device, or when you revoke it.', 'note'),
   );
 
-  if (problems.length) {
-    // The site gets the raw reason (it switches on it); the person reading gets a sentence.
-    const list = el('ul');
-    for (const problem of problems) list.append(el('li', explainProblem(problem)));
-    const box = el('div', '', 'error');
-    box.append(el('p', 'Kamui will not approve this request:'), list);
-    nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));
-    show(...nodes);
-    return;
-  }
+  if (problems.length) return showRefused(nodes, 'Kamui will not approve this request:', problems.map(explainProblem), request, problems);
 
   const kept: Kept = {};
   const approve = button('Approve', async () => {
@@ -267,9 +297,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   const earlier = await earlierNotes(reader, origin, 'other');
 
   const nodes: Node[] = [
-    el('h2', 'Transaction request'),
-    el('p', origin, 'origin'),
-    el('p', request.appName ? `It calls itself "${request.appName}". Trust the address above, not the name.` : 'Check that this is the site you came from.', 'note'),
+    ...requestHead('Transaction request', origin, request, record),
     ...earlier.notes,
     el('p', 'It asks you to approve one transaction from your account. This uses your full authority: no session limit or spending limit applies to it.', 'warn'),
   ];
@@ -305,15 +333,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     nodes.push(table([], rows));
   });
 
-  if (problems.length) {
-    const list = el('ul');
-    for (const problem of problems) list.append(el('li', problem));
-    const box = el('div', '', 'error');
-    box.append(el('p', 'Kamui will not approve this request. Device keys, sessions and limits can only be changed here in Kamui, never by a site.'), list);
-    nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));
-    show(...nodes);
-    return;
-  }
+  if (problems.length) return showRefused(nodes, 'Kamui will not approve this request. Device keys, sessions and limits can only be changed here in Kamui, never by a site.', problems, request, problems);
 
   const kept: Kept = {};
   const approve = button('Approve', async () => {
@@ -326,7 +346,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
       show(
         el('h2', 'Transaction sent'),
         el('p', `Your transaction went through on Starknet, but Kamui's service never handed over its reference, so Kamui cannot pass it to ${origin}. Go back to the site: what the transaction did is visible there.`),
-        button('Go back', () => answer(request, { ok: false, error: 'the transaction was sent but the keychain could not get its hash' }), true),
+        refusalLink(request, 'the transaction was sent but the keychain could not get its hash'),
       );
       return;
     }
@@ -362,9 +382,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   const earlier = await earlierNotes(new KamuiReader(provider, record.account), origin, 'other');
 
   const nodes: Node[] = [
-    el('h2', 'Signature request'),
-    el('p', origin, 'origin'),
-    el('p', request.appName ? `It calls itself "${request.appName}". Trust the address above, not the name.` : 'Check that this is the site you came from.', 'note'),
+    ...requestHead('Signature request', origin, request, record),
     ...earlier.notes,
     el('p', 'It asks you to sign one message as your account. Nothing is sent to the network and no fee is paid, but a signature can commit you to what the message says. Sign only what you understand, for a site you trust.', 'warn'),
     el('h2', 'Who the message is for'),
@@ -372,11 +390,9 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
     table([], Object.keys(domain).map((key) => [key, code(domainText(domain[key]))])),
     el('h2', `Message (${data.primaryType})`),
     table(['Field', 'Type', 'Value'], typedDataFields(data).map((field) => [code(field.path), field.type, code(field.value)])),
-    el('h2', 'Signed as'),
-    table([], [
-      ['Account', code(record.account)],
-      ['Message hash', code(typedDataHash(data, record.account))],
-    ]),
+    el('h2', 'Message hash'),
+    el('p', 'What your account signs, for the account and network named above.', 'note'),
+    table([], [['Hash', code(typedDataHash(data, record.account))]]),
   ];
 
   // Everything that goes into the hash, as the site wrote it, for anyone who wants to check.
@@ -384,15 +400,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   raw.append(el('summary', 'Full typed data'), el('pre', JSON.stringify(data, null, 2)));
   nodes.push(raw);
 
-  if (problems.length) {
-    const list = el('ul');
-    for (const problem of problems) list.append(el('li', problem));
-    const box = el('div', '', 'error');
-    box.append(el('p', 'Kamui will not sign this message:'), list);
-    nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));
-    show(...nodes);
-    return;
-  }
+  if (problems.length) return showRefused(nodes, 'Kamui will not sign this message:', problems, request, problems);
 
   const sign = button('Sign', async () => {
     status('Signing…');
