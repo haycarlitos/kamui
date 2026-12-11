@@ -32,7 +32,7 @@ import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
-import { button, el, noteDone, sameFelt, short, show, status } from './ui';
+import { button, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
 
 const ATTEMPT = 'kamui.keychain.attempt';
 /** A recovery file is a few hundred bytes. Anything much larger is not one. */
@@ -274,7 +274,11 @@ export async function finishLogin() {
   const proving = new AbortController();
   const cancel = button('Cancel proving', () => proving.abort());
   view.append(cancel);
-  const login = await completeLogin({
+  // Leaving the page now would lose minutes of proving, or a submission in flight.
+  const unguard = guardLeaving();
+  let login: Awaited<ReturnType<typeof completeLogin>>;
+  try {
+    login = await completeLogin({
     provider,
     backend: browserRecoverBackend({
       apiUrl: config.apiUrl, provider, classHash: config.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
@@ -289,9 +293,12 @@ export async function finishLogin() {
     attempt,
     device,
     pepper,
-  });
+    });
+  } finally {
+    unguard();
+    cancel.remove();
+  }
 
-  cancel.remove();
   await saveLogin(storedStarkOwner(device), {
     account: login.account,
     chainId,

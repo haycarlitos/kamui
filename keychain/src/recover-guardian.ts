@@ -23,7 +23,7 @@ import {
 import type { TypedData } from 'starknet';
 import { config, provider, signInServices } from './context';
 import { storedStarkOwner } from './owner';
-import { ask, button, code, el, noteDone, sameFelt, short, show, status } from './ui';
+import { ask, button, code, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
 import { clearPendingGuardianRecovery, loadPendingGuardianRecovery, saveLogin, savePendingGuardianRecovery, type PendingGuardianRecoveryRecord } from './vault';
 import { localTime, relative } from './time';
 import { ethereumProvider, inWords, starknetWallets } from './wallets';
@@ -158,12 +158,15 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
           let saved: PendingGuardianRecoveryRecord = { account, chainId, classHash, device, readyAt: 0, expiresAt, recoveryNonce };
           await savePendingGuardianRecovery(saved);
           status('Starting the recovery…');
+          const unguard = guardLeaving();
           try {
             const tx = await relay({ account, action: 'initiate', newKind: OWNER_KINDS.STARK, newPubkey: [device.publicKey], expiresAt, approvals });
             saved = { ...saved, transactionHash: tx };
             await savePendingGuardianRecovery(saved);
+            unguard();
             await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
           } catch (error) {
+            unguard();
             if (error instanceof RelayRefused) {
               // Refused before anything was sent: the key was never offered to the chain.
               await clearPendingGuardianRecovery();

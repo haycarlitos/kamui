@@ -30,7 +30,7 @@ import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcce
 import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight } from './guardians';
 import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
-import { ask, button, code, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
+import { addressCode, ask, button, copyable, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
 import { plural } from './time';
 
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
@@ -202,6 +202,13 @@ type EthereumSupport = 'supported' | 'unavailable' | 'lookup-failed';
 
 /** The "Wallets" part of the account page: a Starknet or an Ethereum wallet as an owner. */
 async function walletsSection(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], anchor: string, resume: Resume, ethereumSupport: EthereumSupport | undefined): Promise<Node[]> {
+  // The account refuses an owner that is a guardian ("Owners: is a guardian"); checked here first.
+  const guardians = await reader.guardians();
+  const refuseIfGuardian = (signer: { kind: string; pubkey: string[] }) => {
+    if (guardians.some((g) => sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(signer.kind, signer.pubkey)))) {
+      throw new Error('This wallet is a guardian of your account. A guardian cannot also be an owner: choose another wallet.');
+    }
+  };
   const nodes: Node[] = [el('h2', 'Wallets')];
   const room = owners.length < MAX_OWNERS;
   const [wallets, ethereum] = [await starknetWallets(), ethereumProvider()];
@@ -221,7 +228,7 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
       button(`Add ${wallet.name} (Starknet wallet)`, async () => {
         if (!(await ask(`Add ${wallet.name} as an owner of your account? It will ask you to sign once. Every session on your account will end.`, 'Yes, add it'))) return false;
         status(`${wallet.name} accepts ownership…`);
-        const { signer, call } = await starknetWalletAcceptance(wallet, record.chainId, record.account, owners, anchor);
+        const { signer, call } = await starknetWalletAcceptance(wallet, record.chainId, record.account, owners, anchor, refuseIfGuardian);
         status('Adding the wallet to your account…');
         await sendAsOwner(signing, record, [call], `${wallet.name} added as an owner of your account.`);
         await added(signer.kind, signer.pubkey);
@@ -237,7 +244,7 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
       button('Add an Ethereum wallet', async () => {
         if (!(await ask('Add your Ethereum wallet as an owner of your account? It will ask you to sign a message once. Every session on your account will end.', 'Yes, add it'))) return false;
         status('The Ethereum wallet accepts ownership…');
-        const { signer, call } = await ethereumWalletAcceptance(ethereum, record.account, owners, anchor);
+        const { signer, call } = await ethereumWalletAcceptance(ethereum, record.account, owners, anchor, refuseIfGuardian);
         status('Adding the wallet to your account…');
         await sendAsOwner(signing, record, [call], 'Ethereum wallet added as an owner of your account.');
         await added(signer.kind, signer.pubkey);
@@ -248,7 +255,7 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
 }
 
 /** The "Guardians" part of the account page. */
-async function guardiansSection(signing: Signing, record: AccountRecord, reader: KamuiReader, resume: Resume, canAddEthereum: boolean): Promise<Node[]> {
+async function guardiansSection(signing: Signing, record: AccountRecord, reader: KamuiReader, owners: OwnerRecord[], resume: Resume, canAddEthereum: boolean): Promise<Node[]> {
   const nodes: Node[] = [el('h2', 'Guardians')];
   // The Starknet wallet extensions, found without asking them anything: drawing this page must
   // never open a wallet's unlock or connection prompt (that would hold the whole page until it is
@@ -263,8 +270,11 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
   const isPending = (label: string) => state.pending.some((p) => p.kind === 'add' && p.label === label);
   const remembered = proposed.filter((c) => isPending(c.label) || isGuardian(c));
   if (remembered.length !== proposed.length) await saveGuardianCandidates(remembered);
+  const isOwner = (c: GuardianCandidate) => owners.some((o) => sameFelt(ownerKey(o.kind, o.pubkey), ownerKey(c.kind, c.pubkey)));
   const propose = async (c: GuardianCandidate) => {
     if (isGuardian(c)) throw new Error(`This ${c.label} is already a guardian.`);
+    // The account refuses this too ("Guardians: is an owner"); saying so here saves a transaction.
+    if (isOwner(c)) throw new Error(`This ${c.label} is an owner of your account. An owner cannot also be a guardian: choose another wallet.`);
     status('Proposing the guardian…');
     await saveGuardianCandidates([...remembered.filter((p) => !sameFelt(ownerKey(p.kind, p.pubkey), ownerKey(c.kind, c.pubkey))), c]);
     await send([guardianCalls.proposeAdd(record.account, c)], 'Guardian proposed. Come back in 48 hours to finish adding it.');
@@ -289,7 +299,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
   if (state.guardians.length) {
     const counted = everyWeightOne(state.guardians);
     nodes.push(
-      table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), code(short(ownerKey(g.kind, g.pubkey))), ...(counted ? [] : [String(g.weight)]), button('Remove', async () => {
+      table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), addressCode(ownerKey(g.kind, g.pubkey)), ...(counted ? [] : [String(g.weight)]), button('Remove', async () => {
         if (!(await ask(`Remove this ${ownerKindName(g.kind)} as a guardian? The removal takes 24 hours.`, 'Yes, remove it'))) return false;
         status('Proposing the removal…');
         await send([guardianCalls.proposeRemove(record.account, g.id)], 'Removal proposed. Come back in 24 hours to finish it.');
@@ -385,7 +395,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
           await sendAsOwner(signing, record, [removeOwnerCall(record.account, key)], 'Owner removed. Every session on your account has ended.');
           await showHome(signing, record, resume);
         });
-    return [mine ? ownerLabel(owner, signing) : ownerKindName(owner.kind), code(short(key)), action];
+    return [mine ? ownerLabel(owner, signing) : ownerKindName(owner.kind), addressCode(key), action];
   });
 
   // What the action before this draw achieved, if there was one.
@@ -393,7 +403,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   const nodes: Node[] = [
     ...(done ? [done] : []),
     el('h2', 'Your account'),
-    table([], [['Address', code(record.account)]]),
+    table([], [['Address', copyable(record.account)]]),
     el('h2', `Owners (${owners.length} of ${MAX_OWNERS})`),
     table(['', 'Key', ''], ownerRows),
     el('p', 'Each device you sign in on has its own key. A passkey or a wallet you add is an owner too. Removing any owner ends every session on your account.', 'note'),
@@ -430,7 +440,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     }
   }
   nodes.push(...(await walletsSection(signing, record, reader, owners, anchor, resume, ethereumSupport)));
-  nodes.push(...(await guardiansSection(signing, record, reader, resume, ethereumSupport === 'supported')));
+  nodes.push(...(await guardiansSection(signing, record, reader, owners, resume, ethereumSupport === 'supported')));
   nodes.push(...(await sessionsSection(signing, record, reader, resume)));
 
   nodes.push(el('h2', 'Recovery file'));

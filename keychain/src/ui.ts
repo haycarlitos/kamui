@@ -46,6 +46,31 @@ export function transactionLink(chainId: string, hash: string): Node {
   return link;
 }
 
+/**
+ * Warns before the tab is closed or left while work that must not be interrupted runs (proving,
+ * a submission). Returns the function that lifts the warning. Browsers show their own wording.
+ */
+export function guardLeaving(): () => void {
+  const warn = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = '';
+  };
+  window.addEventListener('beforeunload', warn);
+  return () => window.removeEventListener('beforeunload', warn);
+}
+
+/** The full value in a code element, with a button that copies it. For the account's address. */
+export function copyable(value: string): Node {
+  const cell = el('span');
+  const copy = button('Copy', async (): Promise<false> => {
+    await navigator.clipboard.writeText(value);
+    status('Address copied.');
+    return false;
+  });
+  cell.append(code(value), ' ', copy);
+  return cell;
+}
+
 let done: Node | null = null;
 
 /**
