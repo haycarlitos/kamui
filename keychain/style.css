@@ -29,3 +29,6 @@ label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
 input[type="file"] { font: inherit; max-width: 100%; }
 .confirm { background: #f4f4f7; border: 1px solid #b9b9c4; padding: 10px 12px; border-radius: 6px; margin: 12px 0; }
 .confirm p { margin: 0 0 4px; }
+ol.steps { padding-left: 24px; margin: 8px 0; }
+ol.steps li { margin: 4px 0; color: #5c5c66; }
+ol.steps li[aria-current="step"] { color: #1b1b1f; font-weight: 600; }

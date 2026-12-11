@@ -97,3 +97,44 @@ test('missing verified assets fail before paying for a deployment', async ({ pag
   expect(world.deployed).toBe(false);
   expect(world.recoverRequests).toHaveLength(0);
 });
+
+test('while a sign-in runs, the page says which step is on, for how long, and what is normal', async ({ page, context }) => {
+  const world = newWorld();
+  await installFakes(context, world);
+  await page.clock.install();
+  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await expect(page.getByRole('heading', { name: 'Signing in (step 3 of 4)' })).toBeVisible();
+  const steps = page.getByRole('list', { name: 'Sign-in steps' }).getByRole('listitem');
+  await expect(steps).toHaveCount(4);
+  await expect(steps.nth(0)).toHaveText('Finding your account: done.');
+  await expect(steps.nth(1)).toHaveText('Creating your account on Starknet: done.');
+  await expect(steps.nth(2)).toHaveAttribute('aria-current', 'step');
+  await expect(steps.nth(2)).toContainText(/^Verifying your sign-in in this browser: \d+ s so far; usually a few minutes on a desktop computer, never more than 20\.$/);
+  await expect(steps.nth(3)).toHaveText('Adding this device to your account');
+  // The finer detail of the step stays on the status line, and the tab says where things stand.
+  await expect(page.locator('#status')).toHaveText(/Proving in this browser/);
+  await expect(page).toHaveTitle('Kamui: signing in, step 3 of 4');
+  await page.clock.fastForward(90_000);
+  await expect(steps.nth(2)).toContainText(/1 min 3\d s so far/);
+  // Stopping the sign-in stops the clock and gives the tab its name back.
+  await page.getByRole('button', { name: 'Cancel proving' }).click();
+  await expect(page.getByRole('alert')).toContainText('You stopped the sign-in before it finished');
+  await expect(page).toHaveTitle('Kamui');
+  expect(world.recoverRequests).toHaveLength(0);
+});
+
+test('a step that was not needed says so: an existing account is not created again', async ({ page, context }) => {
+  const world = newWorld();
+  world.deployed = true;
+  world.owners = ['0x5151'];
+  await installFakes(context, world);
+  await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'phase',phase:'recursive proving'})} cancel(){} }` }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  const steps = page.getByRole('list', { name: 'Sign-in steps' }).getByRole('listitem');
+  await expect(steps.nth(2)).toHaveAttribute('aria-current', 'step');
+  await expect(steps.nth(1)).toHaveText('Creating your account on Starknet: not needed, your account already exists.');
+  expect(world.deployed).toBe(true);
+});

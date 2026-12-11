@@ -33,6 +33,7 @@ import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
 import { button, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
+import { elapsedWords } from './time';
 
 const ATTEMPT = 'kamui.keychain.attempt';
 /** A recovery file is a few hundred bytes. Anything much larger is not one. */
@@ -237,6 +238,80 @@ export function showSignIn(resume: Resume, reason = '') {
   show(...nodes);
 }
 
+/**
+ * The steps of a sign-in on a new device, in the order they run, with what is normal for each.
+ * The hard limits are the prover's 20-minute deadline (proving.ts) and the backend client's
+ * 20-minute polling timeout (sdk/src/login.ts), after which the sign-in stops by itself.
+ */
+const SIGN_IN_STEPS = [
+  { name: 'Finding your account', normal: 'usually seconds' },
+  { name: 'Creating your account on Starknet', normal: 'usually a minute or two, never more than 20' },
+  { name: 'Verifying your sign-in in this browser', normal: 'usually a few minutes on a desktop computer, never more than 20' },
+  { name: 'Adding this device to your account', normal: 'usually a minute or two, never more than 20' },
+] as const;
+
+/** Which step a status line from the SDK or from this file belongs to. */
+const STEP_OF: [RegExp, number][] = [
+  [/^(Looking up|Checking) your account/, 0],
+  [/^Deploying your account/, 1],
+  [/^(Preparing the browser proof|Loading the browser prover|Executing the recovery|Proving in this browser)/, 2],
+  [/^Submitting your proof/, 3],
+];
+
+/**
+ * The sign-in page while it works: the heading says which step of four is running, the list says
+ * which steps are over, how long the current one has run and what is normal for it, and the tab
+ * title says the same for a user who switched away. The status line under it keeps the finer
+ * detail each step reports. `note` takes every status text; `stop` ends the clock.
+ */
+function signInProgress(): { nodes: Node[]; note: (text: string) => void; stop: () => void } {
+  const heading = el('h2', 'Signing in');
+  const list = el('ol', '', 'steps');
+  list.setAttribute('aria-label', 'Sign-in steps');
+  const items = SIGN_IN_STEPS.map((step) => el('li', step.name));
+  list.append(...items);
+  let current = -1;
+  let since = Date.now();
+  const skipped = new Set<number>();
+  const render = () => {
+    items.forEach((item, index) => {
+      const step = SIGN_IN_STEPS[index]!;
+      item.removeAttribute('aria-current');
+      if (index === current) {
+        item.setAttribute('aria-current', 'step');
+        item.textContent = `${step.name}: ${elapsedWords(Date.now() - since)} so far; ${step.normal}.`;
+      } else if (skipped.has(index)) {
+        item.textContent = `${step.name}: not needed, your account already exists.`;
+      } else if (index < current) {
+        item.textContent = `${step.name}: done.`;
+      } else {
+        item.textContent = step.name;
+      }
+    });
+    if (current >= 0) {
+      heading.textContent = `Signing in (step ${current + 1} of ${SIGN_IN_STEPS.length})`;
+      document.title = `Kamui: signing in, step ${current + 1} of ${SIGN_IN_STEPS.length}`;
+    }
+  };
+  const timer = setInterval(render, 1000);
+  return {
+    nodes: [heading, el('p', 'Keep this page open. Signing in on a new device takes a few minutes the first time.', 'note'), list],
+    note(text) {
+      const step = STEP_OF.find(([pattern]) => pattern.test(text))?.[1];
+      if (step === undefined || step === current) return;
+      // A step that never ran was not needed: the account was already on Starknet.
+      for (let index = current + 1; index < step; index++) skipped.add(index);
+      current = step;
+      since = Date.now();
+      render();
+    },
+    stop() {
+      clearInterval(timer);
+      document.title = 'Kamui';
+    },
+  };
+}
+
 export async function finishLogin() {
   // Take the token out of the address bar, and the recovery file out of storage, before
   // anything can fail.
@@ -253,50 +328,60 @@ export async function finishLogin() {
   if (!response) throw new Error('No sign-in answer was found.');
   if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
 
-  show(el('h2', 'Signing in'), el('p', 'Keep this page open. A new device proves in this browser and may take several minutes.', 'note'));
-  status('Looking up your account…');
-  const chainId = await provider.getChainId();
-  let pepper: Pepper;
-  if (fromFile) {
-    // The sign-in was started with a recovery file. The lookup service is not asked, and is
-    // not fallen back to: if the file is gone or is someone else's, the sign-in stops.
-    if (!file) throw new Error('The recovery file you chose is no longer here. Please start again.');
-    try {
-      pepper = pepperFromFile(file, response.claims, chainId, config.classHash);
-    } catch {
-      throw new Error('This recovery file does not belong to the account you signed in with. Nothing was changed. Start again with the right file, or without one.');
-    }
-  } else {
-    pepper = await fetchPepper({ serviceUrl: config.pepperUrl, idToken: response.idToken, attempt, device });
-  }
-
-  status('Adding this device to your account. This is the slow step…');
-  const proving = new AbortController();
-  const cancel = button('Cancel proving', () => proving.abort());
-  view.append(cancel);
-  // Leaving the page now would lose minutes of proving, or a submission in flight.
-  const unguard = guardLeaving();
+  const progress = signInProgress();
+  show(...progress.nodes);
+  // Every status text goes to the line under the page and to the step list above it.
+  const tell = (text: string) => {
+    status(text);
+    progress.note(text);
+  };
   let login: Awaited<ReturnType<typeof completeLogin>>;
+  let pepper: Pepper;
+  const chainId = await provider.getChainId();
   try {
-    login = await completeLogin({
-    provider,
-    backend: browserRecoverBackend({
-      apiUrl: config.apiUrl, provider, classHash: config.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
-      assertSupported: assertProvingAvailable,
-      onStatus: status,
-      onSubmitting: () => cancel.remove(), // A broadcast cannot be cancelled by closing a Worker.
-      prove: browserProver({ chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: config.proverExecutor, registry: config.jwkRegistry, onStatus: status, signal: proving.signal }),
-    }),
-    chainId,
-    classHash: config.classHash,
-    idToken: response.idToken,
-    attempt,
-    device,
-    pepper,
-    });
+    tell('Looking up your account…');
+    if (fromFile) {
+      // The sign-in was started with a recovery file. The lookup service is not asked, and is
+      // not fallen back to: if the file is gone or is someone else's, the sign-in stops.
+      if (!file) throw new Error('The recovery file you chose is no longer here. Please start again.');
+      try {
+        pepper = pepperFromFile(file, response.claims, chainId, config.classHash);
+      } catch {
+        throw new Error('This recovery file does not belong to the account you signed in with. Nothing was changed. Start again with the right file, or without one.');
+      }
+    } else {
+      pepper = await fetchPepper({ serviceUrl: config.pepperUrl, idToken: response.idToken, attempt, device });
+    }
+
+    tell('Checking your account on Starknet…');
+    const proving = new AbortController();
+    const cancel = button('Cancel proving', () => proving.abort());
+    view.append(cancel);
+    // Leaving the page now would lose minutes of proving, or a submission in flight.
+    const unguard = guardLeaving();
+    try {
+      login = await completeLogin({
+        provider,
+        backend: browserRecoverBackend({
+          apiUrl: config.apiUrl, provider, classHash: config.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
+          assertSupported: assertProvingAvailable,
+          onStatus: tell,
+          onSubmitting: () => cancel.remove(), // A broadcast cannot be cancelled by closing a Worker.
+          prove: browserProver({ chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: config.proverExecutor, registry: config.jwkRegistry, onStatus: tell, signal: proving.signal }),
+        }),
+        chainId,
+        classHash: config.classHash,
+        idToken: response.idToken,
+        attempt,
+        device,
+        pepper,
+      });
+    } finally {
+      unguard();
+      cancel.remove();
+    }
   } finally {
-    unguard();
-    cancel.remove();
+    progress.stop();
   }
 
   await saveLogin(storedStarkOwner(device), {
