@@ -18,7 +18,7 @@ const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d1
 const APP_KEY = 'kamui_app_test_0123456789abcdef';
 
 function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { perClient: number; global: number }>> = {}) {
-  const seen = { rpc: 0, issuer: 0, sent: 0, estimateFails: false };
+  const seen = { rpc: 0, issuer: 0, sent: 0, estimateFails: false, sendFails: undefined as Error | undefined };
   const provider: any = {
     getClassHashAt: async () => (seen.rpc++, CLASS),
     callContract: async () => (seen.rpc++, ['0x0']),
@@ -30,7 +30,7 @@ function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { pe
       if (seen.estimateFails) throw new RpcError({ code: 41, message: 'x', data: 'Kamui: invalid owner signature' } as any, 'starknet_estimateFee', {});
       return { overall_fee: 1000n, resourceBounds: {} };
     },
-    execute: async () => (seen.sent++, { transaction_hash: '0xabc' }),
+    execute: async () => { if (seen.sendFails) throw seen.sendFails; return (seen.sent++, { transaction_hash: '0xabc' }); },
   };
   const limiter = new MemoryLimiter();
   const ctx: any = {
@@ -180,6 +180,21 @@ describe('answers', () => {
       expect((await get('/recover')).status).toBe(405);
       expect((await post('/health/api', {})).status).toBe(405);
       expect(await (await get('/health/api')).json()).toMatchObject({ ok: true, chain: 'SN_SEPOLIA', sponsor: true });
+    });
+  });
+
+  test('a relayer nonce the gateway refused is 503 RELAYER_BUSY with retry-after 1; other 503s keep 60', async () => {
+    const { post, seen } = app();
+    await quietly(async () => {
+      seen.sendFails = new RpcError({ code: 52, message: 'nonce' } as any, 'starknet_addInvokeTransaction', {});
+      const busy = await post('/sponsor', BODIES['/sponsor']);
+      expect([busy.status, (await busy.json()).error, busy.headers.get('retry-after')]).toEqual([503, 'RELAYER_BUSY', '1']);
+      seen.sendFails = new RpcError({ code: 54, message: 'balance' } as any, 'starknet_addInvokeTransaction', {});
+      const unfunded = await post('/sponsor', BODIES['/sponsor']);
+      expect([unfunded.status, (await unfunded.json()).error, unfunded.headers.get('retry-after')]).toEqual([503, 'RELAYER_UNFUNDED', '60']);
+      seen.sendFails = new RpcError({ code: 63, message: 'unexpected' } as any, 'starknet_addInvokeTransaction', {});
+      const node = await post('/sponsor', BODIES['/sponsor']);
+      expect([node.status, (await node.json()).error, node.headers.get('retry-after')]).toEqual([502, 'RPC_ERROR', null]);
     });
   });
 

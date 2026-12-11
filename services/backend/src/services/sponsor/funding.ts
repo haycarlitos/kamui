@@ -67,6 +67,13 @@ export interface FundingController {
   /** Whether any sponsor budget (anonymous or app) is configured with a non-zero limit. */
   hasSponsorEnabled?(): boolean;
   debit(request: FundingDebit): Promise<void>;
+  /**
+   * Forgets the debit of an attempt whose transaction the gateway refused at admission (the
+   * relayer's nonce was not the next one), so nothing of it entered the pool and the attempt
+   * cost nothing. Only for that refusal: never after a timeout, a lost answer, a duplicate or
+   * any answer that may conceal an accepted transaction. Needs the `id` the debit was made with.
+   */
+  release?(request: Pick<FundingDebit, 'kind' | 'id'>): Promise<void>;
   /** The latest recorded attempt of a guardian relay step, or null. */
   lastGuardianRelayAttempt?(base: string): Promise<GuardianRelayAttempt | null>;
   /** Debits `request` and records `attempt` in one transaction; refuses an attempt that is not the next one of its step. */
@@ -190,6 +197,14 @@ const relayBase = (base: string): string => {
   return 'guardian:' + BigInt(base).toString(16);
 };
 
+/** The ledger row of a debit made with an id: a wallet nonce, a sponsor attempt, or a transaction hash. */
+const storedDebitId = (kind: FundingKind, id: string): string => (kind === 'wallet' ? 'wallet:' : kind === 'sponsor' ? 'attempt:' : 'tx:') + BigInt(id).toString(16);
+const releasable = (request: Pick<FundingDebit, 'kind' | 'id'>): string => {
+  if (request.kind !== 'sponsor' && request.kind !== 'wallet') throw new Error('FUNDING_RELEASE_INVALID');
+  if (!request.id || !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
+  return storedDebitId(request.kind, request.id);
+};
+
 function assertWithinFeeCeiling(kind: FundingKind, scope: 'global' | 'operation' | 'app', maxFee: bigint, maxFeePerTx: bigint): void {
   if (maxFee > maxFeePerTx) {
     // Fee figures and the limit's scope only (no account, app key or request), so a policy can be sized.
@@ -253,12 +268,21 @@ export class PostgresFunding implements FundingController {
     const account = '0x' + BigInt(request.account).toString(16);
     const app = request.kind === 'sponsor' ? digest(request.appKey!) : null;
     if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
-    const id = request.id ? (request.kind === 'wallet' ? 'wallet:' : 'tx:') + BigInt(request.id).toString(16) : 'attempt:' + randomUUID();
+    const id = request.id ? storedDebitId(request.kind, request.id) : 'attempt:' + randomUUID();
     const now = this.now();
     if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
     await this.sql.begin(async tx => {
       await accountingLock(tx);
       await this.debitWithin(tx, request, id, account, app, now);
+    });
+  }
+
+  async release(request: Pick<FundingDebit, 'kind' | 'id'>): Promise<void> {
+    const id = releasable(request);
+    await this.sql.begin(async tx => {
+      await accountingLock(tx);
+      await tx`DELETE FROM funding_debits WHERE id = ${id} AND kind = ${request.kind} AND external = false
+        AND NOT EXISTS (SELECT 1 FROM guardian_relay_attempts WHERE debit_id = ${id})`;
     });
   }
 
@@ -391,10 +415,18 @@ export class MemoryFunding implements FundingController {
     const account = '0x' + BigInt(request.account).toString(16);
     const app = request.kind === 'sponsor' ? (request.appKey ? digest(request.appKey) : 'anonymous') : null;
     if (request.id && !/^0x[0-9a-fA-F]{1,64}$/.test(request.id)) throw new Error('FUNDING_DEBIT_ID_INVALID');
-    const id = request.id ? (request.kind === 'wallet' ? 'wallet:' : 'tx:') + BigInt(request.id).toString(16) : 'attempt:' + randomUUID();
+    const id = request.id ? storedDebitId(request.kind, request.id) : 'attempt:' + randomUUID();
     const now = this.now();
     if (!Number.isSafeInteger(now) || now < 0) throw new Error('FUNDING_CLOCK_INVALID');
     this.debitSync(request, id, account, app, now);
+  }
+
+  async release(request: Pick<FundingDebit, 'kind' | 'id'>): Promise<void> {
+    const id = releasable(request);
+    const index = this.debits.findIndex(d => d.id === id && d.kind === request.kind && !d.external);
+    if (index < 0) return;
+    this.debits.splice(index, 1);
+    this.debitIds.delete(id);
   }
 
   async lastGuardianRelayAttempt(base: string): Promise<GuardianRelayAttempt | null> {

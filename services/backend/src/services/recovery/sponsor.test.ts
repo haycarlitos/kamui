@@ -10,7 +10,8 @@ import {
   type FundingLimit,
   type FundingPolicy,
 } from '../sponsor/funding';
-import { MAX_SPONSORED_CALLDATA, maxFee, requireSignedFeeBounds, parseSponsorRequest, sponsorOutsideExecution, type SponsorContext } from './sponsor';
+import { setLogSink } from '../../log';
+import { MAX_SPONSORED_CALLDATA, maxFee, relayerRefusal, requireSignedFeeBounds, revertReason, parseSponsorRequest, sponsorOutsideExecution, type SponsorContext } from './sponsor';
 import { RELAYER_NONCE_MEMORY_MS, forgetRelayerNonce, nextRelayerNonce, relayerSendOutcome } from './transaction';
 
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
@@ -28,6 +29,14 @@ const code = (work: () => unknown) => {
 };
 const status = (p: Promise<unknown>) => p.then(() => 'ok', (e: HttpError) => `${e.status} ${e.message}`);
 const reverted = () => new RpcError({ code: 41, message: 'Transaction execution error', data: { execution_error: 'Kamui: invalid owner signature' } } as any, 'starknet_estimateFee', {});
+/** The gateway's answers to a send, by Starknet JSON-RPC error code. */
+const rpc = (code: number, data?: unknown) => new RpcError({ code, message: 'gateway', ...(data === undefined ? {} : { data }) } as any, 'starknet_addInvokeTransaction', {});
+const NONCE_REFUSED = 52, INSUFFICIENT_RESOURCES = 53, UNFUNDED = 54, VALIDATION_FAILED = 55, DUPLICATE = 59, UNEXPECTED = 63;
+async function logged<T>(work: () => Promise<T>): Promise<{ result: T; lines: string[] }> {
+  const lines: string[] = [];
+  const previous = setLogSink((line) => lines.push(line));
+  try { return { result: await work(), lines }; } finally { setLogSink(previous); }
+}
 
 const limit = (over: Partial<FundingLimit> = {}): FundingLimit => {
   const txPerPeriod = over.txPerPeriod ?? 1000;
@@ -310,4 +319,96 @@ test('durable local sponsorship refuses partial/malformed bounds before debit or
     expect(debits).toBe(0);
     expect(sent).toHaveLength(0);
   }
+});
+
+describe('the relayer\'s failures keep their causes apart', () => {
+  test('a contract reason is kept for every prefix the contracts use, nothing else of the node\'s text is', () => {
+    for (const reason of ['Kamui: invalid session', 'Kamui: now <= execute_after', 'Spending: over per-call limit', 'Owners: already an owner', 'Guardians: not ready', 'Ops: timelock not met', 'Session: zero key', 'Account: unauthorized']) {
+      const error = rpc(VALIDATION_FAILED, `Transaction validation error: 0xdead ('${reason}') at 0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193`);
+      expect(revertReason(error)).toBe(reason);
+    }
+    expect(revertReason(rpc(VALIDATION_FAILED, "Error in contract: 0x1 ('ERC20: insufficient balance')"))).toBe('the account refused the call');
+    expect(revertReason(rpc(VALIDATION_FAILED))).toBe('the account refused the call');
+  });
+
+  test('refusals, a busy relayer, an unfunded relayer and a node failure are told apart', async () => {
+    expect(relayerRefusal(rpc(VALIDATION_FAILED, "('Kamui: invalid session')"), 'sponsor')).toMatchObject({ decision: 'reverted', error: { status: 400, message: 'REVERTED: Kamui: invalid session' } });
+    expect(relayerRefusal(reverted(), 'sponsor')).toMatchObject({ decision: 'reverted', error: { status: 400, message: 'REVERTED: Kamui: invalid owner signature' } });
+    expect(relayerRefusal(rpc(NONCE_REFUSED), 'sponsor')).toMatchObject({ decision: 'relayer_busy', error: { status: 503, message: 'RELAYER_BUSY', retryAfterSeconds: 1 } });
+    const { result: unfunded, lines } = await logged(async () => [relayerRefusal(rpc(UNFUNDED), 'sponsor'), relayerRefusal(rpc(INSUFFICIENT_RESOURCES), 'wallet')]);
+    expect(unfunded.map((r) => `${r!.decision} ${r!.error.status} ${r!.error.message}`)).toEqual(['relayer_unfunded 503 RELAYER_UNFUNDED', 'relayer_unfunded 503 RELAYER_UNFUNDED']);
+    expect(lines.map((l) => JSON.parse(l))).toMatchObject([{ level: 'error', event: 'relayer_unfunded', kind: 'sponsor', rpc_code: 54 }, { level: 'error', event: 'relayer_unfunded', kind: 'wallet', rpc_code: 53 }]);
+    for (const node of [rpc(DUPLICATE), rpc(UNEXPECTED), rpc(29)]) expect(relayerRefusal(node, 'sponsor')).toBeNull();
+  });
+
+  test('at the estimate nothing is debited: a busy or unfunded relayer answers 503, a node failure stays an RPC error', async () => {
+    resetMetrics();
+    const { ctx, funding, sent, state } = context({ anonymous: { txPerPeriod: 3 } });
+    const estimate = ctx.relayer.estimateInvokeFee;
+    const failWith = (error: Error) => { (ctx.relayer as any).estimateInvokeFee = async () => { state.estimates += 1; throw error; }; };
+    failWith(rpc(NONCE_REFUSED));
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
+    failWith(rpc(UNFUNDED));
+    const { result, lines } = await logged(() => status(sponsorOutsideExecution(call(), null, ctx)));
+    expect(result).toBe('503 RELAYER_UNFUNDED');
+    expect(lines.some((l) => l.includes('"relayer_unfunded"'))).toBe(true);
+    failWith(rpc(UNEXPECTED));
+    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toBeInstanceOf(RpcError);
+    (ctx.relayer as any).estimateInvokeFee = estimate;
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
+    expect(sent).toHaveLength(0);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_busy' })).toBe(1);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_unfunded' })).toBe(1);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'failed' })).toBe(1);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'reverted' })).toBe(0);
+  });
+
+  test('a relayer nonce the gateway refused releases the attempt\'s debit; nothing else after the debit is released', async () => {
+    resetMetrics();
+    const { ctx, funding, sent } = context({ anonymous: { txPerPeriod: 3 } });
+    const execute = ctx.relayer.execute;
+    const sendFails = (error: Error) => { (ctx.relayer as any).execute = async () => { throw error; }; };
+    sendFails(rpc(NONCE_REFUSED));
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_busy' })).toBe(1);
+    // The gateway refused the signature: nothing in the pool, but the refusal is a REVERTED and stays debited, as before.
+    sendFails(rpc(VALIDATION_FAILED, "('Kamui: invalid session')"));
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('400 REVERTED: Kamui: invalid session');
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
+    // A duplicate means the pool already holds it; an unexpected error may conceal acceptance: both stay debited and are the node's.
+    sendFails(rpc(DUPLICATE));
+    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toBeInstanceOf(RpcError);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(2);
+    sendFails(rpc(UNFUNDED));
+    const { result } = await logged(() => status(sponsorOutsideExecution(call(), null, ctx)));
+    expect(result).toBe('503 RELAYER_UNFUNDED');
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(3);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'reverted' })).toBe(1);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'failed' })).toBe(1);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_unfunded' })).toBe(1);
+    // The budget of 3 is spent by the three attempts that stayed debited, not by the released one.
+    (ctx.relayer as any).execute = execute;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('429 FUNDING_CAP');
+    expect(sent).toHaveLength(0);
+  });
+
+  test('a released attempt leaves room for the retry', async () => {
+    const { ctx, sent } = context({ anonymous: { txPerPeriod: 1 } });
+    const execute = ctx.relayer.execute;
+    (ctx.relayer as any).execute = async () => { throw rpc(NONCE_REFUSED); };
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
+    (ctx.relayer as any).execute = execute;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a funding controller without release keeps the attempt debited', async () => {
+    const { ctx } = context();
+    let debits = 0;
+    ctx.funding = { authorizeApp() {}, debit: async () => { debits++; } };
+    (ctx.relayer as any).execute = async () => { throw rpc(NONCE_REFUSED); };
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
+    expect(debits).toBe(1);
+  });
 });

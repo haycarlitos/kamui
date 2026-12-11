@@ -177,7 +177,8 @@ export function buildApp(deps: AppDeps) {
       const { status, error } = describeError(e);
       if (e instanceof RpcError) metrics.outboundFailures.inc({ target: 'rpc' });
       log(status >= 500 ? 'error' : 'info', 'request_failed', { route: path, status, error: errorCode(e) });
-      return json({ error }, status, status === 503 || status === 429 ? { 'retry-after': '60' } : {});
+      const retryAfter = e instanceof HttpError && e.retryAfterSeconds !== undefined ? e.retryAfterSeconds : 60;
+      return json({ error }, status, status === 503 || status === 429 ? { 'retry-after': String(retryAfter) } : {});
     }
   }
 
