@@ -201,7 +201,9 @@ describe('answers', () => {
   test('only our own codes reach the client; an RPC or unknown error does not echo its text', () => {
     const rpc = new RpcError({ code: 1, message: 'boom', data: 'calldata 0xdeadbeef' } as any, 'starknet_call', { secret: '0xdeadbeef' });
     expect(describeError(rpc)).toEqual({ status: 502, error: 'RPC_ERROR' });
-    expect(describeError(new Error('WRONG_ACCOUNT'))).toEqual({ status: 400, error: 'WRONG_ACCOUNT' });
+    // One of our names on a plain Error is a broken invariant: the client is told the name, and that it was not its fault.
+    expect(describeError(new Error('FUNDING_DEBIT_INVALID'))).toEqual({ status: 500, error: 'FUNDING_DEBIT_INVALID' });
+    expect(describeError(new HttpError(400, 'WRONG_ACCOUNT'))).toEqual({ status: 400, error: 'WRONG_ACCOUNT' });
     expect(describeError(new SyntaxError('Unexpected token eyJhbGciOi'))).toEqual({ status: 500, error: 'INTERNAL' });
     expect(describeError(new Error('The operation timed out'))).toEqual({ status: 502, error: 'UPSTREAM_UNAVAILABLE' });
   });
