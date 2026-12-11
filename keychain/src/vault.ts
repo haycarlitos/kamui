@@ -12,6 +12,7 @@
 // is at the issuer, and sessions the registry has not recorded yet.
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
 import type { StoredOwner } from './owner';
+import { restoreRecovery, storedRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
 
 const DATABASE = 'kamui-keychain';
 const STORE = 'vault';
@@ -28,14 +29,6 @@ export type AccountRecord = {
   /** Built at login, when the token's claims were at hand. Holds no user id. */
   pepperFile?: PepperFile;
 };
-
-/** A guardian recovery this device started onto a fresh key of its own, until it completes or is given up. */
-/**
- * A guardian recovery this device started. `expiresAt` and `recoveryNonce` are what the guardians'
- * approvals were bound to, and `transactionHash` is the relay's answer if one came: together they
- * tell when the initiation can no longer land. Records saved before they existed lack them.
- */
-export type PendingGuardianRecoveryRecord = { account: string; chainId: string; classHash: string; device: KeyPair; readyAt: number; expiresAt?: number; recoveryNonce?: number; transactionHash?: string };
 
 /**
  * A passkey added to an account from this device, so a second registration for that account can
@@ -91,13 +84,13 @@ async function unseal<T>(sealed: Sealed | undefined): Promise<T | null> {
   return JSON.parse(new TextDecoder().decode(bytes)) as T;
 }
 
-/** A key waiting for its login to finish. It replaces any earlier pending key. */
 export async function savePendingGuardianRecovery(record: PendingGuardianRecoveryRecord): Promise<void> {
-  await put('pending-guardian-recovery', await seal(record));
+  await put('pending-guardian-recovery', await seal(storedRecovery(record)));
 }
 
 export async function loadPendingGuardianRecovery(): Promise<PendingGuardianRecoveryRecord | null> {
-  return unseal<PendingGuardianRecoveryRecord>(await get<Sealed>('pending-guardian-recovery'));
+  const record = await unseal<StoredGuardianRecovery>(await get<Sealed>('pending-guardian-recovery'));
+  return record && restoreRecovery(record);
 }
 
 export async function clearPendingGuardianRecovery(): Promise<void> {
@@ -170,17 +163,71 @@ export async function takePendingPepperFile(): Promise<PepperFile | null> {
   return file;
 }
 
-/**
- * Sessions approved on this device that the registry has not recorded yet, because it could
- * not be reached. They are shown from here and sent again on the next visit.
- */
-export async function loadUnrecordedSessions(): Promise<RegistrySession[]> {
-  return (await unseal<RegistrySession[]>(await get<Sealed>('unrecorded-sessions'))) ?? [];
+const SESSION_QUEUE = 'unrecorded-sessions';
+
+export type SessionUpload = {
+  revision: string;
+  session: RegistrySession;
+  phase: 'queued' | 'uploading' | 'retryable';
+};
+
+function queued(session: RegistrySession): SessionUpload {
+  return { revision: crypto.getRandomValues(new Uint32Array(4)).join('-'), session, phase: 'queued' };
 }
 
-export async function saveUnrecordedSessions(sessions: RegistrySession[]): Promise<void> {
-  if (sessions.length) await put('unrecorded-sessions', await seal(sessions));
-  else await remove('unrecorded-sessions');
+// Browsers without Web Locks can still reconcile and forget sessions, but can
+// serialize queue edits only within this tab.
+let localEdits = Promise.resolve();
+async function withQueueLock<T>(work: () => Promise<T>): Promise<T> {
+  if (navigator.locks) return navigator.locks.request(SESSION_QUEUE, work);
+  const next = localEdits.then(work);
+  localEdits = next.then(() => {}, () => {});
+  return next;
+}
+
+// Sealing is asynchronous and cannot run inside a live IndexedDB transaction. Serialize
+// the whole read/modify/write across tabs, never holding this lock over a registry call.
+async function updateUploads<T>(edit: (entries: SessionUpload[]) => T): Promise<T> {
+  return withQueueLock(async () => {
+    const saved = await unseal<(RegistrySession | SessionUpload)[]>(await get<Sealed>(SESSION_QUEUE)) ?? [];
+    // Give pre-queue records stable revisions before any caller takes a snapshot.
+    const entries = saved.map((item) => 'revision' in item ? item : queued(item));
+    const before = JSON.stringify(saved);
+    const result = edit(entries);
+    if (JSON.stringify(entries) !== before) {
+      if (entries.length) await put(SESSION_QUEUE, await seal(entries));
+      else await remove(SESSION_QUEUE);
+    }
+    return result;
+  });
+}
+
+export const pendingUploads = () => updateUploads((entries) => entries);
+
+export function queueSession(session: RegistrySession): Promise<SessionUpload> {
+  return updateUploads((entries) => {
+    const next = queued(session);
+    const index = entries.findIndex((entry) => BigInt(entry.session.publicKey) === BigInt(session.publicKey));
+    if (index < 0) entries.push(next);
+    else entries[index] = next;
+    return next;
+  });
+}
+
+// An abandoned 'uploading' revision can start again once its tab releases the upload
+// lock. A renewal always has a new revision, even if its contents are identical.
+export function transitionUpload(revision: string, event: 'start' | 'failed' | 'registered' | 'expired' | 'revoked'): Promise<boolean> {
+  return updateUploads((entries) => {
+    const index = entries.findIndex((entry) => entry.revision === revision);
+    if (index < 0) return false;
+    const entry = entries[index]!;
+    if (event === 'start') entry.phase = 'uploading';
+    else if (event === 'revoked') entries.splice(index, 1);
+    else if (entry.phase !== 'uploading') return false;
+    else if (event === 'failed') entry.phase = 'retryable';
+    else entries.splice(index, 1);
+    return true;
+  });
 }
 
 /**
@@ -206,6 +253,6 @@ export async function forget(): Promise<void> {
   await remove('pending-device');
   await remove('pending-guardian-recovery');
   await remove('pending-pepper-file');
-  await remove('unrecorded-sessions');
+  await withQueueLock(() => remove(SESSION_QUEUE));
   await remove('guardian-candidates');
 }
