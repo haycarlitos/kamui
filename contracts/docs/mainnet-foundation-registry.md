@@ -504,6 +504,22 @@ Rehearsed on 10 December 2026 against the re-run registry `0x4a5464ae…a4e`, wi
 
 After the cancel, `pending_key_writer()` returned `(0, 0)`. This confirms on chain what [Re-baseline the watcher after each step](#re-baseline-the-watcher-after-each-step) relies on: a planned event fails the job exactly like an unplanned one, the boundary does not move while an alert is open, and a hand-written version 3 file at the step's block clears it. It also shows a revoker that is not governance cancelling a proposed key writer. Not covered: the Cloud Run job, the GCS mount, the webhook and the log-match alert policies (run locally, no webhook).
 
+### Third run: the no-overwrite registry becomes the hosted Sepolia registry (11 December 2026)
+
+After the no-overwrite `set_key` change (decision 7), B0 to D were run once more, and this time the result was kept: the rehearsal registry is now the hosted Sepolia registry. `component.cairo`'s `sepolia` constant, `governance.ts`'s `PINNED_SEPOLIA_REGISTRY` and `deployments.env` point at it, which also closes finding 11 for Sepolia. The planner's `SEPOLIA_REGISTRY` keeps the previous hosted registry `0x4bc2b2af…9808`, so a stale Sepolia build is still refused. Same KMS admin and stand-ins as above. The dev wallet was a separate Sepolia account (`0x2d7b50de…dd30`), not the governance stand-in: the planner refuses C2 when the two are the same (`HANDOFF_INVALID`).
+
+| | Value |
+|---|---|
+| JwkRegistry | `0x7cb870e570a286ecea871866723ad148693273c1227cacff1cc213415e2e8a2` (= `SEPOLIA_REHEARSAL_PINS.registry`), class `0x265e85231091ca3f339a5b6a2257b867f145f6768739a3e2881f969b34d558`, deployed at block **19487744** |
+| KamuiAccount | `0x617c76d33e18b19a99a49333a9af850dddd6e790cddaf83ec20d11840b3a2a8`, built with `--no-default-features --features sepolia` (no source edit, unlike finding 13) |
+| Transactions | B0 `0x80f47e6a…7f83`; B `0x0051743d…63de`; C1 `0x742cfeac…83d5` (block 19495349); C2 `0x1d1ccede…118c` (block 19495420); D `0x45e51d12…1522` (block 19495452) |
+| Fees (STRK) | B0 22.90, B 0.082, A2 1 STRK sent, C1 0.980 (max 3.235), C2 0.435 (max 1.435), D 87.28 |
+| `__validate__` | C1 48,940,409 L2 gas validated against 30,494,707 skip-validate; C2 21,703,033 against 3,248,388: about 18.45M, as before |
+
+The checks after B (only the admin holds roles; `is_initialized`, revocation counters and every `pending_*` at zero), after C1 (initialized, audience whitelisted, both current Google kids stored) and after C2 (the admin holds only `KEY_WRITER_ROLE`) passed, and the planner accepted D only after C2. The signing key is the one in GCP project `kamui-offchain` (location `europe`) that the pins name; the newer key of the same name in `kamui-offchain-sepolia` does not match `SEPOLIA_REHEARSAL_PINS.publicKey` and cannot sign for this admin. On Sepolia, with Adrien's explicit go, the C2 confirmation phrases were typed by a guard script that only answers a `SIGN SN_SEPOLIA …` prompt. Mainnet phrases stay typed by a person.
+
+**Google key rotation on hosted Sepolia changes with this registry.** Hosted Sepolia runs no rotator (`ROTATOR_URL` is empty in kamui-offchain's `modules/kamui/env.tf`), and only the KMS admin holds `KEY_WRITER_ROLE`. A new Google kid therefore needs either a KMS-signed `set_key` from the KMS admin, or a second key writer onboarded as in [Onboarding the rotator](#onboarding-the-rotator-after-c2): the governance stand-in calls `propose_key_writer(<account>)`, then `grant_key_writer()` 48 hours later. The `OWNER_ADDRESS` signer of `jwk-rotator.ts`'s non-`SN_MAIN` path writes keys only once it holds the role. Until one of these is done, recovery works only for the two kids C1 stored, and fails once Google signs with a newer kid. Start the 48-hour onboarding right after the cut-over.
+
 ### Findings, and what changed
 
 1. **Nothing could be rehearsed on Sepolia.** The planner, `prepare`, the decoded review and the JWKS issuer check were `SN_MAIN` only. *Fixed:* `--network sepolia` on the planner and on `operator.ts prepare`, with every mainnet check active for the pinned rehearsal key, account, registry and audience (`networks.ts`, `rehearsal.test.ts`). Any other Sepolia key keeps the old behaviour.
