@@ -46,11 +46,12 @@ test('the relayer nonce is read before the debit: a failed read debits nothing a
   (ctx.relayer as any).getNonce=async()=>'0x5';
   expect(await sponsorWalletManagement(body,ctx)).toEqual({transaction_hash:'0xabc'});
   expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);expect(sentDetails.nonce).toBe(5n);
-  // A signed window that closes during the nonce read is refused before the debit.
-  const late={ctx:{...ctx,now:()=>now+601},seen};
-  (late.ctx.relayer as any).getNonce=async()=>'0x6';
-  await expect(sponsorWalletManagement(signed(undefined,'0xa'),late.ctx)).rejects.toThrow(/WALLET_WINDOW|EXPIRED|WINDOW/);
-  expect(seen.debits).toBe(1);
+  // A signed window that closes during the nonce read is refused by the recheck after the read, before the debit.
+  let clock=now;
+  const late={...ctx,now:()=>clock};
+  (late.relayer as any).getNonce=async()=>{clock=now+601;return '0x6';};
+  await expect(sponsorWalletManagement(signed(undefined,'0xa'),late)).rejects.toThrow('WALLET_OUTSIDE_WINDOW');
+  expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);
   forgetRelayerNonce(ctx.relayer);
 });
 

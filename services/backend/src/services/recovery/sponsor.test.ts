@@ -11,7 +11,7 @@ import {
   type FundingPolicy,
 } from '../sponsor/funding';
 import { MAX_SPONSORED_CALLDATA, maxFee, requireSignedFeeBounds, parseSponsorRequest, sponsorOutsideExecution, type SponsorContext } from './sponsor';
-import { RELAYER_NONCE_MEMORY_MS, forgetRelayerNonce, nextRelayerNonce } from './transaction';
+import { RELAYER_NONCE_MEMORY_MS, forgetRelayerNonce, nextRelayerNonce, relayerSendOutcome } from './transaction';
 
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const OTHER_ACCOUNT = '0x4ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
@@ -145,9 +145,9 @@ describe('preflight refusals are free; possible paid sends consume the budget', 
     (ctx.relayer as any).getNonce = async () => 20n;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
     expect(sent[3].details.nonce).toBe(20n);
-    // A send the gateway refused never entered the pool: its nonce (21) is handed back, while 20 stays in the pool.
+    // A send the gateway refused at validation never entered the pool: its nonce (21) is handed back, while 20 stays in the pool.
     const execute = ctx.relayer.execute;
-    (ctx.relayer as any).execute = async () => { throw reverted(); };
+    (ctx.relayer as any).execute = async () => { throw new RpcError({ code: 55, message: 'Account validation failed', data: 'Kamui: invalid owner signature' } as any, 'starknet_addInvokeTransaction', {}); };
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('400 REVERTED: Kamui: invalid owner signature');
     (ctx.relayer as any).execute = execute;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
@@ -199,6 +199,22 @@ describe('preflight refusals are free; possible paid sends consume the budget', 
     expect(await nextRelayerNonce(relayer, 2_000)).toBe(4n);
     expect(await nextRelayerNonce(relayer, 2_000 + RELAYER_NONCE_MEMORY_MS)).toBe(3n);
     expect(await nextRelayerNonce({} as Partial<Pick<Account, 'getNonce'>>, 0)).toBeUndefined();
+    // Under steady traffic the memory still expires: `at` is when it first got ahead of the chain, not the last reservation.
+    const busy = { getNonce: async () => 3n } as unknown as Pick<Account, 'getNonce'>;
+    const got: bigint[] = [];
+    for (let t = 0; t <= RELAYER_NONCE_MEMORY_MS; t += 1_000) got.push((await nextRelayerNonce(busy, t))!);
+    expect(got[0]).toBe(3n);
+    expect(got[1]).toBe(4n);
+    expect(got[RELAYER_NONCE_MEMORY_MS / 1_000]).toBe(3n);
+    forgetRelayerNonce(busy);
+  });
+
+  test('only a definite admission refusal hands a nonce back; a bad nonce drops the memory; anything else may be in the pool', () => {
+    const rpc = (code: number) => new RpcError({ code, message: 'x' } as any, 'starknet_addInvokeTransaction', {});
+    for (const code of [55, 53, 54, 58, 61, 64, 65]) expect(relayerSendOutcome(rpc(code))).toBe('rejected');
+    expect(relayerSendOutcome(rpc(52))).toBe('stale');
+    for (const code of [59, 63, 40, 41, 29]) expect(relayerSendOutcome(rpc(code))).toBe('unknown');
+    expect(relayerSendOutcome(new Error('socket hang up'))).toBe('unknown');
   });
 
   test('an uncertain local submission consumes budget and cannot be retried as free', async () => {

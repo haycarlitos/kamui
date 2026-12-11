@@ -46,8 +46,12 @@ export async function nextRelayerNonce(relayer: Partial<Pick<Account, 'getNonce'
   if (typeof relayer.getNonce !== 'function') return undefined;
   const chain = BigInt(await relayer.getNonce('pre_confirmed').catch(() => relayer.getNonce!()));
   const remembered = relayerNonces.get(relayer);
-  const next = remembered && now - remembered.at < RELAYER_NONCE_MEMORY_MS && remembered.next > chain ? remembered.next : chain;
-  relayerNonces.set(relayer, { next: next + 1n, at: now });
+  const ahead = remembered !== undefined && now - remembered.at < RELAYER_NONCE_MEMORY_MS && remembered.next > chain;
+  const next = ahead ? remembered.next : chain;
+  // `at` is when the memory first got ahead of the chain, not the last reservation: a gap that
+  // nothing fills (a reservation whose send never reached the pool) expires under steady traffic
+  // too, instead of every later send waiting behind it for as long as the sends keep coming.
+  relayerNonces.set(relayer, { next: next + 1n, at: ahead ? remembered.at : now });
   return next;
 }
 
@@ -70,12 +74,20 @@ export function settleRelayerNonce(relayer: object, nonce: bigint | undefined, o
   if (outcome === 'rejected' && remembered && remembered.next === nonce + 1n) relayerNonces.set(relayer, { next: nonce, at: remembered.at });
 }
 
-/** How a failed broadcast settles its nonce. A JSON-RPC error is the gateway's answer: the transaction was not admitted. Anything else (a network failure, a timeout) may hide an admitted one. */
+/**
+ * How a failed broadcast settles its nonce. Only the gateway's definite admission refusals
+ * (JSON-RPC spec, starknet_addInvokeTransaction) hand the nonce back: validation failed (55),
+ * not enough resources or balance to validate (53, 54), the sender is not an account (58), an
+ * unsupported version (61), a replacement or fee below the pool's minimum (64, 65). A bad nonce
+ * (52) means the memory is wrong. Everything else, DUPLICATE_TX (59) and UNEXPECTED_ERROR (63)
+ * included, as well as any failure that is not the gateway's answer, may come after admission and
+ * keeps the reservation: the same rule as "a thrown local RPC answer can conceal acceptance".
+ */
+const DEFINITE_REFUSALS = ['VALIDATION_FAILURE', 'INSUFFICIENT_RESOURCES_FOR_VALIDATE', 'INSUFFICIENT_ACCOUNT_BALANCE', 'NON_ACCOUNT', 'UNSUPPORTED_TX_VERSION', 'REPLACEMENT_TRANSACTION_UNDERPRICED', 'FEE_BELOW_MINIMUM'] as const;
 export function relayerSendOutcome(error: unknown): RelayerNonceOutcome {
   if (!(error instanceof RpcError)) return 'unknown';
   if (error.isType('INVALID_TRANSACTION_NONCE')) return 'stale';
-  if (error.isType('DUPLICATE_TX')) return 'unknown';
-  return 'rejected';
+  return DEFINITE_REFUSALS.some((type) => error.isType(type)) ? 'rejected' : 'unknown';
 }
 
 /** Run the steps between a reservation and its broadcast (debits, journal, checks); if one fails, nothing was sent and the nonce goes back. */
@@ -153,10 +165,13 @@ export async function journaledTransaction(
   return withRelayerLock(ctx.relayer, async () => {
     await ctx.assertPaidAvailable?.();
     const validated = await validatedRelayerDetails(ctx.relayer, call, details ?? {});
+    // Every read that can fail runs before the reservation or inside beforeRelayerSend, so a
+    // failure that sends nothing never leaves a reserved nonce behind.
+    const chainId = await ctx.provider.getChainId();
     // Reserved before the debit and the journal entry, so a failed read leaves nothing paid.
     const nonce = await nextRelayerNonce(ctx.relayer);
     const signed = await beforeRelayerSend(ctx.relayer, nonce, () => ctx.relayer.getSignedTransaction(call, { ...validated, ...(nonce === undefined ? {} : { nonce }) }));
-    const transaction_hash = signedTransactionHash(signed, await ctx.provider.getChainId());
+    const transaction_hash = signedTransactionHash(signed, chainId);
     await beforeRelayerSend(ctx.relayer, nonce, async () => {
       await ctx.assertPaidAvailable?.();
       if (ctx.funding && ctx.funding.durable !== false) await ctx.funding.debit({ kind: kind === 'recover' ? 'recovery' : 'deployment', account: result.address, maxFee: signedMaxFee(signed), id: transaction_hash });
