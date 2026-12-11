@@ -30,6 +30,7 @@ import { answer } from './request';
 import { recordSession, recordedOrigin } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { button, code, el, short, show, status, table } from './ui';
+import { explainProblem } from './explain';
 
 //
 // Session approval
@@ -100,8 +101,9 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   );
 
   if (problems.length) {
+    // The site gets the raw reason (it switches on it); the person reading gets a sentence.
     const list = el('ul');
-    for (const problem of problems) list.append(el('li', problem));
+    for (const problem of problems) list.append(el('li', explainProblem(problem)));
     const box = el('div', '', 'error');
     box.append(el('p', 'Kamui will not approve this request:'), list);
     nodes.push(box, button('Go back', () => answer(request, { ok: false, error: `refused by the keychain: ${problems[0]}` }), true));

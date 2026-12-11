@@ -388,7 +388,7 @@ test.describe('connection requests', () => {
     await signIn(page);
     // The request names APP as the place to answer, but comes from OTHER_SITE.
     await requestFrom(page, OTHER_SITE);
-    await expect(page.getByText('this request was not sent by the site it names')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This request was not sent by the site it names');
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     // Refused or not, the request does not linger in the address bar.
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
@@ -404,7 +404,7 @@ test.describe('connection requests', () => {
     );
     // Typed or pasted into the address bar: there is no referrer.
     await page.goto(url);
-    await expect(page.getByText('cannot tell which site sent this request')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('cannot tell which site sent this request');
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   });
@@ -438,7 +438,7 @@ test.describe('connection requests', () => {
     await requestFrom(page, APP);
     world.sponsorError = 'SPONSOR_CAP';
     await page.getByRole('button', { name: 'Approve' }).click();
-    await expect(page.getByText('sponsor: SPONSOR_CAP')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
     await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
   });
@@ -578,7 +578,7 @@ test.describe('transaction requests', () => {
     const world = await setup(context);
     await signIn(page);
     await transactionFrom(page, OTHER_SITE);
-    await expect(page.getByText('this request was not sent by the site it names')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This request was not sent by the site it names');
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     expect(page.url()).toBe(`${KEYCHAIN}/execute`);
     expect(world.sponsorRequests).toHaveLength(0);
@@ -770,7 +770,7 @@ test.describe('sessions', () => {
     await connectAndReturn(page);
     world.sponsorError = 'SPONSOR_CAP';
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
-    await expect(page.getByText('sponsor: SPONSOR_CAP')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
     await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toBeEnabled();
     expect(world.sessions.size).toBe(1);
     expect(world.registry.size).toBe(1);
@@ -1056,7 +1056,7 @@ test.describe('sessions', () => {
 
     const store = await renewalFrom(page, OTHER_SITE, SESSION_KEY);
     await expect(page.getByRole('heading', { name: 'Session renewal' })).toBeVisible();
-    await expect(page.getByText(`this session key already belongs to a session approved for ${APP}`)).toBeVisible();
+    await expect(page.getByText(`This session was first approved for ${APP}, so only that site may renew it.`)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Go back' }).click();
     await page.waitForURL(`${OTHER_SITE}/**`);
@@ -1309,7 +1309,8 @@ test.describe('signing in with Apple', () => {
     world.appleError = 'user_cancelled_authorize';
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByText('login: apple answered user_cancelled_authorize')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign-in cancelled' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('You cancelled the sign-in at Apple');
     expect(world.recoverRequests).toHaveLength(0);
     expect(page.url()).toBe(`${KEYCHAIN}/`);
   });
@@ -1480,7 +1481,7 @@ test.describe('message requests', () => {
     const world = await setup(context);
     await signIn(page);
     await messageFrom(page, OTHER_SITE);
-    await expect(page.getByText('this request was not sent by the site it names')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This request was not sent by the site it names');
     await expect(page.getByRole('button', { name: 'Sign', exact: true })).toHaveCount(0);
     expect(page.url()).toBe(`${KEYCHAIN}/sign`);
     expect(world.signatureChecks).toHaveLength(0);

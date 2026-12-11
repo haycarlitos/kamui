@@ -104,7 +104,7 @@ test.describe('reviewed presets', () => {
     const store = await requestFrom(page, OTHER_SITE, { preset: 'example-game' });
 
     await expect(page.getByText('Kamui will not approve this request:')).toBeVisible();
-    await expect(page.getByText(`the preset "example-game" is not for ${OTHER_SITE}`)).toBeVisible();
+    await expect(page.getByText(`The reviewed description "example-game" the site asked for was not made for ${OTHER_SITE}`)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Go back' }).click();
     const answer = await answerAt(page, OTHER_SITE, store);
@@ -116,7 +116,7 @@ test.describe('reviewed presets', () => {
     await setup(context);
     await signIn(page);
     await requestFrom(page, APP, { preset: 'nope' });
-    await expect(page.getByText('the keychain has no preset named "nope"')).toBeVisible();
+    await expect(page.getByText('The site asked for a description reviewed by Kamui ("nope") that this site does not have')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   });
 

@@ -1,5 +1,8 @@
 // Small DOM helpers. Everything a site or a token supplies is written with textContent, never as HTML.
 import { statusLine, view } from './context';
+import { explain, short } from './explain';
+
+export { short };
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -13,6 +16,24 @@ export function show(...nodes: Node[]) {
 }
 
 export const status = (text: string) => (statusLine.textContent = text);
+
+/**
+ * An error as the page shows it: what happened and what to do next (explain.ts), with the text
+ * the error carried under a collapsed "Details" for support. Announced to screen readers.
+ */
+export function errorNode(error: unknown): HTMLElement {
+  const explained = explain(error);
+  const box = el('div', '', 'error');
+  box.setAttribute('role', 'alert');
+  box.append(el('p', explained.title));
+  if (explained.detail) box.append(el('p', explained.detail, 'note'));
+  if (explained.raw && explained.raw !== explained.title) {
+    const details = el('details');
+    details.append(el('summary', 'Details'), el('code', explained.raw));
+    box.append(details);
+  }
+  return box;
+}
 
 /**
  * A button that disables every button on the page while its action runs. An action normally
@@ -33,7 +54,7 @@ export function button(label: string, onClick: () => void | false | Promise<void
       if ((await onClick()) === false) handedBack = true;
     } catch (error) {
       status('');
-      view.append(el('p', (error as Error).message, 'error'));
+      view.append(errorNode(error));
       handedBack = true;
     } finally {
       delete node.dataset.running;
@@ -91,6 +112,11 @@ export function table(headers: string[], rows: (string | Node)[][]): HTMLTableEl
   return node;
 }
 
-export const short = (felt: string) => (felt.length > 20 ? `${felt.slice(0, 10)}…${felt.slice(-6)}` : felt);
 export const code = (text: string) => el('code', text);
+/** An address or key as the pages show it: short, with the full value as its title. */
+export function addressCode(felt: string): HTMLElement {
+  const node = code(short(felt));
+  node.title = felt;
+  return node;
+}
 export const sameFelt = (a: string, b: string) => BigInt(a) === BigInt(b);

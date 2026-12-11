@@ -27,7 +27,8 @@ import { signingFor } from './owner';
 import { REQUEST, answer, pendingRequest, type Pending } from './request';
 import { showApproval, showMessage, showTransaction } from './approval';
 import { showHome } from './home';
-import { button, el, show, status } from './ui';
+import { button, el, errorNode, show, status } from './ui';
+import { explain } from './explain';
 
 //
 // Routing
@@ -76,9 +77,14 @@ async function main() {
   await resume();
 }
 
+/**
+ * The page when a request could not be read or a sign-in did not finish. A cancellation is not
+ * a failure: the heading says so, and the sentence under it says what to do next.
+ */
 function fail(error: unknown) {
   status('');
-  const nodes: Node[] = [el('h2', 'Something went wrong'), el('p', (error as Error).message, 'error')];
+  const explained = explain(error);
+  const nodes: Node[] = [el('h2', explained.cancelled ? 'Sign-in cancelled' : 'Something went wrong'), errorNode(error)];
   const pending = pendingRequest();
   if (pending) nodes.push(button('Go back to the site', () => answer(pending.request, { ok: false, error: 'the keychain could not complete the request' }), true));
   nodes.push(button('Start again', () => location.assign('/')));
