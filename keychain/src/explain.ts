@@ -104,8 +104,8 @@ const CODES: Record<string, string> = {
   UNKNOWN_ISSUER: 'This sign-in came from a service Kamui does not accept here. Sign in with the buttons on this page.',
   WRONG_AUDIENCE: 'This sign-in was made for another site. Sign in with the buttons on this page.',
   BAD_JWT: `Kamui could not read your sign-in. ${TRY_LATER}`,
-  UNKNOWN_KID: `Kamui could not check your sign-in with Google or Apple. ${TRY_LATER}`,
-  JWKS_UNAVAILABLE: `Kamui could not reach Google or Apple to check your sign-in. ${TRY_LATER}`,
+  UNKNOWN_KID: `Kamui could not check the sign-in your sign-in service answered with. ${TRY_LATER}`,
+  JWKS_UNAVAILABLE: `Kamui could not reach your sign-in service to check your sign-in. ${TRY_LATER}`,
   ORIGIN_NOT_ALLOWED: 'This site is not allowed to use Kamui\'s sign-in service.',
   // Guardian recovery, relayed by Kamui.
   GUARDIAN_REFUSED: 'Your account refused this recovery step, so nothing was sent. The usual reasons: a recovery was started less than 12 hours ago, the waiting period is not over yet, or the account changed since the guardians approved.',

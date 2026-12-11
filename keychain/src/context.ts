@@ -18,6 +18,9 @@ type Config = {
 export const view = document.getElementById('view')!;
 export const statusLine = document.getElementById('status')!;
 export const config = (await (await fetch('/config.json')).json()) as Config;
+
+/** The sign-in services this site offers, for sentences that name them: "Google" or "Google or Apple". */
+export const signInServices = () => (config.appleClientId ? 'Google or Apple' : 'Google');
 /**
  * The reviewed presets (presets/README.md). A registry that fails the SDK's rules is treated as
  * empty: every request that names a preset is then refused as unknown, which is visible, while

@@ -23,7 +23,7 @@ import {
 } from '../../sdk/src';
 import type { Call } from 'starknet';
 import { forget, loadGuardianCandidates, loadKnownPasskeys, loadUnrecordedSessions, saveGuardianCandidates, saveKnownPasskeys, saveLogin, saveUnrecordedSessions, type AccountRecord, type GuardianCandidate, type KnownPasskey } from './vault';
-import { config, presets, provider } from './context';
+import { config, presets, provider, signInServices } from './context';
 import { scopeNodes } from './presets';
 import { isSameOwner, rpId, type Signing } from './owner';
 import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcceptance, starknetWallets } from './wallets';
@@ -36,7 +36,7 @@ import { plural } from './time';
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
 // is no Google or Apple sign-in to fall back on.
 const RETURN_WITHOUT_KEY = config.browserProving === false
-  ? 'getting back in needs a passkey added to the account, or guardian recovery (Google and Apple sign-in are not available on this network yet)'
+  ? `getting back in needs a passkey added to the account, or guardian recovery (${signInServices()} sign-in is not available on this network yet)`
   : 'signing in again means proving again';
 
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
@@ -103,6 +103,7 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
     }
     box.append(
       button('Revoke', async () => {
+        if (!(await ask(`Revoke the session for ${session.origin}? The site will have to ask you again.`, 'Yes, revoke'))) return false;
         status('Revoking the session…');
         await sendAsOwner(signing, record, [revokeSessionCall(record.account, session.publicKey)], `Session for ${session.origin} revoked.`);
         if ((await reader.session(session.publicKey)).exists) throw new Error('The revocation was sent but the account still shows the session.');
@@ -115,6 +116,8 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
     nodes.push(box);
   }
 
+  // Shown even when the list is empty: the list can be incomplete (a full registry keeps sessions
+  // approved on other devices out of it), and this button is the one remedy that needs no list.
   nodes.push(
     button('Revoke all sessions', async () => {
       if (!(await ask('Revoke every session on your account? Each site will have to ask you again.', 'Yes, revoke all'))) return false;
@@ -445,7 +448,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       }),
     );
   } else {
-    nodes.push(el('p', 'You signed in with a passkey, so this device holds no recovery file. The file is made at a Google or Apple sign-in; download it from a device that signed in that way.', 'note'));
+    nodes.push(el('p', `You signed in with a passkey, so this device holds no recovery file. The file is made at a ${signInServices()} sign-in; download it from a device that signed in that way.`, 'note'));
   }
 
   const passkeyHere = signing.owner.kind === 'WEBAUTHN_P256';
@@ -454,15 +457,17 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   const otherOwners = owners.filter((owner) => !isSameOwner(signing.owner, owner.kind, owner.pubkey)).length;
   const keyOnlyWarning = config.browserProving === false
     ? otherOwners > 0
-      ? ' Google and Apple sign-in are not available on this network yet: to sign in here again, use a passkey added to this account, or ask your guardians for recovery. Another device that is still signed in keeps working.'
-      : ' This key is your account\'s only owner, and Google and Apple sign-in are not available on this network yet: without it, only guardian recovery gets you back in. Add a passkey first.'
+      ? ` ${signInServices()} sign-in is not available on this network yet: to sign in here again, use a passkey added to this account, or ask your guardians for recovery. Another device that is still signed in keeps working.`
+      : ` This key is your account's only owner, and ${signInServices()} sign-in is not available on this network yet: without it, only guardian recovery gets you back in. Add a passkey first.`
     : '';
+  // Forgetting removes the account record, and with it the recovery file this device holds.
+  const fileWarning = record.pepperFile ? ' The recovery file stored on this device is deleted too; download it first if you have no copy.' : '';
   nodes.push(
     el('h2', 'This device'),
     button('Forget this device', async () => {
       const question = passkeyHere
-        ? 'Forget this account on this device? The passkey stays in your authenticator and stays an owner of your account until you remove it from the owners list.'
-        : 'Forget the key on this device? Its key stays on your account until you remove it from another device.' + keyOnlyWarning;
+        ? 'Forget this account on this device? The passkey stays in your authenticator and stays an owner of your account; it can be removed from the owners list on a device that is still signed in.' + fileWarning
+        : 'Forget the key on this device? Its key stays on your account until you remove it from another device.' + fileWarning + keyOnlyWarning;
       if (!(await ask(question, 'Yes, forget it'))) return false;
       await forget();
       await resume();

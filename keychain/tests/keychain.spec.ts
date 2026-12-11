@@ -744,6 +744,7 @@ test.describe('sessions', () => {
     world.sponsorRequests.length = 0;
 
     await page.locator('.session').filter({ hasText: 'It called itself "Second".' }).getByRole('button', { name: 'Revoke' }).click();
+    await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     await expect(page.getByText('It called itself "Example Game".')).toBeVisible();
 
@@ -770,6 +771,7 @@ test.describe('sessions', () => {
     await connectAndReturn(page);
     world.sponsorError = 'SPONSOR_CAP';
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await answer(page, true);
     await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
     await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toBeEnabled();
     expect(world.sessions.size).toBe(1);
@@ -832,6 +834,7 @@ test.describe('sessions', () => {
     await expect(page.locator('.session').getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     world.sponsorRequests.length = 0;
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
     expect(world.sponsorRequests[0]!.calls[0]!.data.map(BigInt)).toEqual([BigInt(SESSION_KEY)]);
     expect(world.registry.size).toBe(0);
@@ -843,6 +846,7 @@ test.describe('sessions', () => {
     world.registryDown = true;
     await connectAndReturn(page);
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
     expect(world.sessions.size).toBe(0);
     expect(await vaultKeys(page)).not.toContain('unrecorded-sessions');
@@ -1030,7 +1034,7 @@ test.describe('sessions', () => {
     await expect(page.getByRole('heading', { name: 'Session renewal' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.getByText('Approving replaces that session with the limits below')).toBeVisible();
-    await expect(page.getByText('at most 500 sponsored')).toBeVisible();
+    await expect(page.getByText('at most 500')).toBeVisible();
     await expect(page.getByText('Kamui could not check which site')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Approve' }).click();
@@ -1335,7 +1339,7 @@ test.describe('signing in with Apple', () => {
       await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
     });
     await page.goto('/');
-    await expect(page.locator('#no-browser-proving')).toContainText('cannot create a new account or add a new device');
+    await expect(page.locator('#no-browser-proving')).toContainText('Accounts cannot be created on this site yet');
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
     await expect(page.locator('#recovery-file')).toHaveCount(0);

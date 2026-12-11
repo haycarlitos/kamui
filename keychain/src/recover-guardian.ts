@@ -21,7 +21,7 @@ import {
   type OwnerSigner,
 } from '../../sdk/src';
 import type { TypedData } from 'starknet';
-import { config, provider } from './context';
+import { config, provider, signInServices } from './context';
 import { storedStarkOwner } from './owner';
 import { ask, button, code, el, noteDone, sameFelt, short, show, status } from './ui';
 import { clearPendingGuardianRecovery, loadPendingGuardianRecovery, saveLogin, savePendingGuardianRecovery, type PendingGuardianRecoveryRecord } from './vault';
@@ -120,7 +120,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
         return false;
       }
       if (!guardians.length) {
-        result.append(el('p', 'This account has no guardians, so it cannot be recovered this way. Sign in with Google or Apple instead if the account was made that way.', 'warn'));
+        result.append(el('p', `This account has no guardians, so it cannot be recovered this way. ${config.browserProving === false ? 'On this site, only a passkey already added to the account can sign in.' : `Sign in with ${signInServices()} instead if the account was made that way.`}`, 'warn'));
         return false;
       }
       status('Looking for the guardians in this browser…');
