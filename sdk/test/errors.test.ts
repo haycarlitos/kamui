@@ -1,0 +1,112 @@
+// The typed sponsor error, its table of meanings, and the guard that keeps the table complete:
+// every code the backend's source can answer on /sponsor has an entry, so an app never has to
+// switch on strings the SDK does not know about.
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { KamuiSponsorError, SPONSOR_ERRORS, describeSponsorError, parseRetryAfter, sponsor } from '../src';
+
+const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
+const call = { contractAddress: ACCOUNT, entrypoint: 'execute_from_outside_v2', calldata: ['0x1', '0x2'] };
+const failing = (status: number, body: unknown, headers: Record<string, string> = {}) => async () => Response.json(body, { status, headers });
+const caught = (p: Promise<unknown>) => p.then(() => { throw new Error('resolved'); }, (e: unknown) => e as KamuiSponsorError);
+
+describe('KamuiSponsorError', () => {
+  test('a refusal carries the code, the status and the message apps matched on before', async () => {
+    const error = await caught(sponsor('u', call, failing(429, { error: 'RATE_LIMITED' }, { 'retry-after': '60' })));
+    expect(error).toBeInstanceOf(KamuiSponsorError);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.name).toBe('KamuiSponsorError');
+    expect(error.message).toBe('sponsor: RATE_LIMITED');
+    expect([error.code, error.status, error.retryAfterMs, error.detail]).toEqual(['RATE_LIMITED', 429, 60_000, undefined]);
+  });
+
+  test('REVERTED keeps the contract\'s reason in detail and in the message', async () => {
+    const error = await caught(sponsor('u', call, failing(400, { error: 'REVERTED: Kamui: invalid session' })));
+    expect(error.message).toBe('sponsor: REVERTED: Kamui: invalid session');
+    expect([error.code, error.status, error.detail, error.retryAfterMs]).toEqual(['REVERTED', 400, 'Kamui: invalid session', undefined]);
+    expect(describeSponsorError(error.code).retry).toBe('never');
+  });
+
+  test('a busy relayer says to retry at once, with the header\'s delay', async () => {
+    const error = await caught(sponsor('u', call, failing(503, { error: 'RELAYER_BUSY' }, { 'retry-after': '1' })));
+    expect([error.code, error.status, error.retryAfterMs]).toEqual(['RELAYER_BUSY', 503, 1000]);
+    expect(describeSponsorError(error.code)).toMatchObject({ retry: 'now', spent: false });
+  });
+
+  test('an answer without a code keeps the status as the message, as before', async () => {
+    const error = await caught(sponsor('u', call, async () => new Response('<html>Bad gateway</html>', { status: 502 })));
+    expect(error.message).toBe('sponsor: 502');
+    expect([error.code, error.status, error.detail]).toEqual(['HTTP_ERROR', 502, undefined]);
+    const other = await caught(sponsor('u', call, failing(500, { error: 42 })));
+    expect([other.message, other.code, other.status]).toEqual(['sponsor: 500', 'HTTP_ERROR', 500]);
+  });
+
+  test('a 2xx without a transaction hash is NO_TRANSACTION_HASH', async () => {
+    const error = await caught(sponsor('u', call, failing(200, {})));
+    expect([error.message, error.code, error.status]).toEqual(['sponsor: no transaction hash in the answer', 'NO_TRANSACTION_HASH', 200]);
+    expect(describeSponsorError(error.code).retry).toBe('check-chain');
+  });
+
+  test('a request that never got an answer is NETWORK with status 0 and the browser\'s text as detail', async () => {
+    const cause = new TypeError('Failed to fetch');
+    const error = await caught(sponsor('u', call, async () => { throw cause; }));
+    expect(error).toBeInstanceOf(KamuiSponsorError);
+    expect([error.code, error.status, error.detail, error.message]).toEqual(['NETWORK', 0, 'Failed to fetch', 'sponsor: NETWORK: Failed to fetch']);
+    expect(error.cause).toBe(cause);
+    expect(describeSponsorError('NETWORK').spent).toBe(false);
+  });
+
+  test('misuse stays a plain Error, so it is not mistaken for the route\'s answer', async () => {
+    const error = await caught(sponsor('u', { ...call, entrypoint: 'transfer' }));
+    expect(error).not.toBeInstanceOf(KamuiSponsorError);
+    expect(error.message).toBe('sponsor: only outside executions can be sponsored');
+  });
+
+  test('retry-after is read as seconds or as an HTTP date', () => {
+    const now = Date.parse('2026-12-11T12:00:00Z');
+    expect(parseRetryAfter('60')).toBe(60_000);
+    expect(parseRetryAfter(' 1 ')).toBe(1000);
+    expect(parseRetryAfter('Thu, 11 Dec 2026 12:00:30 GMT', now)).toBe(30_000);
+    expect(parseRetryAfter('Thu, 11 Dec 2026 11:00:00 GMT', now)).toBe(0);
+    expect(parseRetryAfter(null)).toBeUndefined();
+    expect(parseRetryAfter('')).toBeUndefined();
+    expect(parseRetryAfter('soon')).toBeUndefined();
+  });
+});
+
+describe('describeSponsorError', () => {
+  test('every entry has a title, a hint, a retry and a spent verdict', () => {
+    for (const [code, entry] of Object.entries(SPONSOR_ERRORS)) {
+      expect(code).toMatch(/^[A-Z][A-Z0-9_]+$/);
+      expect(entry.title.length).toBeGreaterThan(10);
+      expect(entry.hint.length).toBeGreaterThan(10);
+      expect(['now', 'later', 'never', 'check-chain']).toContain(entry.retry);
+      expect([true, false, 'unknown']).toContain(entry.spent);
+    }
+  });
+
+  test('an unknown code gets a generic answer that names it', () => {
+    expect(describeSponsorError('FORBIDDEN')).toMatchObject({ retry: 'later', spent: 'unknown' });
+    expect(describeSponsorError('FORBIDDEN').hint).toContain('FORBIDDEN');
+  });
+
+  test('has an entry for every code the backend source can answer on /sponsor', () => {
+    // The files on the /sponsor path: the handler, the funding controller and the paymaster it
+    // calls, the restore fence the route wrapper checks, and the wrapper's own answers.
+    const backend = join(import.meta.dir, '../../services/backend/src');
+    const files = ['services/recovery/sponsor.ts', 'services/sponsor/funding.ts', 'services/sponsor/paymaster.ts', 'storage/restore-fence.ts'];
+    const codes = new Set<string>();
+    for (const file of files) {
+      const source = readFileSync(join(backend, file), 'utf8');
+      for (const match of source.matchAll(/HttpError\(\d{3}, *['`]([A-Z][A-Z0-9_]*)/g)) codes.add(match[1]!);
+    }
+    // The route wrapper answers its own codes as `{ error: 'X' }` and through describeError.
+    const app = readFileSync(join(backend, 'services/api/app.ts'), 'utf8');
+    for (const match of app.matchAll(/error: '([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1]!);
+    expect(codes.size).toBeGreaterThan(25);
+    for (const expected of ['REVERTED', 'RELAYER_BUSY', 'RELAYER_UNFUNDED', 'RATE_LIMITED', 'RPC_ERROR', 'UPSTREAM_UNAVAILABLE', 'FUNDING_CAP', 'PAYMASTER_SUBMISSION_UNCERTAIN']) expect(codes.has(expected)).toBe(true);
+    const missing = [...codes].filter((code) => !(code in SPONSOR_ERRORS));
+    expect(missing).toEqual([]);
+  });
+});

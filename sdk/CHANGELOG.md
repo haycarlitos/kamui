@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Added:
+
+- `KamuiSponsorError`, thrown by `sponsor()` in place of a plain `Error`: `code` (the backend's code, `REVERTED` for `REVERTED: <reason>` with the reason in `detail`; `NETWORK` when the request never got an answer; `HTTP_ERROR` for an error answer without a code; `NO_TRANSACTION_HASH` for a 2xx without a hash), `status`, `retryAfterMs` from the `retry-after` header. `message` is unchanged (`sponsor: <error>`, `sponsor: <status>`), so apps that matched on it keep working. A failed `fetch` is now caught and thrown as `NETWORK` instead of the browser's raw `TypeError`.
+- `describeSponsorError(code)`: `{ title, hint, retry: 'now' | 'later' | 'never' | 'check-chain', spent }` for every code the backend answers on `/sponsor` and `/wallet/sponsor`, with a generic answer for an unknown one; `SPONSOR_ERRORS` is the table; `parseRetryAfter(header)`.
+
 Breaking:
 
 - Removed the iframe (`frame`) transport mode: deleted `sdk/src/frame.ts` and its exports, removed `mode: 'frame'` from `KamuiWallet`, removed the `framed` WebAuthn `crossOrigin` bypass from `checkClientData`, `webauthnPayload`, and `passkeyOwnerSigner`, and removed the keychain `/frame` route. Use `mode: 'redirect'` (default) or `mode: 'popup'` instead.

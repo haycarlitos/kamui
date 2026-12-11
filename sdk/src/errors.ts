@@ -1,0 +1,130 @@
+// What the sponsor route's refusals mean, as fields an app can branch on instead of parsing
+// `Error.message`. The codes are the backend's (services/backend/src, every HttpError the
+// /sponsor route can answer, and the route wrapper's), plus three of the SDK's own for answers
+// that carried no code. docs/reference/errors.md lists them; sdk/test/errors.test.ts checks
+// that the table below has an entry for every code the backend source can answer on /sponsor.
+
+/**
+ * What to do after a refusal. `now`: send again right away (with a fresh signed call where the
+ * old one was the problem). `later`: wait, `retryAfterMs` when the answer gave one. `never`: the
+ * same request fails again until something is fixed. `check-chain`: the transaction may have
+ * been sent; look the session's nonce or the account up on chain before signing another call.
+ */
+export type SponsorRetry = 'now' | 'later' | 'never' | 'check-chain';
+
+export type SponsorErrorDescription = {
+  /** One sentence for a person. */
+  title: string;
+  /** The next step, for the developer or the app's own copy. */
+  hint: string;
+  retry: SponsorRetry;
+  /**
+   * Whether the app's sponsorship budget was debited for the attempt. `unknown` for codes
+   * that can come back before the debit (nothing spent) or after the send (the debit stays).
+   */
+  spent: boolean | 'unknown';
+};
+
+/**
+ * Thrown by `sponsor()`. `message` is `sponsor: <error>` with the backend's body `error` as is
+ * (`sponsor: RATE_LIMITED`, `sponsor: REVERTED: Kamui: invalid session`), or `sponsor: <status>`
+ * when the answer carried no code, so apps that matched on the text keep working. `name` is
+ * always `KamuiSponsorError`.
+ */
+export class KamuiSponsorError extends Error {
+  override readonly name = 'KamuiSponsorError';
+  /**
+   * The backend's code: the token before the first colon of its `error` (`REVERTED` for
+   * `REVERTED: Kamui: invalid session`). `NETWORK` when the request never got an answer,
+   * `HTTP_ERROR` when the answer had a status but no `{ error }`, `NO_TRANSACTION_HASH` when
+   * a 2xx answer had no transaction hash.
+   */
+  readonly code: string;
+  /** The HTTP status; 0 when the request never got an answer. */
+  readonly status: number;
+  /** From the `retry-after` header, when the answer sent one (429 and 503 do). */
+  readonly retryAfterMs?: number;
+  /** What followed the code in the backend's `error` (`Kamui: invalid session`), or the fetch failure's text for `NETWORK`. */
+  readonly detail?: string;
+
+  constructor(code: string, status: number, options: { retryAfterMs?: number; detail?: string; message?: string; cause?: unknown } = {}) {
+    super(options.message ?? `sponsor: ${code}${options.detail ? `: ${options.detail}` : ''}`, options.cause === undefined ? undefined : { cause: options.cause });
+    this.code = code;
+    this.status = status;
+    if (options.retryAfterMs !== undefined) this.retryAfterMs = options.retryAfterMs;
+    if (options.detail !== undefined) this.detail = options.detail;
+  }
+}
+
+/** The `retry-after` header as milliseconds: seconds, or an HTTP date. `undefined` when absent or unreadable. */
+export function parseRetryAfter(header: string | null | undefined, now = Date.now()): number | undefined {
+  if (!header) return undefined;
+  const value = header.trim();
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? undefined : Math.max(0, date - now);
+}
+
+const never = (title: string, hint: string): SponsorErrorDescription => ({ title, hint, retry: 'never', spent: false });
+const later = (title: string, hint: string, spent: boolean | 'unknown' = false): SponsorErrorDescription => ({ title, hint, retry: 'later', spent });
+const checkChain = (title: string, hint: string, spent: boolean | 'unknown' = 'unknown'): SponsorErrorDescription => ({ title, hint, retry: 'check-chain', spent });
+
+/**
+ * Every code `sponsor()` can produce, by code. Apps call `describeSponsorError(code)`, which
+ * also answers for a code that is not here (an app's own route can add its own).
+ */
+export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> = {
+  // The request, before anything is paid for.
+  BAD_REQUEST: never('The sponsor request was not what Kamui expects.', 'The body must be JSON with a string `account` and the `calldata` array; your route may have dropped a field.'),
+  BAD_ACCOUNT: never('The account address is malformed.', 'Send the account and calldata of the `execute_from_outside_v2` call as `sessionCall` gives them.'),
+  BAD_CALLDATA: never('The call is malformed.', 'Send the calldata as `sessionCall` gives it: hex felts, at most 600, a well-formed outside execution.'),
+  BAD_OUTSIDE_WINDOW: { title: 'The call\'s time window is not valid.', hint: 'Its `Execute Before` must come after `Execute After`, within range. Sign a fresh call.', retry: 'now', spent: false },
+  PAYMASTER_CALLER_MUST_BE_ANY: never('The call names a specific caller.', 'This backend sends through an external paymaster, which needs the outside execution signed for any caller (`ANY_CALLER`).'),
+  NOT_FOUND: never('The sponsor route was not found.', 'Check the URL you pass to `sponsor()` and the route on your server.'),
+  METHOD_NOT_ALLOWED: never('The sponsor route refused the request method.', '`sponsor()` sends POST; your route or proxy must accept it.'),
+  RATE_LIMITED: later('Too many requests. Slow down.', 'The route\'s per-client or global attempt limit. Retry after `retryAfterMs`, and put your own rate limit in front of your route.'),
+  // The app and its budget.
+  APP_AUTH_REQUIRED: never('Kamui did not accept this app\'s credentials.', 'Your sponsor route must send `x-kamui-app-key` and `x-kamui-sponsor-token` for a registered app. Check your server\'s secrets.'),
+  UNKNOWN_APP_KEY: never('This app key is not registered.', 'Check `KAMUI_APP_KEY` on your server.'),
+  SPONSOR_DISABLED: never('Sponsorship is switched off for this app.', 'The app\'s budget is zero. Ask the Kamui team.'),
+  CALL_NOT_SPONSORED: never('Kamui does not pay for this call.', 'A call is not marked sponsored in your app\'s preset on this network. Pay for it yourself, or ask for the method to be added to the preset.'),
+  PRESETS_UNAVAILABLE: later('Kamui cannot check your app\'s preset right now.', 'The backend has no preset registry for this network: an operator problem. Retry later.'),
+  FEE_ABOVE_CEILING: never('This call costs more than Kamui pays for one transaction.', 'Split the work into smaller calls, or ask for a higher per-transaction ceiling.'),
+  FUNDING_FEE_CEILING: never('This call costs more than Kamui pays for one transaction.', 'Split the work into smaller calls, or ask for a higher per-transaction ceiling.'),
+  FUNDING_CAP: later('The sponsorship budget for this period is spent.', 'Wait for the period to roll over (`retryAfterMs`), or ask for a larger budget.'),
+  ACCOUNT_FUNDING_CAP: later('This account\'s sponsored budget for the period is spent.', 'Wait for the period to roll over, or let the user pay for the call.'),
+  FUNDING_DISABLED: never('Sponsorship is off for this kind of work.', 'A funding bound is zero (global, sponsor or app). Ask the Kamui team.'),
+  SPENDING_PAUSED: later('Sponsorship is paused.', 'The operator paused all paid work. Retry later.'),
+  EXTERNAL_SPENDING_CONTROLS_REQUIRED: never('Sponsorship through the external paymaster is not enabled.', 'An operator setting. Ask the Kamui team.'),
+  FUNDING_ALREADY_DEBITED: checkChain('This attempt was already paid for.', 'The same attempt was seen before. Look the transaction up on chain before sending it again.', true),
+  // The account and the chain.
+  ACCOUNT_NOT_DEPLOYED: never('This account is not deployed on this network.', 'The user has no account here yet. Connect again.'),
+  WRONG_CLASS: never('This address is not a Kamui account of the supported class.', 'Another wallet, or an older Kamui class. Connect again with a Kamui account.'),
+  REVERTED: { title: 'The account refused the call.', hint: 'The reason is in `detail` (`Kamui: invalid session`, `Spending: over per-call limit`, ...). Call `checkSessionEnded`: an ended session needs a new connection. Not spent when the fee estimate refused, which is the usual case; a refusal of the send keeps the debit.', retry: 'never', spent: 'unknown' },
+  RELAYER_BUSY: { title: 'Kamui\'s relayer is busy. Try again.', hint: 'Another send took the relayer\'s nonce. Nothing was sent and nothing was spent; retry after `retryAfterMs`.', retry: 'now', spent: false },
+  RELAYER_UNFUNDED: later('Kamui\'s relayer cannot pay fees right now.', 'An operator outage, nothing on your side. Retry later. Not spent when the fee estimate failed; a refusal of the send keeps the debit.', 'unknown'),
+  SIGNED_FEE_BOUNDS_REQUIRED: later('The node did not give a complete fee estimate.', 'An operator problem. Retry later.'),
+  PAYMASTER_SUBMISSION_UNCERTAIN: checkChain('The transaction may have been sent.', 'The paymaster did not answer cleanly. Check the chain for the session nonce before you sign another call.', true),
+  RPC_ERROR: checkChain('The Starknet node answered with an error.', 'Before the send nothing was spent. After the send the transaction may be in the pool and the budget was debited: check the chain before signing another call.'),
+  UPSTREAM_UNAVAILABLE: checkChain('Kamui could not reach the network.', 'A node or service timed out. Before the send nothing was spent; after it the transaction may be in the pool: check the chain before signing another call.'),
+  INTERNAL: later('Kamui hit an internal error.', 'Retry later. If it keeps happening, report it with the time. Spent only if the failure came after the send.', 'unknown'),
+  RESTORE_RECONCILIATION_REQUIRED: later('Kamui is being restored and does not pay for work right now.', 'Operator maintenance. Retry later.'),
+  // The keychain's own route, /wallet/sponsor, which it calls through sponsor() too.
+  WALLET_OWNER_SIGNATURE_REQUIRED: never('This action needs an owner\'s signature.', 'Only an owner can approve a session or change owners; a session key cannot.'),
+  WALLET_OUTSIDE_WINDOW: { title: 'The approval took too long and its window closed.', hint: 'Sign the approval again.', retry: 'now', spent: false },
+  WALLET_CALL_NOT_ALLOWED: never('Kamui does not pay for this call on the account.', 'Only the account\'s own session, owner and guardian management calls are paid on this route; an app\'s calls go to /sponsor.'),
+  WALLET_BAD_OWNER_SIGNATURE: never('The account did not recognise the owner\'s signature.', 'The signing key is not an owner of this account (removed, or another account). Sign in again.'),
+  WALLET_NONCE_USED: checkChain('This approval was already sent.', 'The outside nonce is consumed on chain: the earlier send went through. Read the account instead of sending again.', true),
+  WALLET_CHAIN_MISMATCH: later('Kamui\'s node is on another network than this keychain.', 'An operator problem. Retry later.'),
+  DURABLE_FUNDING_REQUIRED: later('Kamui cannot pay for approvals on this deployment.', 'The backend has no durable funding ledger. An operator problem.'),
+  WALLET_SUBMISSION_UNCERTAIN: checkChain('The transaction may have been sent.', 'The relayer did not answer cleanly. Read the account before sending the approval again.', true),
+  // The SDK's own, for answers without a code.
+  NETWORK: later('Could not reach the sponsor route.', 'The browser\'s request failed (offline, CORS, DNS). Nothing was sent. Retry when online.'),
+  HTTP_ERROR: checkChain('The sponsor route answered an error without a Kamui code.', 'Your route, a proxy or a CDN answered `status` without `{ error }`. Check its logs; pass the backend\'s body and status through unchanged. Whether the call was sent is unknown.'),
+  NO_TRANSACTION_HASH: checkChain('The sponsor route answered without a transaction hash.', 'Your route answered 2xx without Kamui\'s `{ transaction_hash }`. The transaction was probably sent: check the chain, and pass the backend\'s body through unchanged.'),
+};
+
+/** What a `KamuiSponsorError.code` means and what to do; a generic answer for a code not in the table. */
+export function describeSponsorError(code: string): SponsorErrorDescription {
+  return SPONSOR_ERRORS[code] ?? { title: 'Kamui could not sponsor this call.', hint: `The code ${code} is not one the SDK knows; see the Errors reference, or your own sponsor route.`, retry: 'later', spent: 'unknown' };
+}
