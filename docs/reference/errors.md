@@ -173,13 +173,14 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 |---|---|---|
 | `GUARDIAN_BAD_REQUEST`, `BAD_ACCOUNT` | 400 | Not `initiate`, `finalize` or `clear`, or a malformed key, approval or account |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | As on `/sponsor` |
-| `GUARDIAN_REFUSED` | 400 | The account refused the call at the fee estimate (threshold not met, recovery not ready, an owner's veto) |
+| `GUARDIAN_REFUSED` | 400 | The account refused the call (threshold not met, recovery not ready, an owner's veto), whichever error type the node reported the revert as. At the fee estimate, the usual case, nothing is paid; when the gateway refused the signed transaction instead, the attempt stays paid and the step stays `GUARDIAN_RELAY_PENDING` until its receipt or expiry shows it failed |
 | `GUARDIAN_RELAY_PENDING` | 409 | An earlier attempt of this step is still in flight; it must fail on chain before another is paid |
 | `FUNDING_ALREADY_DEBITED` | 409 | Another request paid for the same attempt first |
 | `DURABLE_FUNDING_REQUIRED`, `WALLET_CHAIN_MISMATCH` | 503 | As on `/wallet/sponsor` |
 | `GUARDIAN_STATE_UNREADABLE` | 503 | The node did not answer the reads the route needs (latest block, the earlier attempt's receipt, the nonce) |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | as above | The `recovery` operation's bounds |
-| `RPC_ERROR` | 502 | Any other node failure |
+| `RELAYER_BUSY`, `RELAYER_UNFUNDED` | 503 | As on `/sponsor`. At the fee estimate nothing is paid; at the send the attempt stays paid and pending, this route releases nothing it has signed |
+| `RPC_ERROR` | 502 | Any other node failure. After the send the transaction may be in the pool and the attempt stays paid |
 
 ### `/registry/sessions`, `/registry/sessions/list`, `/registry/sessions/remove`: the session registry
 

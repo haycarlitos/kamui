@@ -3,6 +3,7 @@ import { RpcError, hash } from 'starknet';
 import { shortStringFelt } from '../../short-string';
 import { OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { HttpError } from '../../http';
+import { setLogSink } from '../../log';
 import { MemoryFunding, disabledFundingPolicy, type FundingDebit, type GuardianRelayAttempt } from '../sponsor/funding';
 import { parseGuardianRecovery, sponsorGuardianRecovery, type GuardianRecoveryContext, type GuardianRecoveryRequest } from './guardian-recovery';
 import { forgetRelayerNonce, signedTransactionHash } from './transaction';
@@ -162,6 +163,70 @@ test('durable funding, the right chain and class, and a passing estimate are req
   await expect(sponsorGuardianRecovery(initiate(), { ...ctx, relayer: { ...ctx.relayer, estimateInvokeFee: async () => ({ overall_fee: 3n } as any) } })).rejects.toThrow();
   expect(seen.debits).toHaveLength(0); expect(seen.sent).toHaveLength(0);
   expect(shortStringFelt('kamui.guardian.v1')).toMatch(/^0x/);
+});
+
+/** The node's answer to an estimate or a send, by Starknet JSON-RPC error code. */
+const rpc = (code: number, data?: unknown) => new RpcError({ code, message: 'node', ...(data === undefined ? {} : { data }) } as any, 'starknet_estimateFee', {});
+const CONTRACT_ERROR = 40, EXECUTION_ERROR = 41, NONCE_REFUSED = 52, INSUFFICIENT_RESOURCES = 53, UNFUNDED = 54, VALIDATION_FAILED = 55, DUPLICATE = 59, UNEXPECTED = 63;
+const status = (p: Promise<unknown>) => p.then(() => 'ok', (e: HttpError) => `${e.status} ${e.message}`);
+async function logged<T>(work: () => Promise<T>): Promise<{ result: T; lines: string[] }> {
+  const lines: string[] = [];
+  const previous = setLogSink((line) => lines.push(line));
+  try { return { result: await work(), lines }; } finally { setLogSink(previous); }
+}
+
+test('a revert at the estimate is GUARDIAN_REFUSED whichever error type the node reports it as; a busy or unfunded relayer and a node failure are told apart; nothing is paid', async () => {
+  const { ctx, seen } = context();
+  const estimating = (error: unknown) => ({ ...ctx, relayer: { ...ctx.relayer, estimateInvokeFee: async () => { seen.estimated++; throw error; } } });
+  // The same revert, as the three types nodes report it: a plain contract error, an execution
+  // error (the usual answer to a reverted estimate) and a validation failure.
+  const reverts = [
+    rpc(CONTRACT_ERROR, { revert_error: "Guardians: not ready" }),
+    rpc(EXECUTION_ERROR, { execution_error: "Transaction execution error: 0xdead ('Guardians: threshold not met')" }),
+    rpc(VALIDATION_FAILED, "Transaction validation error: 0x1 ('Kamui: invalid owner signature')"),
+    rpc(EXECUTION_ERROR),
+  ];
+  for (const error of reverts) expect(await status(sponsorGuardianRecovery(initiate(), estimating(error)))).toBe('400 GUARDIAN_REFUSED');
+  // The relayer's own trouble is not the account's refusal: the keychain must not tell the user
+  // the guardians refused, nor that the node failed.
+  const busy = await sponsorGuardianRecovery(initiate(), estimating(rpc(NONCE_REFUSED))).catch((e: HttpError) => e);
+  expect(busy).toMatchObject({ status: 503, message: 'RELAYER_BUSY', retryAfterSeconds: 1 });
+  const { result: unfunded, lines } = await logged(async () => [await status(sponsorGuardianRecovery(initiate(), estimating(rpc(UNFUNDED)))), await status(sponsorGuardianRecovery(initiate(), estimating(rpc(INSUFFICIENT_RESOURCES))))]);
+  expect(unfunded).toEqual(['503 RELAYER_UNFUNDED', '503 RELAYER_UNFUNDED']);
+  expect(lines.filter((l) => l.includes('relayer_unfunded')).map((l) => JSON.parse(l))).toMatchObject([{ level: 'error', event: 'relayer_unfunded', kind: 'recovery', rpc_code: 54 }, { kind: 'recovery', rpc_code: 53 }]);
+  // Anything else is the node's failure, answered RPC_ERROR by the route wrapper.
+  for (const error of [rpc(DUPLICATE), rpc(UNEXPECTED), rpc(29), new Error('socket hang up')]) await expect(sponsorGuardianRecovery(initiate(), estimating(error))).rejects.toBe(error);
+  expect(seen.estimated).toBe(reverts.length + 3 + 4);
+  expect(seen.debits).toHaveLength(0); expect(seen.sent).toHaveLength(0); expect(seen.signed).toBe(0);
+});
+
+test('a refused send answers the same codes but stays paid and pending: a gateway refusal can conceal nothing, a step is judged by its receipt alone', async () => {
+  const answers: [RpcError, string][] = [
+    [rpc(VALIDATION_FAILED, "('Guardians: approval expired')"), '400 GUARDIAN_REFUSED'],
+    [rpc(CONTRACT_ERROR), '400 GUARDIAN_REFUSED'],
+    [rpc(EXECUTION_ERROR), '400 GUARDIAN_REFUSED'],
+    [rpc(NONCE_REFUSED), '503 RELAYER_BUSY'],
+    [rpc(UNFUNDED), '503 RELAYER_UNFUNDED'],
+  ];
+  let expiresAt = now + 3600;
+  for (const [error, expected] of answers) {
+    // Another expiry is another initiation with its own step and attempt.
+    const body = initiate({ expiresAt: expiresAt++ });
+    const { ctx, seen } = context();
+    const sending = { ...ctx, provider: { ...ctx.provider, invokeSignedTx: (async () => { throw error; }) as any } };
+    const { result } = await logged(() => status(sponsorGuardianRecovery(body, sending)));
+    expect(result).toBe(expected);
+    expect(seen.debits).toHaveLength(1);
+    // Nothing is released: the recorded attempt holds the step until the chain shows it failed.
+    await expect(sponsorGuardianRecovery(body, ctx)).rejects.toThrow('GUARDIAN_RELAY_PENDING');
+    expect(seen.debits).toHaveLength(1); expect(seen.sent).toHaveLength(0);
+  }
+  // A node failure at the send is rethrown (RPC_ERROR) and stays paid too: the transaction may be in the pool.
+  const { ctx, seen } = context();
+  const failing = rpc(UNEXPECTED);
+  await expect(sponsorGuardianRecovery(initiate(), { ...ctx, provider: { ...ctx.provider, invokeSignedTx: (async () => { throw failing; }) as any } })).rejects.toBe(failing);
+  expect(seen.debits).toHaveLength(1);
+  await expect(sponsorGuardianRecovery(initiate(), ctx)).rejects.toThrow('GUARDIAN_RELAY_PENDING');
 });
 
 test('the backend builds the same guardian recovery calls as the SDK', async () => {

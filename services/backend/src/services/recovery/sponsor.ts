@@ -87,7 +87,7 @@ export type RelayerRefusal = { error: HttpError; decision: 'reverted' | 'relayer
  * gateway answered before the pool, so the attempt sent nothing and can be retried at once. A
  * relayer that cannot pay is `RELAYER_UNFUNDED`: an outage on the operator's side, logged as one.
  */
-export function relayerRefusal(e: RpcError, kind: 'sponsor' | 'wallet'): RelayerRefusal | null {
+export function relayerRefusal(e: RpcError, kind: 'sponsor' | 'wallet' | 'recovery'): RelayerRefusal | null {
   if (e.isType('INVALID_TRANSACTION_NONCE')) return { error: new HttpError(503, 'RELAYER_BUSY', 1), decision: 'relayer_busy' };
   if (e.isType('INSUFFICIENT_ACCOUNT_BALANCE') || e.isType('INSUFFICIENT_RESOURCES_FOR_VALIDATE')) {
     log('error', 'relayer_unfunded', { kind, rpc_code: e.code });
