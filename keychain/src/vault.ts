@@ -27,6 +27,12 @@ export type AccountRecord = {
   keyVersion?: number;
   /** Built at login, when the token's claims were at hand. Holds no user id. */
   pepperFile?: PepperFile;
+  /**
+   * When this device got in through a guardian recovery, if it did. The account page then points
+   * at the owners from before, which the recovery left listed, until they are removed or the
+   * note is dismissed.
+   */
+  recoveredAt?: number;
 };
 
 /** A guardian recovery this device started onto a fresh key of its own, until it completes or is given up. */

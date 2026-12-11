@@ -101,6 +101,8 @@ export type World = {
   guardianThreshold: number;
   recoveryNonce: number;
   pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
+  /** When a recovery was last started (`Guardians_last_initiated_at`), read as storage; 0 when never. */
+  lastInitiatedAt: number;
   /** Every request to /api/recovery/guardian, accepted or not. */
   guardianRecoveryRequests: any[];
   /** A recovery started while this is set is finalizable at once, as if seven days had passed. */
@@ -126,12 +128,13 @@ function startRecovery(world: World, body: any): void {
   const now = Math.floor(Date.now() / 1000);
   world.pendingRecovery = { readyAt: world.recoveryDelayElapsed ? now - 1 : now + GUARDIAN_RECOVERY_DELAY_SECONDS, newKind: hex(BigInt(body.newKind)), newCommitment: ownerCommitment(body.newKind, body.newPubkey), newPubkey: body.newPubkey, active: true };
   world.recoveryNonce += 1;
+  world.lastInitiatedAt = now;
 }
 
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, guardianRecoveryRequests: [] };
+  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [] };
 }
 
 function ownersChanged(world: World) {
@@ -332,6 +335,7 @@ function rpc(world: World, method: string, params: any): unknown {
       const [contract, key] = [params.contract_address ?? params[0], BigInt(params.key ?? params[1])];
       if (!isAccount(contract)) return '0x0';
       if (key === hash.starknetKeccak('Pending_generation')) return hex(world.generation);
+      if (key === hash.starknetKeccak('Guardians_last_initiated_at')) return hex(world.lastInitiatedAt);
       let live = '0x0';
       for (const [opId, op] of world.pendingOps) {
         if (BigInt(pendingLiveStorageKey(op.kind, op.payload)) === key && !op.executed && !op.cancelled) live = opId;

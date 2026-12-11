@@ -31,7 +31,7 @@ import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, g
 import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { addressCode, ask, button, copyable, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
-import { plural } from './time';
+import { localTime, plural } from './time';
 
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
 // is no Google or Apple sign-in to fall back on.
@@ -383,25 +383,47 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   // password manager, which a platform-authenticator check does not see.
   const canAddPasskey = webAuthnAvailable();
 
+  /** The button that removes `owner` from the account, for the owners table and the note after a recovery. */
+  const removeButton = (owner: OwnerRecord) => button('Remove', async () => {
+    const what = sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : sameFelt(owner.kind, OWNER_KINDS.STARK) ? 'this device key' : `this ${ownerKindName(owner.kind)}`;
+    if (!(await ask(`Remove ${what} from your account? Every session on your account will end.`, 'Yes, remove it'))) return false;
+    status('Removing the owner…');
+    await sendAsOwner(signing, record, [removeOwnerCall(record.account, ownerKey(owner.kind, owner.pubkey))], 'Owner removed. Every session on your account has ended.');
+    await showHome(signing, record, resume);
+  });
   const ownerRows = owners.map((owner): (string | Node)[] => {
     const mine = isSameOwner(signing.owner, owner.kind, owner.pubkey);
-    const key = ownerKey(owner.kind, owner.pubkey);
-    const action = mine || owners.length === 1
-      ? el('span', '', 'note')
-      : button('Remove', async () => {
-          const what = sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : sameFelt(owner.kind, OWNER_KINDS.STARK) ? 'this device key' : `this ${ownerKindName(owner.kind)}`;
-          if (!(await ask(`Remove ${what} from your account? Every session on your account will end.`, 'Yes, remove it'))) return false;
-          status('Removing the owner…');
-          await sendAsOwner(signing, record, [removeOwnerCall(record.account, key)], 'Owner removed. Every session on your account has ended.');
-          await showHome(signing, record, resume);
-        });
-    return [mine ? ownerLabel(owner, signing) : ownerKindName(owner.kind), addressCode(key), action];
+    const action = mine || owners.length === 1 ? el('span', '', 'note') : removeButton(owner);
+    return [mine ? ownerLabel(owner, signing) : ownerKindName(owner.kind), addressCode(ownerKey(owner.kind, owner.pubkey)), action];
   });
+
+  // After a guardian recovery, the owners from before are still listed: finalizing adds a key, it
+  // removes none. They are pointed at, each with its Remove, until they are gone or the user
+  // dismisses the note. Nothing is said once none is left.
+  const others = owners.filter((owner) => !isSameOwner(signing.owner, owner.kind, owner.pubkey));
+  const recovered: Node[] = [];
+  if (record.recoveredAt && others.length) {
+    const forgetNote = async () => {
+      const kept = { ...record, recoveredAt: undefined };
+      await saveLogin(signing.owner, kept);
+      await showHome(signing, kept, resume);
+    };
+    const note = el('div', '', 'warn');
+    note.append(
+      el('p', `This device got into your account through a guardian recovery (${localTime(record.recoveredAt)}). ${others.length === 1 ? 'The owner from before is' : `The ${others.length} owners from before are`} still listed and can still sign for your account: remove the ones you no longer hold.`),
+      table(['', 'Key', ''], others.map((owner) => [ownerKindName(owner.kind), addressCode(ownerKey(owner.kind, owner.pubkey)), removeButton(owner)])),
+      button('Dismiss, I still hold them', forgetNote),
+    );
+    recovered.push(note);
+  } else if (record.recoveredAt) {
+    await saveLogin(signing.owner, { ...record, recoveredAt: undefined }).catch(() => {});
+  }
 
   // What the action before this draw achieved, if there was one.
   const done = takeDone();
   const nodes: Node[] = [
     ...(done ? [done] : []),
+    ...recovered,
     el('h2', 'Your account'),
     table([], [['Address', copyable(record.account)]]),
     el('h2', `Owners (${owners.length} of ${MAX_OWNERS})`),
