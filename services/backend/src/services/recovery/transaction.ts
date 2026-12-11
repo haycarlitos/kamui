@@ -33,6 +33,12 @@ export async function waitForAcceptedTransaction(provider: Pick<RpcProvider, 'wa
  * of the chain's pre_confirmed nonce and the last one handed out plus one. A remembered nonce
  * older than RELAYER_NONCE_MEMORY_MS is dropped: by then the chain has caught up, or the
  * transaction left the pool, and a fresh read is the right answer either way.
+ *
+ * Every local path that signs with the relayer reserves its nonce here (sponsored calls, wallet
+ * management, guardian recovery, journaled deploys and recoveries), under the same lock, so a
+ * send that follows another in the same block never repeats its nonce. A reservation is taken
+ * before anything is debited or journaled, and settled by the outcome of the broadcast
+ * (settleRelayerNonce), never by an earlier failure.
  */
 const relayerNonces = new WeakMap<object, { next: bigint; at: number }>();
 export const RELAYER_NONCE_MEMORY_MS = 120_000;
@@ -44,7 +50,45 @@ export async function nextRelayerNonce(relayer: Partial<Pick<Account, 'getNonce'
   relayerNonces.set(relayer, { next: next + 1n, at: now });
   return next;
 }
-/** A send failed before the pool took it: the next nonce comes from the chain again. */
+
+/**
+ * What became of a reserved nonce:
+ * - 'rejected': the gateway answered and refused the transaction, or nothing was sent at all
+ *   (a debit or a check failed first). Nothing entered the pool. The reservation is handed back,
+ *   and only this one: sends are serialized under the lock, so it is the last one given out, and
+ *   the reservations of earlier sends still in the pool stay.
+ * - 'stale': the gateway refused the nonce itself. What is remembered is wrong; it is dropped
+ *   and the next reservation reads the chain again.
+ * - 'unknown': no answer came, or the pool already had the transaction. It may be in the pool,
+ *   so the reservation stands.
+ */
+export type RelayerNonceOutcome = 'rejected' | 'stale' | 'unknown';
+export function settleRelayerNonce(relayer: object, nonce: bigint | undefined, outcome: RelayerNonceOutcome): void {
+  if (nonce === undefined) return;
+  if (outcome === 'stale') { relayerNonces.delete(relayer); return; }
+  const remembered = relayerNonces.get(relayer);
+  if (outcome === 'rejected' && remembered && remembered.next === nonce + 1n) relayerNonces.set(relayer, { next: nonce, at: remembered.at });
+}
+
+/** How a failed broadcast settles its nonce. A JSON-RPC error is the gateway's answer: the transaction was not admitted. Anything else (a network failure, a timeout) may hide an admitted one. */
+export function relayerSendOutcome(error: unknown): RelayerNonceOutcome {
+  if (!(error instanceof RpcError)) return 'unknown';
+  if (error.isType('INVALID_TRANSACTION_NONCE')) return 'stale';
+  if (error.isType('DUPLICATE_TX')) return 'unknown';
+  return 'rejected';
+}
+
+/** Run the steps between a reservation and its broadcast (debits, journal, checks); if one fails, nothing was sent and the nonce goes back. */
+export async function beforeRelayerSend<T>(relayer: object, nonce: bigint | undefined, steps: () => Promise<T>): Promise<T> {
+  try { return await steps(); } catch (error) { settleRelayerNonce(relayer, nonce, 'rejected'); throw error; }
+}
+
+/** Broadcast with a reserved nonce and settle the reservation by what the gateway answered. Call under the relayer lock. */
+export async function sendWithRelayerNonce<T>(relayer: object, nonce: bigint | undefined, send: () => Promise<T>): Promise<T> {
+  try { return await send(); } catch (error) { settleRelayerNonce(relayer, nonce, relayerSendOutcome(error)); throw error; }
+}
+
+/** Tests only: drop what is remembered for a relayer. */
 export function forgetRelayerNonce(relayer: object): void { relayerNonces.delete(relayer); }
 
 const relayerLocks = new WeakMap<Account, Promise<void>>();
@@ -108,14 +152,20 @@ export async function journaledTransaction(
 ): Promise<string> {
   return withRelayerLock(ctx.relayer, async () => {
     await ctx.assertPaidAvailable?.();
-    const signed = await ctx.relayer.getSignedTransaction(call, await validatedRelayerDetails(ctx.relayer, call, details ?? {}));
+    const validated = await validatedRelayerDetails(ctx.relayer, call, details ?? {});
+    // Reserved before the debit and the journal entry, so a failed read leaves nothing paid.
+    const nonce = await nextRelayerNonce(ctx.relayer);
+    const signed = await beforeRelayerSend(ctx.relayer, nonce, () => ctx.relayer.getSignedTransaction(call, { ...validated, ...(nonce === undefined ? {} : { nonce }) }));
     const transaction_hash = signedTransactionHash(signed, await ctx.provider.getChainId());
-    await ctx.assertPaidAvailable?.();
-    if (ctx.funding && ctx.funding.durable !== false) await ctx.funding.debit({ kind: kind === 'recover' ? 'recovery' : 'deployment', account: result.address, maxFee: signedMaxFee(signed), id: transaction_hash });
-    await journal.beforeSend({ kind, ...result, transaction_hash, sender_address: signed.sender_address, nonce: signed.nonce });
-    await ctx.assertPaidAvailable?.();
+    await beforeRelayerSend(ctx.relayer, nonce, async () => {
+      await ctx.assertPaidAvailable?.();
+      if (ctx.funding && ctx.funding.durable !== false) await ctx.funding.debit({ kind: kind === 'recover' ? 'recovery' : 'deployment', account: result.address, maxFee: signedMaxFee(signed), id: transaction_hash });
+      await journal.beforeSend({ kind, ...result, transaction_hash, sender_address: signed.sender_address, nonce: signed.nonce });
+      await ctx.assertPaidAvailable?.();
+    });
     const proofBroadcast = kind === 'recover' && details?.proof ? ctx.proofBroadcast : undefined;
     const response = await (proofBroadcast ?? ctx.provider).invokeSignedTx(signed).catch((error: unknown) => {
+      settleRelayerNonce(ctx.relayer, nonce, relayerSendOutcome(error));
       if (proofBroadcast && error instanceof RpcError && error.code === INVALID_PROOF_RPC
         && error.request.method === 'starknet_addInvokeTransaction') {
         // The only endpoint rejected this proof during admission. This hash never entered the pool.

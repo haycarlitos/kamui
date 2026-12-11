@@ -11,7 +11,7 @@ import {
   type FundingPolicy,
 } from '../sponsor/funding';
 import { MAX_SPONSORED_CALLDATA, maxFee, requireSignedFeeBounds, parseSponsorRequest, sponsorOutsideExecution, type SponsorContext } from './sponsor';
-import { RELAYER_NONCE_MEMORY_MS, nextRelayerNonce } from './transaction';
+import { RELAYER_NONCE_MEMORY_MS, forgetRelayerNonce, nextRelayerNonce } from './transaction';
 
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const OTHER_ACCOUNT = '0x4ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
@@ -135,7 +135,7 @@ describe('preflight refusals are free; possible paid sends consume the budget', 
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'sponsored' })).toBe(1);
   });
 
-  test('relayer sends in one block carry consecutive nonces, and a refused send forgets them', async () => {
+  test('relayer sends in one block carry consecutive nonces; a refused send hands back only its own', async () => {
     const { ctx, sent } = context({ anonymous: { txPerPeriod: 10 } });
     // The chain still answers 7 while the first sends sit in the pool.
     (ctx.relayer as any).getNonce = async () => 7n;
@@ -145,13 +145,52 @@ describe('preflight refusals are free; possible paid sends consume the budget', 
     (ctx.relayer as any).getNonce = async () => 20n;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
     expect(sent[3].details.nonce).toBe(20n);
-    // A send the gateway refused never entered the pool: the next nonce is read again.
+    // A send the gateway refused never entered the pool: its nonce (21) is handed back, while 20 stays in the pool.
     const execute = ctx.relayer.execute;
     (ctx.relayer as any).execute = async () => { throw reverted(); };
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('400 REVERTED: Kamui: invalid owner signature');
     (ctx.relayer as any).execute = execute;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
-    expect(sent[4].details.nonce).toBe(20n);
+    expect(sent[4].details.nonce).toBe(21n);
+    // The gateway refused the nonce itself: what was remembered is wrong and the chain is read again.
+    (ctx.relayer as any).execute = async () => { throw new RpcError({ code: 52, message: 'Invalid transaction nonce' } as any, 'starknet_addInvokeTransaction', {}); };
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('400 REVERTED: the account refused the call');
+    (ctx.relayer as any).getNonce = async () => 30n;
+    (ctx.relayer as any).execute = execute;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(sent[5].details.nonce).toBe(30n);
+    // No answer at all: the transaction may be in the pool, so the nonce stays taken.
+    (ctx.relayer as any).execute = async () => { throw new Error('socket hang up'); };
+    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toThrow('socket hang up');
+    (ctx.relayer as any).execute = execute;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(sent[6].details.nonce).toBe(32n);
+    forgetRelayerNonce(ctx.relayer);
+  });
+
+  test('a refused debit while sends are pending keeps their reservations, and a failed nonce read debits nothing', async () => {
+    const { ctx, sent, funding } = context({ anonymous: { txPerPeriod: 10 } });
+    (ctx.relayer as any).getNonce = async () => 7n;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    // The third request is refused by the ledger before anything is sent. Nonces 7 and 8 are in the pool.
+    const debit = funding.debit.bind(funding);
+    (funding as any).debit = async () => { throw new HttpError(429, 'FUNDING_CAP'); };
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('429 FUNDING_CAP');
+    (funding as any).debit = debit;
+    // The next send continues the sequence instead of reusing a nonce that is still pending.
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(sent.map((s) => s.details.nonce)).toEqual([7n, 8n, 9n]);
+    // Both nonce reads fail: the request fails before the debit, so the budget is untouched and a retry is paid once.
+    const used = funding.used('sponsor', 3_600_000, null);
+    (ctx.relayer as any).getNonce = async () => { throw new Error('nonce unavailable'); };
+    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toThrow('nonce unavailable');
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(used);
+    expect(sent).toHaveLength(3);
+    (ctx.relayer as any).getNonce = async () => 7n;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(sent[3].details.nonce).toBe(10n);
+    forgetRelayerNonce(ctx.relayer);
   });
 
   test('a remembered relayer nonce expires, and a relayer without getNonce is left alone', async () => {
