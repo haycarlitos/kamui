@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { DROP_CHECK_INTERVAL_MS, DROP_CONFIRM_MS } from './job-runner';
 import { RpcError } from 'starknet';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -93,6 +94,141 @@ test('a confirmed deployment after restart does not reconstruct JWT or proof; re
       expect(jobs.status(id(2)).status).toBe('succeeded');
     } finally { jobs.close(); temp.remove(); }
   }
+});
+
+const notFound = () => new RpcError({ code: 29, message: 'Transaction hash not found' } as never, 'starknet_getTransactionReceipt', {});
+
+test('a journaled recovery the node never saw is finished once it has looked dropped for the whole window', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  let clock = 1_000_000;
+  const jobs = new RecoveryJobs({ path: temp.path, now: () => clock });
+  try {
+    const nonceReads: string[] = [];
+    const lagging = { getTransactionReceipt: async () => { throw notFound(); } };
+    const single = {
+      getNonceForAddress: async (address: string) => { nonceReads.push(address); return '0x5'; },
+      getTransactionReceipt: async () => { throw notFound(); },
+    };
+    const running = { status: 'running' as const, phase: 'reconciling' as const, transaction_hash: result.transaction_hash };
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(nonceReads).toEqual(['0xa']);
+    expect(jobs.status(id())).toEqual(running);
+    // Within the check interval: no further RPC.
+    clock += DROP_CHECK_INTERVAL_MS - 1;
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(nonceReads.length).toBe(1);
+    // A status poll (no single-endpoint provider) neither decides nor resets the window.
+    await jobs.reconcile(lagging as any, id());
+    clock = 1_000_000 + DROP_CONFIRM_MS - DROP_CHECK_INTERVAL_MS;
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(nonceReads.length).toBe(2);
+    expect(jobs.status(id())).toEqual(running);
+    clock = 1_000_000 + DROP_CONFIRM_MS;
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(jobs.status(id())).toEqual({ status: 'failed', error: 'RECOVERY_INTERRUPTED', httpStatus: 409, transaction_hash: result.transaction_hash });
+    jobs.submit(id(2), request, async () => result, failure);
+    await tick();
+    expect(jobs.status(id(2)).status).toBe('succeeded');
+  } finally { jobs.close(); temp.remove(); }
+});
+
+test('the drop window restarts when one check does not show the transaction as dropped', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  let clock = 0;
+  let nonce = '0x5';
+  const jobs = new RecoveryJobs({ path: temp.path, now: () => clock });
+  try {
+    const lagging = { getTransactionReceipt: async () => { throw notFound(); } };
+    const single = { getNonceForAddress: async () => nonce, getTransactionReceipt: async () => { throw notFound(); } };
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    clock = DROP_CONFIRM_MS / 2; nonce = '0x4'; // a node behind the first one
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    clock = DROP_CONFIRM_MS; nonce = '0x5';
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(jobs.status(id()).status).toBe('running');
+    clock = 2 * DROP_CONFIRM_MS;
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(jobs.status(id()).status).toBe('failed');
+  } finally { jobs.close(); temp.remove(); }
+});
+
+test('a receipt seen by the main provider, even pre-confirmed, restarts the drop window', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  let clock = 0;
+  const jobs = new RecoveryJobs({ path: temp.path, now: () => clock });
+  try {
+    const lagging = { getTransactionReceipt: async () => { throw notFound(); } };
+    const preConfirmed = { getTransactionReceipt: async () => ({ finality_status: 'PRE_CONFIRMED', execution_status: 'SUCCEEDED' }) };
+    const single = { getNonceForAddress: async () => '0x5', getTransactionReceipt: async () => { throw notFound(); } };
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    clock = DROP_CONFIRM_MS - 15_000;
+    await jobs.reconcile(preConfirmed as any, undefined, single as any);
+    clock = DROP_CONFIRM_MS;
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(jobs.status(id()).status).toBe('running');
+    clock = 2 * DROP_CONFIRM_MS;
+    await jobs.reconcile(lagging as any, undefined, single as any);
+    expect(jobs.status(id()).status).toBe('failed');
+  } finally { jobs.close(); temp.remove(); }
+});
+
+test('only TXN_HASH_NOT_FOUND from the main provider starts a drop check', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  const jobs = new RecoveryJobs({ path: temp.path });
+  try {
+    let checks = 0;
+    const single = { getNonceForAddress: async () => { checks++; return '0x9'; }, getTransactionReceipt: async () => { throw notFound(); } };
+    await jobs.reconcile({ getTransactionReceipt: async () => { throw Error('429 Too Many Requests'); } } as any, undefined, single as any);
+    expect(checks).toBe(0);
+    expect(jobs.status(id()).status).toBe('running');
+  } finally { jobs.close(); temp.remove(); }
+});
+
+test('a missing receipt keeps the lock while its nonce is unused, unreadable, or the single-endpoint answer is not TXN_HASH_NOT_FOUND', async () => {
+  const cases: [string, unknown][] = [
+    ['nonce not yet used', { getNonceForAddress: async () => '0x4', getTransactionReceipt: async () => { throw notFound(); } }],
+    ['nonce unreadable', { getNonceForAddress: async () => { throw Error('rpc down'); }, getTransactionReceipt: async () => { throw notFound(); } }],
+    ['other receipt error', { getNonceForAddress: async () => '0x9', getTransactionReceipt: async () => { throw Error('timeout'); } }],
+    ['other rpc error', { getNonceForAddress: async () => '0x9', getTransactionReceipt: async () => { throw new RpcError({ code: 24, message: 'Block not found' } as never, 'starknet_getTransactionReceipt', {}); } }],
+  ];
+  for (const [name, dropCheck] of cases) {
+    const temp = directory();
+    await crash(temp.path, 'recover');
+    const jobs = new RecoveryJobs({ path: temp.path });
+    try {
+      await jobs.reconcile({ getTransactionReceipt: async () => { throw notFound(); } } as any, undefined, dropCheck as any);
+      expect({ name, status: jobs.status(id()) }).toEqual({ name, status: { status: 'running', phase: 'reconciling', transaction_hash: result.transaction_hash } });
+      expect(() => jobs.submit(id(2), request, async () => result, failure)).toThrow('IN_PROGRESS');
+    } finally { jobs.close(); temp.remove(); }
+  }
+});
+
+test('a missing receipt is never treated as dropped without a single-endpoint provider', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  const jobs = new RecoveryJobs({ path: temp.path });
+  try {
+    // A provider that could answer the nonce from another node is not used for the decision.
+    await jobs.reconcile({ getNonceForAddress: async () => '0x9', getTransactionReceipt: async () => { throw notFound(); } } as any);
+    expect(jobs.status(id())).toEqual({ status: 'running', phase: 'reconciling', transaction_hash: result.transaction_hash });
+  } finally { jobs.close(); temp.remove(); }
+});
+
+test('a receipt that the fallback missed but the single endpoint has finishes the job normally', async () => {
+  const temp = directory();
+  await crash(temp.path, 'recover');
+  const jobs = new RecoveryJobs({ path: temp.path });
+  try {
+    await jobs.reconcile({ getTransactionReceipt: async () => { throw notFound(); } } as any, undefined, {
+      getNonceForAddress: async () => '0x5',
+      getTransactionReceipt: async () => ({ finality_status: 'ACCEPTED_ON_L2', execution_status: 'SUCCEEDED' }),
+    } as any);
+    expect(jobs.status(id()).status).toBe('succeeded');
+  } finally { jobs.close(); temp.remove(); }
 });
 
 test('active uncertainty does not expire under terminal retention or temporarily missing receipt status', async () => {

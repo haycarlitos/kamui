@@ -8,7 +8,7 @@ import type { RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { metrics } from '../../metrics';
 import { isNetworkVolume, type VolumeProbe } from '../../storage/volume';
-import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow as Row, type Awaitable, type RecoveryWork, type RecoveryFailure } from './job-runner';
+import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow as Row, type Awaitable, type RecoveryWork, type RecoveryFailure, type DropCheckProvider } from './job-runner';
 import type { RecoverRequest, RecoverResult } from './recover';
 
 export type RecoveryStatus =
@@ -30,7 +30,7 @@ export interface RecoveryJobsService {
   submit(id: string, request: JobRequest, work: RecoveryWork, failure: RecoveryFailure): Awaitable<void>;
   status(id: string): Awaitable<RecoveryStatus>;
   assertAccountAvailable(account: string): Awaitable<void>;
-  reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string): Promise<void>;
+  reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider): Promise<void>;
   resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void>;
   close(): Awaitable<void>;
 }
@@ -85,7 +85,7 @@ export class RecoveryJobs {
       markReconciling: (row, hash) => this.db.query('UPDATE recovery_jobs SET state = ? WHERE id = ? AND finished_at IS NULL AND intent = ?').run(JSON.stringify({ status: 'running', phase: 'reconciling', transaction_hash: hash }), row.id, row.intent).changes === 1,
       recordProofRejection: (row, intent) => this.db.query('UPDATE recovery_jobs SET intent = ? WHERE id = ? AND fingerprint = ? AND account = ? AND finished_at IS NULL AND intent IS ?')
         .run(intent, row.id, row.fingerprint, row.account, row.intent).changes === 1,
-      finishInvalidProof: finishExpected, // SQLite has no funding ledger.
+      finishWithoutFee: finishExpected, // SQLite has no funding ledger.
       finishExpected,
     };
     this.runner = new RecoveryJobRunner(persistence, this.durable, () => this.now());
@@ -138,8 +138,8 @@ export class RecoveryJobs {
     this.runner.start(key, work, failure);
   }
 
-  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string): Promise<void> {
-    await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id));
+  async reconcile(provider: Pick<RpcProvider, 'getTransactionReceipt'>, id?: string, dropCheck?: DropCheckProvider): Promise<void> {
+    await this.runner.reconcile(provider, id === undefined ? undefined : this.key(id), dropCheck);
   }
 
   async resolveSuperseded(originalHash: string, replacementHash: string, provider: Pick<RpcProvider, 'getTransactionReceipt' | 'getTransactionByHash'>): Promise<void> {
