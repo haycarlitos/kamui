@@ -10,7 +10,7 @@ browser ──{ account, calldata }──▶ your server ──+ x-kamui-app-key
 
 ## Getting approved
 
-Ask the Kamui team to register your app. Registration sets your budget (transactions and fees per period, per account and overall) and gives you:
+[Open an issue in the Kamui repository](https://github.com/starknet-innovation/kamui/issues) with your app's name, the origins it runs on and the network; the Kamui team registers it. Registration sets your budget (transactions and fees per period, per account and overall) and gives you:
 
 | Value | Where it goes |
 |---|---|
@@ -49,17 +49,20 @@ The **account** is the authority over what the call may do: a call outside the s
 
 ## Errors
 
-Errors come back as `{ "error": "CODE" }` and `sponsor()` throws `sponsor: CODE`. The common ones:
+Errors come back as `{ "error": "CODE" }` with an HTTP status, and `sponsor()` throws a `KamuiSponsorError` with `code`, `status` and `retryAfterMs`; `describeSponsorError(code)` says what to do. The common ones:
 
-| Code | Meaning | What to do |
-|---|---|---|
-| `APP_AUTH_REQUIRED` | No credential, or a wrong one | Check your server's headers and secrets |
-| `UNKNOWN_APP_KEY` | App key not registered | Check `KAMUI_APP_KEY` |
-| `CALL_NOT_SPONSORED` | A call is not one your preset sponsors | Pay for it yourself, or ask for the method to be marked sponsored in your preset |
-| `SPONSOR_CAP`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `ACCOUNT_BUDGET_SPENT` | A budget is spent for this period | Wait, or ask for a larger budget |
-| `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | Sponsorship is paused by the operator | Retry later |
-| `FEE_ABOVE_CEILING` | The call costs more than allowed | Split the work into smaller calls |
-| `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | The address is not a Kamui account | Check the connection |
-| `PAYMASTER_SUBMISSION_UNCERTAIN` | The transaction may have been sent | Check the chain before you retry |
+| Code | Status | Meaning | What to do |
+|---|---|---|---|
+| `APP_AUTH_REQUIRED` | 403 | No credential, or a wrong one | Check your server's headers and secrets |
+| `UNKNOWN_APP_KEY` | 403 | App key not registered | Check `KAMUI_APP_KEY` |
+| `CALL_NOT_SPONSORED` | 403 | A call is not one your preset sponsors | Pay for it yourself, or ask for the method to be marked sponsored in your preset |
+| `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | 429 | Your app's, the global or this account's budget is spent for this period | Wait (`retryAfterMs`), or ask for a larger budget |
+| `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | 503, 403, 403 | Sponsorship is paused or off | Retry later, or ask the Kamui team |
+| `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | 402 | The call costs more than allowed | Split the work into smaller calls |
+| `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | The address is not a Kamui account | Check the connection |
+| `REVERTED: <reason>` | 400 | The account refused the call; `detail` carries the reason | `checkSessionEnded`, see [When a call fails](/guide/sessions#when-a-call-fails) |
+| `RELAYER_BUSY` | 503 | Another send took the relayer's nonce; nothing was sent or spent | Send again (`retry-after: 1`) |
+| `RATE_LIMITED` | 429 | Too many attempts from one client or overall | Wait `retryAfterMs`; rate-limit your own route |
+| `PAYMASTER_SUBMISSION_UNCERTAIN`, `RPC_ERROR`, `UPSTREAM_UNAVAILABLE` | 502 | The transaction may have been sent | Check the chain before you retry |
 
-A timeout or a lost answer may still have spent a nonce and budget. Reconcile with the chain before you send the same work again. Full list: [Errors](/reference/errors).
+A timeout or a lost answer may still have spent a nonce and budget. Reconcile with the chain before you send the same work again. Full list, with what was spent: [Errors](/reference/errors#from-the-sponsor-route).

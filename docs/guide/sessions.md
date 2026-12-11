@@ -213,6 +213,8 @@ try {
 
 `checkSessionEnded` is local for an expired session and one read of the account otherwise. It cannot tell a revocation from a change of devices; `watchSession` can, because it sees the event.
 
+A refusal from the sponsor route is a `KamuiSponsorError`: `error.code` is `REVERTED` for the account's refusal, with the contract's reason in `error.detail` (`isSessionRefusal` is true when that reason is `Kamui: invalid session`), and `describeSponsorError(error.code).retry` says whether to send again, wait, or check the chain first. See [Errors](/reference/errors#from-the-sponsor-route).
+
 ### Watching the events yourself
 
 An indexer or a backend can watch the same events without the SDK. They are emitted by the user's account, so filter on its address. The first key is the selector of the event name (`starknet_keccak`):
