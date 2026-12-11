@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
+import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { openBackendStorage } from './backend-storage';
+import { setLogSink } from '../log';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const url = process.env.KAMUI_TEST_POSTGRES_URL;
 const binding = '0x534e5f5345504f4c4941:0x123';
@@ -9,6 +14,47 @@ const binding = '0x534e5f5345504f4c4941:0x123';
 test('PostgreSQL factory refuses ambiguous SQLite paths before opening any store', async () => {
   await expect(openBackendStorage({ STORAGE_BACKEND: 'postgres', DATABASE_URL: 'postgres://localhost/unused', REGISTRY_DB: '/unused/registry.sqlite' }, binding, () => {})).rejects.toThrow('SQLITE_PATHS_WITH_POSTGRES');
   await expect(openBackendStorage({ STORAGE_BACKEND: 'postgres' }, binding, () => {})).rejects.toThrow('DATABASE_URL_REQUIRED');
+});
+
+test('a leftover REGISTRY_JOURNAL_MODE other than DELETE is logged as ignored', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kamui-journal-'));
+  const lines: string[] = [];
+  const previous = setLogSink((line) => { lines.push(line); });
+  try {
+    const obsoleteValue = 'invalid-mode-test-value';
+    const storage = await openBackendStorage({ REGISTRY_DB: join(dir, 'registry.sqlite'), REGISTRY_JOURNAL_MODE: obsoleteValue }, binding, () => {});
+    expect((storage.store as { journalMode: string }).journalMode).toBe('delete');
+    await storage.close();
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({ event: 'registry_journal_mode_ignored', used: 'DELETE' });
+    expect(lines[0]).not.toContain(obsoleteValue);
+    lines.length = 0;
+    await (await openBackendStorage({ REGISTRY_DB: join(dir, 'registry.sqlite'), REGISTRY_JOURNAL_MODE: 'delete' }, binding, () => {})).close();
+    expect(lines).toHaveLength(0);
+  } finally {
+    setLogSink(previous);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test.each(['registry.sqlite', 'recovery.sqlite'])('converting %s from WAL can be retried after closing another connection', async (file) => {
+  const dir = mkdtempSync(join(tmpdir(), 'kamui-wal-'));
+  const path = join(dir, file);
+  const env = { REGISTRY_DB: join(dir, 'registry.sqlite'), RECOVERY_DB: join(dir, 'recovery.sqlite') };
+  try {
+    const existing = new Database(path);
+    try {
+      existing.exec('PRAGMA journal_mode = WAL; CREATE TABLE example (value TEXT); INSERT INTO example VALUES (\'retained\')');
+      await expect(openBackendStorage(env, binding, () => {})).rejects.toThrow('SQLITE_JOURNAL_MODE_BUSY');
+    } finally { existing.close(); }
+
+    await (await openBackendStorage(env, binding, () => {})).close();
+    const reopened = new Database(path, { readonly: true });
+    try {
+      expect(reopened.query('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'delete' });
+      expect(reopened.query('SELECT value FROM example').get()).toEqual({ value: 'retained' });
+    } finally { reopened.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 describe.skipIf(!url)('PostgreSQL backend storage factory (explicit disposable database)', () => {
@@ -23,8 +69,13 @@ describe.skipIf(!url)('PostgreSQL backend storage factory (explicit disposable d
       await admin.unsafe(`CREATE DATABASE "${database}"`);
       const target = new URL(url!);
       target.pathname = '/' + database;
-      const env = { STORAGE_BACKEND: 'postgres', DATABASE_URL: target.toString() };
-      first = await openBackendStorage(env, binding, () => { leaseLost++; });
+      const env = { STORAGE_BACKEND: 'postgres', DATABASE_URL: target.toString(), REGISTRY_JOURNAL_MODE: 'WAL' };
+      const lines: string[] = [];
+      const previous = setLogSink((line) => { lines.push(line); });
+      try {
+        first = await openBackendStorage(env, binding, () => { leaseLost++; });
+      } finally { setLogSink(previous); }
+      expect(lines.map((line) => JSON.parse(line).event)).not.toContain('registry_journal_mode_ignored');
       expect(first.backend).toBe('postgres');
       expect(first.recoveryJobs.durable).toBe(true);
       expect(first.store.journalMode).toBe('postgresql');

@@ -9,5 +9,6 @@
 **/playwright-report
 **/dist
 spikes
-contracts
+contracts/**
+!contracts/scripts/package.json
 docs

@@ -1,7 +1,6 @@
-# Upstream checkout and local tooling for the S1 spike (see spikes/s1/README.md)
-spikes/s1/social-account/
-spikes/s1/tools/
 node_modules/
+# Leftovers of the removed S1 spike (local upstream checkout and tooling)
+spikes/
 # Secrets and local config
 .env
 .env.*
