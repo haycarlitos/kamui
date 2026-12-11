@@ -33,3 +33,21 @@ input[type="file"] { font: inherit; max-width: 100%; }
 ol.steps { padding-left: 24px; margin: 8px 0; }
 ol.steps li { margin: 4px 0; color: #5c5c66; }
 ol.steps li[aria-current="step"] { color: #1b1b1f; font-weight: 600; }
+
+
+/* Sign-in page: one primary action, the rest folded under "More ways to sign in". */
+h3 { font-size: 15px; margin: 20px 0 4px; }
+.signin-primary { margin: 12px 0 0; }
+.signin-primary button { display: block; width: 100%; max-width: 360px; margin: 10px 0 0; min-height: 44px; }
+.signin-primary .note { margin: 12px 0 0; }
+.signin-passkey { margin-top: 8px; }
+.signin-passkey button { min-height: 44px; }
+details.more { margin: 24px 0 0; border-top: 1px solid #ececf0; padding-top: 4px; }
+details.more > summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 10px 0; }
+details.more > summary:hover { text-decoration: underline; }
+details.more h3 { margin-top: 12px; }
+@media (max-width: 480px) {
+  main { margin: 20px auto; padding: 0 16px; }
+  button, a.back { min-height: 44px; }
+  .signin-primary button { max-width: none; }
+}

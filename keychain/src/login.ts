@@ -43,8 +43,8 @@ const MAX_RECOVERY_FILE_BYTES = 16_384;
 /** Shows the right page for where things stand. Passed in by main.ts, which owns routing. */
 type Resume = () => Promise<void>;
 
-/** Why Google and Apple sign-in are missing on a chain without browser proving. */
-export const NO_BROWSER_PROVING = 'Accounts cannot be created on this site yet. If you already have a passkey or guardians, you can sign in with them.';
+/** Why Google and Apple sign-in are missing on a chain without browser proving. The first sentence is what the page shows (and a test pins). */
+export const NO_BROWSER_PROVING = 'Accounts cannot be created on this site yet. If you already have an account, sign in with your passkey, or recover it with a guardian. To create one, use a Kamui site that offers Google or Apple sign-in.';
 const browserProving = () => config.browserProving !== false;
 
 function assertProvingAvailable() {
@@ -191,13 +191,14 @@ export async function resumeInterruptedLogin(): Promise<'signed-in' | string | n
 export function showSignIn(resume: Resume, reason = '') {
   const pending = pendingRequest();
   const request = pending?.request;
+  const page = el('div', '', 'signin');
   const nodes: Node[] = [el('h2', 'Sign in')];
   if (pending) {
     const origin = new URL(pending.request.redirectUri).origin;
     const asks = pending.kind === 'connect' ? 'wants to connect' : pending.kind === 'execute' ? 'asks you to approve a transaction' : 'asks you to sign a message';
-    nodes.push(el('p', `${origin} ${asks}. Sign in first.`));
+    nodes.push(el('p', `${origin} ${asks}. Sign in first.`, 'origin'));
   }
-  if (reason) nodes.push(el('p', reason, 'note'));
+  if (reason) nodes.push(el('p', reason, 'warn'));
 
   // The recovery file, if the user chooses one. It stays in this page until a sign-in starts.
   let file: PepperFile | null = null;
@@ -232,31 +233,52 @@ export function showSignIn(resume: Resume, reason = '') {
     await startLogin(via, file, resume);
   };
 
+  // One primary action. A first-time user reads one sentence and presses one button; what the
+  // sign-in costs (a few minutes, every session ended) is said once, under it, in plain words.
+  const primary = el('div', '', 'signin-primary');
   if (browserProving()) {
-    nodes.push(
-      el('p', 'Signing in on a new device adds a key for this device to your account. Proving runs in this browser and may take several minutes; it ends every session your apps have, on all your devices.', 'warn'),
-      el('p', 'New-device recovery currently requires a recent desktop Chromium browser with WebAssembly memory64 and at least 8 GB of device RAM recommended.', 'note'),
-      el('p', 'Browser storage can disappear. Safari may clear it after inactivity; private browsing and clearing website data can also remove this device’s key. If a key is lost, you will need another sign-in. A recovery file replaces the account lookup; it does not restore the lost device key or keep sessions alive.', 'note'),
+    primary.append(
+      el('p', `Continue with ${signInServices()} to create your account, or to add this device to the account you already have.`),
       button('Continue with Google', signIn('google'), true),
     );
-    if (config.appleClientId) nodes.push(button('Continue with Apple', signIn('apple'), true));
+    if (config.appleClientId) primary.append(button('Continue with Apple', signIn('apple'), true));
+    primary.append(
+      el('p', 'The first sign-in on a device takes a few minutes and ends every session your sites have, on every device. It needs a recent desktop Chromium browser, with 8 GB of memory recommended.', 'note'),
+    );
   } else {
     const note = el('p', NO_BROWSER_PROVING, 'note');
     note.id = 'no-browser-proving';
-    nodes.push(note);
+    primary.append(note);
   }
-  const passkeyButton = button('Use a passkey', () => signInWithPasskey(resume));
-  passkeyButton.hidden = !webAuthnAvailable();
-  const passkeyNote = el('p', 'If you added a passkey to your account on another device, it signs you in here directly: no proving, and no session is ended.', 'note');
-  passkeyNote.hidden = passkeyButton.hidden;
-  nodes.push(passkeyButton, passkeyNote);
+  primary.append(
+    el('p', 'Browser storage can disappear. If this browser loses this device\'s key (Safari after inactivity, a private window, clearing website data), you sign in again; a recovery file does not bring the key back.', 'note'),
+  );
+  nodes.push(primary);
+
+  // The fast path for someone who already has an account: no wait, no session ended.
+  if (webAuthnAvailable()) {
+    const passkey = el('div', '', 'signin-passkey');
+    passkey.append(
+      el('h3', 'Already have an account?'),
+      el('p', 'A passkey you added to your account on another device signs you in here at once. Nothing is verified for minutes, and no session is ended.', 'note'),
+      button('Use a passkey', () => signInWithPasskey(resume)),
+    );
+    nodes.push(passkey);
+  }
   if (request) nodes.push(button('Cancel', () => answer(request, { ok: false, error: 'cancelled by the user' })));
+
+  // Everything else folds away, so the page is one decision for a first-time user. Where there
+  // is no Google or Apple sign-in these are the only ways in, so they start open; so do they
+  // when a guardian recovery is in progress from this device.
+  const more = el('details', '', 'more');
+  more.append(el('summary', 'More ways to sign in'));
+  more.open = !browserProving();
   const guardianNote = el('p', '', 'note');
   const guardianButton = button('Recover with a guardian', () => showGuardianRecovery(resume));
   guardianNote.hidden = true;
-  nodes.push(
-    el('h2', 'Lost every owner?'),
-    el('p', 'If the account has guardians (a Starknet or Ethereum wallet you named), they can give this device a new key after seven days.', 'note'),
+  more.append(
+    el('h3', 'Lost this device\'s key and your passkeys?'),
+    el('p', 'If your account has guardians (a Starknet or Ethereum wallet you named), they can give this device a new key. A recovery takes seven days, and an owner who still has access can stop it.', 'note'),
     guardianNote,
     guardianButton,
   );
@@ -265,16 +287,19 @@ export function showSignIn(resume: Resume, reason = '') {
     guardianNote.textContent = `A guardian recovery of the account ${short(record.account)} is in progress from this device.`;
     guardianNote.hidden = false;
     guardianButton.textContent = 'Continue the guardian recovery';
+    more.open = true;
   });
   // A recovery file only serves a Google or Apple sign-in.
-  if (browserProving()) nodes.push(
-    el('h2', 'Using a recovery file'),
-    el('p', 'If you kept a recovery file, you can choose it here before you continue. You still sign in as usual; the file only replaces Kamui\'s lookup service, in case it cannot be reached.', 'note'),
+  if (browserProving()) more.append(
+    el('h3', 'Have a recovery file?'),
+    el('p', `Choose it here, then continue with ${signInServices()} as usual. The file tells Kamui which account is yours when its account lookup cannot be reached; it is not a key and does not sign you in by itself.`, 'note'),
     label,
     input,
     fileNote,
   );
-  show(...nodes);
+  nodes.push(more);
+  page.append(...nodes);
+  show(page);
 }
 
 /**

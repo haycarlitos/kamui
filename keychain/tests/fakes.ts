@@ -4,7 +4,7 @@ import { installProverFake } from './prover-fake';
 // interception: a chain with one account, the backend's /recover and /sponsor, the session
 // registry, the pepper service, and the Google and Apple sign-in pages. The keychain's own server, page, storage and content
 // security policy are the real ones.
-import type { BrowserContext, Route } from '@playwright/test';
+import type { BrowserContext, Page, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
 import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
@@ -674,3 +674,10 @@ export async function installApp(context: BrowserContext, origin: string) {
 }
 
 export const selectorOf = selector;
+
+
+/** Opens "More ways to sign in" on the sign-in page, where guardian recovery and the recovery file live. Idempotent. */
+export async function moreWaysToSignIn(page: Page): Promise<void> {
+  const details = page.locator('details.more');
+  if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open))) await details.locator('summary').click();
+}

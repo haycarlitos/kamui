@@ -4,7 +4,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { ec, typedData as snip12 } from 'starknet';
 import { GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_KINDS } from '../../sdk/src';
-import { ACCOUNT, CHAIN_ID, KEYCHAIN, RPC, installFakes, landHeldInitiation, newWorld, type World } from './fakes';
+import { ACCOUNT, CHAIN_ID, KEYCHAIN, RPC, installFakes, landHeldInitiation, moreWaysToSignIn, newWorld, type World } from './fakes';
 
 const WALLET_ADDRESS = '0x04a3b1e00000000000000000000000000000000000000000000000000000abcd';
 const WALLET_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -45,6 +45,7 @@ test.describe('guardian recovery', () => {
 
   test('the guardian in this browser approves, the backend relays, and after the delay the device signs in with its new key', async ({ page }) => {
     const world = await setup(page);
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -99,6 +100,7 @@ test.describe('guardian recovery', () => {
   test('the note about the owners from before can be dismissed, and stays dismissed', async ({ page }) => {
     const world = await setup(page);
     world.recoveryDelayElapsed = true;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -118,6 +120,7 @@ test.describe('guardian recovery', () => {
 
   test('when Starknet cannot be read, the recovery page still says when the recovery can be completed, from what this device kept', async ({ page }) => {
     const world = await setup(page);
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -147,6 +150,7 @@ test.describe('guardian recovery', () => {
     const world = await setup(page);
     // The last one was cancelled by an owner an hour ago; the account refuses another for 11 hours.
     world.lastInitiatedAt = Math.floor(Date.now() / 1000) - 3600;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -157,6 +161,7 @@ test.describe('guardian recovery', () => {
 
   test('once the key made here is an owner, it is never deleted: giving up is refused and then not offered', async ({ page }) => {
     const world = await setup(page);
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -187,6 +192,7 @@ test.describe('guardian recovery', () => {
   test('an account without guardians, or with guardians elsewhere, is told so and nothing is sent', async ({ page }) => {
     const world = await setup(page);
     world.guardians = [{ kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x9999', '0x8888'], weight: 1 }];
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -201,6 +207,7 @@ test.describe('guardian recovery', () => {
   test('the new key is kept before the initiation is sent, so a lost answer does not lose it', async ({ page }) => {
     const world = await setup(page);
     world.initiationAnswerLost = true;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -232,6 +239,7 @@ test.describe('guardian recovery', () => {
     await page.reload();
     world.guardians.push({ kind: '0x' + BigInt(OWNER_KINDS.STARK_SNIP12).toString(16), pubkey: ['0x9999', '0x8888'], weight: 1 });
     world.guardianThreshold = 2;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -251,6 +259,7 @@ test.describe('guardian recovery', () => {
   test('an initiation whose answer was lost before it landed keeps the key until the chain settles it', async ({ page }) => {
     const world = await setup(page);
     world.initiationHeld = true;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -297,6 +306,7 @@ test.describe('guardian recovery', () => {
   test('an initiation that never landed is let go once its approvals expired on chain', async ({ page }) => {
     const world = await setup(page);
     world.initiationHeld = true;
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -318,6 +328,7 @@ test.describe('guardian recovery', () => {
     world.guardianThreshold = 1;
     // The fake account refuses approvals shorter than two felts: make the backend refuse.
     await page.context().route(`${KEYCHAIN}/api/recovery/guardian`, (route) => route.fulfill({ status: 400, json: { error: 'GUARDIAN_REFUSED' } }));
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
@@ -331,6 +342,7 @@ test.describe('guardian recovery', () => {
 
   test('a recovery whose finalization window closed is cleared through the backend before a new one starts', async ({ page }) => {
     const world = await setup(page);
+    await moreWaysToSignIn(page);
     await page.getByRole('button', { name: 'Recover with a guardian' }).click();
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
