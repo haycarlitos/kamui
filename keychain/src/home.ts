@@ -31,6 +31,7 @@ import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, g
 import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { ask, button, code, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
+import { plural } from './time';
 
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
 // is no Google or Apple sign-in to fall back on.
@@ -90,7 +91,7 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
     }
     if (session.scopeEntries !== session.calls.length) {
       box.append(
-        el('p', `Your account holds ${session.scopeEntries} permissions for this session, and Kamui knows ${session.calls.length} of them. It may be able to call more than is shown. Revoke it if you do not recognise it.`, 'warn'),
+        el('p', `Your account holds ${plural(session.scopeEntries, 'permission')} for this session, and Kamui knows ${session.calls.length} of them. It may be able to call more than is shown. Revoke it if you do not recognise it.`, 'warn'),
       );
     }
     box.append(table([], limitRows(session.validUntil, session.maxCalls, session.maxFeePerTx)));
@@ -312,7 +313,7 @@ async function guardiansSection(signing: Signing, record: AccountRecord, reader:
     const what = p.kind === 'add' ? `Adding ${p.label} as a guardian` : p.kind === 'remove' ? `Removing ${p.label}` : `Requiring ${p.label}`;
     nodes.push(
       p.ready
-        ? button(`Finish: ${what.toLowerCase()}`, async () => {
+        ? button(`Finish: ${what[0]!.toLowerCase()}${what.slice(1)}`, async () => {
             status('Completing the change…');
             await send([p.execute], 'Change completed.');
           })

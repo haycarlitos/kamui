@@ -25,6 +25,7 @@ import { config, provider } from './context';
 import { storedStarkOwner } from './owner';
 import { ask, button, code, el, noteDone, sameFelt, short, show, status } from './ui';
 import { clearPendingGuardianRecovery, loadPendingGuardianRecovery, saveLogin, savePendingGuardianRecovery, type PendingGuardianRecoveryRecord } from './vault';
+import { localTime, relative } from './time';
 import { ethereumProvider, inWords, starknetWallets } from './wallets';
 
 type Resume = () => Promise<void>;
@@ -240,7 +241,7 @@ export async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, 
       // The initiation may still be on its way to the chain. If it lands, the key made here is
       // the only one that can complete it, so it is kept until the chain settles the question.
       nodes.push(
-        el('p', `The account does not show this recovery yet, but the request that starts it may still be on its way. This device keeps the new key until the recovery shows up or can no longer start${record.expiresAt ? ` (${inWords(record.expiresAt)} at the latest)` : ''}.`, 'warn'),
+        el('p', `The account does not show this recovery yet, but the request that starts it may still be on its way. This device keeps the new key until the recovery shows up or can no longer start${record.expiresAt ? ` (${relative(record.expiresAt)} at the latest, ${localTime(record.expiresAt)})` : ''}.`, 'warn'),
         button('Check again', () => showRecoveryStatus(record, resume), true),
       );
     }

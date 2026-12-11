@@ -102,10 +102,4 @@ export async function ethereumWalletAcceptance(ethereum: Eip1193Provider, accoun
   return { signer, call: addOwnerOfKindCall(account, signer.kind, signer.pubkey, acceptance) };
 }
 
-/** "in 47 hours", "in 3 minutes", "now". */
-export function inWords(validAfter: number): string {
-  const seconds = validAfter - Math.floor(Date.now() / 1000);
-  if (seconds <= 0) return 'now';
-  if (seconds < 3600) return `in ${Math.max(1, Math.ceil(seconds / 60))} minutes`;
-  return `in ${Math.ceil(seconds / 3600)} hours`;
-}
+export { inWords } from './time';

@@ -65,7 +65,7 @@ test.describe('reviewed presets', () => {
     await expect(page.getByText('0x2f8ce9fc…f43dfc')).toBeVisible();
     await expect(page.getByRole('cell', { name: 'Move move', exact: true })).toBeVisible();
     await expect(page.getByRole('cell', { name: 'Moves your piece one square.', exact: true })).toBeVisible();
-    await expect(page.getByText('at most 20 sponsored')).toBeVisible();
+    await expect(page.getByText('at most 20, all paid by Kamui')).toBeVisible();
 
     await page.getByRole('button', { name: 'Approve' }).click();
     const answer = await answerAt(page, APP, store);
@@ -90,7 +90,7 @@ test.describe('reviewed presets', () => {
     await expect(page.getByRole('cell', { name: 'Pay an entry fee transfer', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Spending limits' })).toBeVisible();
     await expect(page.getByRole('cell', { name: '1 STRK', exact: true })).toBeVisible();
-    await expect(page.getByText('1.5 STRK every 60 min')).toBeVisible();
+    await expect(page.getByText('1.5 STRK every hour')).toBeVisible();
 
     await page.getByRole('button', { name: 'Approve' }).click();
     const answer = await answerAt(page, OTHER_SITE, store);

@@ -301,8 +301,8 @@ test.describe('connection requests', () => {
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.getByText('It calls itself "Example Game"')).toBeVisible();
     await expect(page.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
-    await expect(page.getByText('at most 20 sponsored')).toBeVisible();
-    await expect(page.getByText('none: every transaction must be sponsored')).toBeVisible();
+    await expect(page.getByText('at most 20, all paid by Kamui')).toBeVisible();
+    await expect(page.getByText('none: every transaction is paid by Kamui')).toBeVisible();
     await expect(page.getByText('can also sign messages as your account')).toBeVisible();
     // The request left the address bar as soon as it was read.
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
@@ -337,7 +337,7 @@ test.describe('connection requests', () => {
     await expect(page.getByRole('heading', { name: 'Spending limits' })).toBeVisible();
     // Amounts read in whole units, with the token's name.
     await expect(page.getByRole('cell', { name: '1 STRK', exact: true })).toBeVisible();
-    await expect(page.getByText('1.5 STRK every 60 min')).toBeVisible();
+    await expect(page.getByText('1.5 STRK every hour')).toBeVisible();
     await page.getByRole('button', { name: 'Approve' }).click();
     expect((await answerAt(page, store)).ok).toBe(true);
     expect(world.sponsorRequests[0]!.calls.map((call) => call.selector)).toEqual([
@@ -354,7 +354,7 @@ test.describe('connection requests', () => {
       limits: [{ token: OTHER_TOKEN, maxPerCall: 100n, maxPerWindow: 150n, windowSeconds: 3600 }],
     });
     await expect(page.getByRole('cell', { name: '100 units', exact: true })).toBeVisible();
-    await expect(page.getByText('150 units every 60 min')).toBeVisible();
+    await expect(page.getByText('150 units every hour')).toBeVisible();
     await expect(page.getByText('Kamui could not identify this token')).toBeVisible();
     // It can still be approved: the limit is enforced on chain in raw units either way.
     await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
@@ -726,10 +726,10 @@ test.describe('sessions', () => {
     await expect(session.getByText('It called itself "Example Game".')).toBeVisible();
     await expect(session.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await expect(session.getByRole('cell', { name: 'transfer', exact: true })).toBeVisible();
-    await expect(session.getByText('at most 20 sponsored')).toBeVisible();
-    await expect(session.getByText('none: every transaction must be sponsored')).toBeVisible();
+    await expect(session.getByText('at most 20, all paid by Kamui')).toBeVisible();
+    await expect(session.getByText('none: every transaction is paid by Kamui')).toBeVisible();
     await expect(session.getByRole('cell', { name: '1 STRK', exact: true })).toBeVisible();
-    await expect(session.getByText('1.5 STRK every 60 min')).toBeVisible();
+    await expect(session.getByText('1.5 STRK every hour')).toBeVisible();
     await expect(session.getByRole('button', { name: 'Revoke' })).toBeVisible();
     // Nothing waits on this device once the registry has the record.
     expect(await vaultKeys(page)).not.toContain('unrecorded-sessions');
@@ -975,9 +975,9 @@ test.describe('sessions', () => {
     await expect(session.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await expect(session.getByRole('cell', { name: 'end_turn', exact: true })).toHaveCount(0);
     await expect(session.getByText('Your account holds 2 permissions for this session, and Kamui knows 1 of them.')).toBeVisible();
-    await expect(session.getByText('at most 20 sponsored')).toBeVisible();
+    await expect(session.getByText('at most 20, all paid by Kamui')).toBeVisible();
     await expect(session.getByRole('cell', { name: '5 STRK', exact: true })).toBeVisible();
-    await expect(session.getByText('50 STRK every 120 min')).toBeVisible();
+    await expect(session.getByText('50 STRK every 2 hours')).toBeVisible();
   });
 
   test('a session that may spend a token with no limit is flagged', async ({ page, context }) => {

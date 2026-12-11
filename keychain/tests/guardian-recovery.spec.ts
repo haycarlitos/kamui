@@ -52,7 +52,7 @@ test.describe('guardian recovery', () => {
     await expect(page.getByText('Guardian 1: Starknet wallet (Fake Wallet (Starknet wallet), in this browser)')).toBeVisible();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
     await expect(page.getByRole('heading', { name: 'Recovery in progress' })).toBeVisible();
-    await expect(page.getByText('The guardians approved. The recovery can be completed in 168 hours', { exact: false })).toBeVisible();
+    await expect(page.getByText('The guardians approved. The recovery can be completed in 7 days (', { exact: false })).toBeVisible();
     const started = world.guardianRecoveryRequests[0]!;
     expect(started.action).toBe('initiate');
     expect(BigInt(started.newKind)).toBe(BigInt(OWNER_KINDS.STARK));
