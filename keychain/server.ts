@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
 import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
+import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
 
 const ROOT = `${import.meta.dir}/..`;
 const production = process.env.NODE_ENV === 'production';
@@ -141,18 +142,16 @@ else {
   if (!build.success) throw new Error('KEYCHAIN_BUILD_FAILED');
   script = await build.outputs[0]!.text();
 }
-// The theme: KAMUI_THEME picks auto (default: the device's light or dark setting), dark or light;
-// theme/tokens.css holds the tokens and the fonts it names are the only files served from
-// theme/fonts (an allow-list, no listing).
-const THEMES = ['auto', 'dark', 'light'] as const;
-const theme = (THEMES as readonly string[]).includes(process.env.KAMUI_THEME ?? '') ? process.env.KAMUI_THEME! : 'auto';
+// The theme (theme/README.md): KAMUI_THEME_DIR is a folder with tokens.css and fonts/*.woff2,
+// by default the one bundled with the keychain; KAMUI_THEME picks one of the names that
+// tokens.css offers (auto, the default, follows the device). The fonts served are exactly the
+// woff2 files in that folder (an allow-list, no listing).
+const themeDir = process.env.KAMUI_THEME_DIR ?? `${import.meta.dir}/theme`;
+const { tokens, themes: themeChoices, fonts } = await loadTheme(themeDir);
+const theme = pickTheme(process.env.KAMUI_THEME, themeChoices);
+if (process.env.KAMUI_THEME && theme !== process.env.KAMUI_THEME) console.warn(`KAMUI_THEME=${process.env.KAMUI_THEME} is not a theme in ${themeDir}/tokens.css (${themeChoices.join(', ')}); using auto`);
 const page = (await Bun.file(`${import.meta.dir}/index.html`).text()).replace('data-theme="auto"', `data-theme="${theme}"`);
 const style = await Bun.file(`${import.meta.dir}/style.css`).text();
-const tokens = await Bun.file(`${import.meta.dir}/theme/tokens.css`).text();
-const fonts = new Map<string, Uint8Array>();
-for (const name of ['inter', 'jetbrains-mono']) {
-  fonts.set(`/theme/fonts/${name}.woff2`, new Uint8Array(await Bun.file(`${import.meta.dir}/theme/fonts/${name}.woff2`).arrayBuffer()));
-}
 
 // Only this origin's own script and style run. The page may talk to itself, the RPC and the
 // pepper service, and nothing may put it in a frame.
@@ -215,7 +214,7 @@ Bun.serve({
     }
     if (url.pathname === '/main.js') return respond(script, 'text/javascript');
     if (url.pathname === '/style.css') return respond(style, 'text/css');
-    if (url.pathname === '/theme/tokens.css') return respond(tokens, 'text/css');
+    if (url.pathname === TOKENS_PATH) return respond(tokens, 'text/css');
     if (fonts.has(url.pathname) && request.method === 'GET') return new Response(fonts.get(url.pathname)!, { headers: { ...security, 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable' } });
     if (url.pathname === '/config.json') return respond(JSON.stringify(config), 'application/json');
     if (url.pathname.startsWith('/api/')) {
