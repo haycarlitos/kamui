@@ -10,7 +10,7 @@ import { HttpError } from '../../http';
 import { log } from '../../log';
 import { metrics } from '../../metrics';
 import { requireSignedFeeBounds, type SponsorResult } from './sponsor';
-import { signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
+import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
 import { shortStringFelt } from '../../short-string';
@@ -60,7 +60,7 @@ export function parseGuardianRecovery(body: GuardianRecoveryRequest, now: number
 
 export type GuardianRecoveryContext = Omit<WalletSponsorContext, 'provider' | 'relayer'> & {
   provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract' | 'getTransactionReceipt' | 'getBlock' | 'invokeSignedTx'>;
-  relayer: Pick<Account, 'estimateInvokeFee' | 'getSignedTransaction'>;
+  relayer: Pick<Account, 'estimateInvokeFee' | 'getSignedTransaction'> & Partial<Pick<Account, 'getNonce'>>;
 };
 
 /**
@@ -123,16 +123,21 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
     requireSignedFeeBounds(estimate);
     // Sign in memory and record the transaction's hash with the debit, before broadcasting:
     // whatever happens to the answer, the next attempt is judged by this hash's receipt.
-    const signed = await ctx.relayer.getSignedTransaction(parsed.call, { resourceBounds: estimate.resourceBounds, tip: 0n });
+    // The nonce comes from the shared allocator, so a recovery that follows a sponsored send in
+    // the same block does not repeat its nonce; reserved before the debit, handed back if nothing is sent.
+    const relayerNonce = await nextRelayerNonce(ctx.relayer);
+    const signed = await beforeRelayerSend(ctx.relayer, relayerNonce, () => ctx.relayer.getSignedTransaction(parsed.call, { resourceBounds: estimate.resourceBounds, tip: 0n, ...(relayerNonce === undefined ? {} : { nonce: relayerNonce }) }));
     const transaction_hash = signedTransactionHash(signed, ctx.chainId);
-    await ctx.assertPaidAvailable?.();
-    await funding.debitGuardianRelayAttempt!(
-      { kind: 'recovery', account: parsed.account, maxFee: signedMaxFee(signed), id: debitId, external: false },
-      { base, attempt, transactionHash: transaction_hash, expiresAt: parsed.action === 'initiate' ? parsed.expiresAt! : null },
-    );
-    await ctx.assertPaidAvailable?.();
+    await beforeRelayerSend(ctx.relayer, relayerNonce, async () => {
+      await ctx.assertPaidAvailable?.();
+      await funding.debitGuardianRelayAttempt!(
+        { kind: 'recovery', account: parsed.account, maxFee: signedMaxFee(signed), id: debitId, external: false },
+        { base, attempt, transactionHash: transaction_hash, expiresAt: parsed.action === 'initiate' ? parsed.expiresAt! : null },
+      );
+      await ctx.assertPaidAvailable?.();
+    });
     // No refund after this boundary: an error can conceal a paid submission.
-    const response = await ctx.provider.invokeSignedTx(signed);
+    const response = await sendWithRelayerNonce(ctx.relayer, relayerNonce, () => ctx.provider.invokeSignedTx(signed));
     if (!('transaction_hash' in response) || BigInt(response.transaction_hash) !== BigInt(transaction_hash)) throw new Error('TRANSACTION_HASH_MISMATCH');
     return { transaction_hash };
   });

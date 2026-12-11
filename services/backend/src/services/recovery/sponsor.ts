@@ -21,7 +21,7 @@ import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
 import { type RecoverContext } from './recover';
-import { withRelayerLock } from './transaction';
+import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, withRelayerLock } from './transaction';
 import type { FundingController } from '../sponsor/funding';
 
 export type SponsorRequest = { account: string; calldata: string[] };
@@ -160,20 +160,27 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
       // Even a thrown local RPC answer can conceal acceptance: never release that attempt.
       const send = async () => {
         await ctx.assertPaidAvailable?.();
-        try {
-          await ctx.funding.debit({ kind: 'sponsor', account: req.account, appKey, credential, maxFee: fee, external: Boolean(ctx.paymaster) });
-        } catch (e) {
-          if (e instanceof HttpError) {
-            if (e.message === 'FUNDING_CAP') decide('refused_budget');
-            else if (e.message === 'ACCOUNT_FUNDING_CAP') decide('refused_account_budget');
-            else if (e.message === 'FUNDING_FEE_CEILING') decide('refused_fee');
-            else if (e.message === 'FUNDING_DISABLED') decide('disabled');
+        // Under the lock: consecutive nonces let a player's moves overlap instead of waiting a
+        // block each. Reserved before the debit, so a nonce read that fails leaves nothing paid,
+        // and settled by the broadcast's outcome, so a refused debit or a refused send hands back
+        // its own reservation and never the ones of earlier sends still in the pool.
+        const nonce = ctx.paymaster ? undefined : await nextRelayerNonce(ctx.relayer);
+        await beforeRelayerSend(ctx.relayer, nonce, async () => {
+          try {
+            await ctx.funding.debit({ kind: 'sponsor', account: req.account, appKey, credential, maxFee: fee, external: Boolean(ctx.paymaster) });
+          } catch (e) {
+            if (e instanceof HttpError) {
+              if (e.message === 'FUNDING_CAP') decide('refused_budget');
+              else if (e.message === 'ACCOUNT_FUNDING_CAP') decide('refused_account_budget');
+              else if (e.message === 'FUNDING_FEE_CEILING') decide('refused_fee');
+              else if (e.message === 'FUNDING_DISABLED') decide('disabled');
+            }
+            throw e;
           }
-          throw e;
-        }
-        await ctx.assertPaidAvailable?.();
+          await ctx.assertPaidAvailable?.();
+        });
         if (ctx.paymaster && execution) return ctx.paymaster.execute(req.account, execution);
-        return ctx.relayer.execute(call, { resourceBounds: estimate.resourceBounds, tip: 0n });
+        return sendWithRelayerNonce(ctx.relayer, nonce, () => ctx.relayer.execute(call, { resourceBounds: estimate.resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) }));
       };
       ({ transaction_hash } = ctx.paymaster ? await send() : await withRelayerLock(ctx.relayer, send));
     } catch (e) {

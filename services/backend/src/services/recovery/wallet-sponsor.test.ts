@@ -9,6 +9,7 @@ import { OWNER_ENVELOPE_TAG, OWNER_KINDS } from '../../../../../sdk/src/signers'
 import { parseWalletManagement, sponsorWalletManagement, type WalletSponsorContext } from './wallet-sponsor';
 import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, MemoryFunding, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingLimit } from '../sponsor/funding';
 import { shortStringFelt } from '../../short-string';
+import { forgetRelayerNonce } from './transaction';
 
 const now=1_800_000_000,chainId='0x534e5f5345504f4c4941' as const,account='0x123',classHash='0x456';
 const window={executeBefore:now+600};
@@ -32,6 +33,26 @@ test('wallet signed hash matches SDK and explicit self-management calls use owne
   expect(seen.signatureHash).toBe(parsed.messageHash);expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);expect(seen.appAuth).toBe(0);
   expect(seen.details.skipValidate).toBe(false);expect(seen.details.tip).toBe(0n);
   for(const call of [revokeSessionCall(account,'0x5'),removeOwnerCall(account,'0x5'),addOwnerCall(account,'0x6',['0x7','0x8']),{contractAddress:account,entrypoint:'remove_spending_policy',calldata:['0x5','0x987']}]) expect(parseWalletManagement(signed([call]),chainId,now).request.account).toBe(account);
+});
+
+test('the relayer nonce is read before the debit: a failed read debits nothing and the same signed request is paid once on retry',async()=>{
+  const {ctx,seen}=context();
+  let sentDetails:any;
+  ctx.relayer.execute=async(_call,details)=>{seen.sent++;sentDetails=details;return{transaction_hash:'0xabc'};};
+  (ctx.relayer as any).getNonce=async()=>{throw Error('nonce unavailable');};
+  const body=signed(undefined,'0x9');
+  await expect(sponsorWalletManagement(body,ctx)).rejects.toThrow('nonce unavailable');
+  expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);
+  (ctx.relayer as any).getNonce=async()=>'0x5';
+  expect(await sponsorWalletManagement(body,ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);expect(sentDetails.nonce).toBe(5n);
+  // A signed window that closes during the nonce read is refused by the recheck after the read, before the debit.
+  let clock=now;
+  const late={...ctx,now:()=>clock};
+  (late.relayer as any).getNonce=async()=>{clock=now+601;return '0x6';};
+  await expect(sponsorWalletManagement(signed(undefined,'0xa'),late)).rejects.toThrow('WALLET_OUTSIDE_WINDOW');
+  expect(seen.debits).toBe(1);expect(seen.sent).toBe(1);
+  forgetRelayerNonce(ctx.relayer);
 });
 
 test('an owner envelope is forwarded with its real length; sessions and untagged or short envelopes are refused before RPC',async()=>{

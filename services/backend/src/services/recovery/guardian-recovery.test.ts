@@ -5,7 +5,8 @@ import { OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { HttpError } from '../../http';
 import { MemoryFunding, disabledFundingPolicy, type FundingDebit, type GuardianRelayAttempt } from '../sponsor/funding';
 import { parseGuardianRecovery, sponsorGuardianRecovery, type GuardianRecoveryContext, type GuardianRecoveryRequest } from './guardian-recovery';
-import { signedTransactionHash } from './transaction';
+import { forgetRelayerNonce, signedTransactionHash } from './transaction';
+import { sponsorOutsideExecution } from './sponsor';
 import fixture from './fixtures/invoke-v3.json';
 
 const now = 1_800_000_000, chainId = fixture.chainId, account = '0x123', classHash = '0x456';
@@ -37,7 +38,7 @@ function memoryFunding() {
 
 function context() {
   const { funding, debits } = memoryFunding();
-  const seen = { rpc: 0, estimated: 0, sent: [] as string[], debits, calls: [] as string[], signed: 0 };
+  const seen = { rpc: 0, estimated: 0, sent: [] as string[], debits, calls: [] as string[], signed: 0, signedNonces: [] as (bigint | undefined)[] };
   const chain = { receipts: new Map<string, Receipt>(), timestamp: now, nonce: '0x5' };
   const ctx: GuardianRecoveryContext = {
     classHash, chainId, now: () => now,
@@ -56,7 +57,7 @@ function context() {
     relayer: {
       estimateInvokeFee: async () => { seen.estimated++; return { overall_fee: 3n, resourceBounds: bounds } as any; },
       // Each signature is another transaction: the relayer's nonce moves.
-      getSignedTransaction: (async () => ({ ...fixture.transaction, nonce: '0x' + (0x1000 + seen.signed++).toString(16) })) as any,
+      getSignedTransaction: (async (_call: unknown, details: { nonce?: bigint }) => { seen.signedNonces.push(details.nonce); return { ...fixture.transaction, nonce: '0x' + (0x1000 + seen.signed++).toString(16) }; }) as any,
     },
     funding: funding as any,
   };
@@ -190,4 +191,32 @@ test('the API image needs nothing outside its copied workspace sources (services
     }
   }
   expect(offenders).toEqual([]);
+});
+
+test('a recovery that follows a sponsored send on the same relayer takes the next nonce, not the chain\'s', async () => {
+  const { ctx, seen } = context();
+  // One relayer object for every route. The chain still answers 7 while the sponsored send sits in the pool.
+  const relayer = ctx.relayer as any;
+  relayer.getNonce = async () => 7n;
+  const sent: any[] = [];
+  relayer.execute = async (_call: unknown, details: unknown) => { sent.push(details); return { transaction_hash: '0xabc' }; };
+  const wide = { txPerPeriod: 1000, periodSeconds: 3600, perAccountPerPeriod: 1000, maxFeePerTx: 10n ** 18n, maxFeePerPeriod: 10n ** 21n, perAccountMaxFeePerPeriod: 10n ** 21n };
+  const sponsorCtx = {
+    classHash, relayer,
+    provider: { getClassHashAt: async () => classHash },
+    funding: new MemoryFunding({ global: wide, operations: { sponsor: wide, deployment: wide, recovery: wide, wallet: wide }, apps: {}, anonymous: wide, allowExternalPaymaster: false }, { now: () => now, requireCredentials: false }),
+  } as any;
+  await sponsorOutsideExecution({ account, calldata: ['0x1', '0x2'] }, null, sponsorCtx);
+  expect(sent[0].nonce).toBe(7n);
+  const result = await sponsorGuardianRecovery(initiate(), ctx);
+  expect(result.transaction_hash).toBe(seen.sent[0]!);
+  expect(seen.signedNonces).toEqual([8n]);
+  // A debit refused after the reservation hands the nonce back: the next signer gets 9 again.
+  const debit = ctx.funding!.debitGuardianRelayAttempt!;
+  ctx.funding!.debitGuardianRelayAttempt = async () => { throw new HttpError(409, 'FUNDING_ALREADY_DEBITED'); };
+  await expect(sponsorGuardianRecovery({ account, action: 'clear' }, ctx)).rejects.toThrow('FUNDING_ALREADY_DEBITED');
+  ctx.funding!.debitGuardianRelayAttempt = debit;
+  await sponsorGuardianRecovery({ account, action: 'clear' }, ctx);
+  expect(seen.signedNonces).toEqual([8n, 9n, 9n]);
+  forgetRelayerNonce(relayer);
 });
