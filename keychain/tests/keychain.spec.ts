@@ -1274,8 +1274,9 @@ test.describe('sessions', () => {
     // The relayer is slow; the user closes the window while Kamui waits for it. The grant lands all the same.
     world.sponsorDelayMs = 1500;
     await page.getByRole('button', { name: 'Approve' }).click();
-    await expect.poll(() => world.sponsorRequests.length).toBe(0);
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
     await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
     await page.close();
     await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
     expect(world.registry.size).toBe(0);
@@ -1310,6 +1311,7 @@ test.describe('sessions', () => {
     world.sponsorDelayMs = 1500;
     await page.getByRole('button', { name: 'Approve' }).click();
     await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
     await page.close();
     await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
     const accountPage = await context.newPage();

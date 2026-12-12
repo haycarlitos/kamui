@@ -549,8 +549,7 @@ export async function installFakes(context: BrowserContext, world: World) {
 
   await context.route(new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`), async (route) => {
     const request = route.request().postDataJSON();
-    if (world.sponsorDelayMs) await new Promise((resolve) => setTimeout(resolve, world.sponsorDelayMs));
-    // The page that asked may have been closed during the delay: the chain moves on all the same.
+    // The page that asked may close after the request reaches the relayer.
     const reply = (body: unknown, status = 200) => json(route, body, status).catch(() => {});
     if (world.sponsorError) {
       const error = world.sponsorError;
@@ -562,6 +561,7 @@ export async function installFakes(context: BrowserContext, world: World) {
     const nonce = hex(BigInt(request.calldata[1]));
     const calls = outsideCalls(request.calldata);
     world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, nonce, calls, signature: outsideSignature(request.calldata) });
+    if (world.sponsorDelayMs) await new Promise((resolve) => setTimeout(resolve, world.sponsorDelayMs));
     if (uncertain === 'dropped') return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
     // The account takes a nonce once; the relayer's preflight sees the second use revert, as the chain would.
     if (world.usedNonces.has(nonce)) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
