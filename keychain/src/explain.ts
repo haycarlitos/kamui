@@ -323,8 +323,11 @@ export function explain(error: unknown): Explained {
   // A transaction starknet.js waited for, accepted and reverted (waitForTransaction with errorStates).
   const reverted = /^REVERTED: (ACCEPTED_ON_L2|ACCEPTED_ON_L1|PRE_CONFIRMED|RECEIVED)$/.exec(message);
   if (reverted) {
-    const response = (error as { response?: { revert_reason?: unknown } }).response;
-    const reason = typeof response?.revert_reason === 'string' ? response.revert_reason : '';
+    // starknet.js attaches the transaction status, whose revert text is `failure_reason`
+    // (starknet_getTransactionStatus); `revert_reason` is the receipt's name for it.
+    const response = (error as { response?: { failure_reason?: unknown; revert_reason?: unknown } }).response;
+    const text = response?.failure_reason ?? response?.revert_reason;
+    const reason = typeof text === 'string' ? text : '';
     return sentence(revertSentence(reason) ?? 'Starknet accepted the transaction, but your account refused the change, so nothing changed. If another device changed your account meanwhile, reload the page and try again.', reason ? `${message}; ${reason}` : message);
   }
 
