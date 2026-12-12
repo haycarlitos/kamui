@@ -56,7 +56,7 @@ Errors come back as `{ "error": "CODE" }` and `sponsor()` throws `sponsor: CODE`
 | `APP_AUTH_REQUIRED` | No credential, or a wrong one | Check your server's headers and secrets |
 | `UNKNOWN_APP_KEY` | App key not registered | Check `KAMUI_APP_KEY` |
 | `CALL_NOT_SPONSORED` | A call is not one your preset sponsors | Pay for it yourself, or ask for the method to be marked sponsored in your preset |
-| `SPONSOR_CAP`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `ACCOUNT_BUDGET_SPENT` | A budget is spent for this period | Wait, or ask for a larger budget |
+| `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | The app's or global budget, or this account's budget, is spent for this period | Wait, or ask for a larger budget |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | Sponsorship is paused by the operator | Retry later |
 | `FEE_ABOVE_CEILING` | The call costs more than allowed | Split the work into smaller calls |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | The address is not a Kamui account | Check the connection |

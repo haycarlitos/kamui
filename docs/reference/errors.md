@@ -49,8 +49,8 @@ When the request itself cannot be read or trusted, the keychain shows the reason
 | `BAD_OUTSIDE_WINDOW` (400) | The outside execution's time window is invalid |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS`, `CONTRACT_NOT_FOUND` | Not a deployed Kamui account of the current class |
 | `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | The transaction costs more than the per-transaction cap |
-| `SPONSOR_CAP`, `FUNDING_CAP` | Your app's or the global budget for the period is spent |
-| `ACCOUNT_FUNDING_CAP`, `ACCOUNT_BUDGET_SPENT` | This account's budget for the period is spent |
+| `FUNDING_CAP` | Your app's or the global budget for the period is spent |
+| `ACCOUNT_FUNDING_CAP` | This account's budget for the period is spent |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | Sponsorship is paused or off |
 | `PAYMASTER_SUBMISSION_UNCERTAIN` | The transaction may have been sent. Check the chain before retrying |
 | `API_UNAVAILABLE` (502) | The backend did not answer in time |
