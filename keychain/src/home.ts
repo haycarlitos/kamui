@@ -46,13 +46,15 @@ type Resume = () => Promise<void>;
  * Sends calls from the account, signed by this device's owner and paid by Kamui, and waits for
  * them. A transaction the network accepts and then reverts is a failure, not a success: it is
  * thrown, and explain.ts says what the account refused. `done` is the line the next page shows,
- * with the transaction linked.
+ * with the transaction linked; it is noted only once `confirm`, the caller's check that the
+ * account now shows the change, has passed, so a failed check never leaves a success behind.
  */
-async function sendAsOwner(signing: Signing, record: AccountRecord, calls: Call[], done: string): Promise<string> {
+async function sendAsOwner(signing: Signing, record: AccountRecord, calls: Call[], done: string, confirm?: () => Promise<void>): Promise<string> {
   const call = await signing.outside(calls, Math.floor(Date.now() / 1000) + 600);
   const transaction = await sponsor(`${config.apiUrl}/wallet/sponsor`, call);
   status('Waiting for the network…');
   await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
+  await confirm?.();
   noteDone(done, { hash: transaction, chainId: record.chainId });
   return transaction;
 }
@@ -105,8 +107,9 @@ async function sessionsSection(signing: Signing, record: AccountRecord, reader: 
       button('Revoke', async () => {
         if (!(await ask(`Revoke the session for ${session.origin}? The site will have to ask you again.`, 'Yes, revoke'))) return false;
         status('Revoking the session…');
-        await sendAsOwner(signing, record, [revokeSessionCall(record.account, session.publicKey)], `Session for ${session.origin} revoked.`);
-        if ((await reader.session(session.publicKey)).exists) throw new Error('The revocation was sent but the account still shows the session.');
+        await sendAsOwner(signing, record, [revokeSessionCall(record.account, session.publicKey)], `Session for ${session.origin} revoked.`, async () => {
+          if ((await reader.session(session.publicKey)).exists) throw new Error('The revocation was sent but the account still shows the session.');
+        });
         // The refreshed account page prunes the revisions it observes dead.
         await registryFor(signing, record).remove(session.publicKey).catch(() => {});
         await showHome(signing, record, resume);
@@ -163,8 +166,9 @@ async function addPasskey(signing: Signing, record: AccountRecord, reader: Kamui
   status(retire ? 'Adding the passkey and retiring this device key…' : 'Adding the passkey to your account…');
   const calls = [addOwnerOfKindCall(record.account, signer.kind, signer.pubkey, acceptance)];
   if (retire) calls.push(removeOwnerCall(record.account, retire));
-  await sendAsOwner(signing, record, calls, retire ? 'Done: this device now signs with the passkey, and its old key was removed from your account.' : 'Passkey added to your account.');
-  if ((await reader.ownerSlot(signer.kind, signer.pubkey)) === null) throw new Error('The passkey was sent but the account does not show it. If another device changed your account meanwhile, try again.');
+  await sendAsOwner(signing, record, calls, retire ? 'Done: this device now signs with the passkey, and its old key was removed from your account.' : 'Passkey added to your account.', async () => {
+    if ((await reader.ownerSlot(signer.kind, signer.pubkey)) === null) throw new Error('The passkey was sent but the account does not show it. If another device changed your account meanwhile, try again.');
+  });
   const publicKey = { x: bytesToHex(passkey.publicKey.x), y: bytesToHex(passkey.publicKey.y) };
   if (retire) {
     // The two calls were one transaction, so the device key is gone if the passkey is there. Keep
@@ -216,9 +220,8 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
   }
   nodes.push(el('p', 'A wallet you add is an owner: it can approve sessions, sign for your account and remove other owners. Adding one ends every session on your account.', 'note'));
   if (!room) nodes.push(el('p', `Your account has ${MAX_OWNERS} owners, the most it can hold. Remove one before adding a wallet.`, 'note'));
-  const added = async (kind: string, pubkey: string[]) => {
+  const shown = (kind: string, pubkey: string[]) => async () => {
     if ((await reader.ownerSlot(kind, pubkey)) === null) throw new Error('The wallet was sent but the account does not show it. If another device changed your account meanwhile, try again.');
-    await showHome(signing, record, resume);
   };
   for (const wallet of wallets) {
     if (!room) break;
@@ -228,8 +231,8 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
         status(`${wallet.name} accepts ownership…`);
         const { signer, call } = await starknetWalletAcceptance(wallet, record.chainId, record.account, owners, anchor, refuseIfGuardian);
         status('Adding the wallet to your account…');
-        await sendAsOwner(signing, record, [call], `${wallet.name} added as an owner of your account.`);
-        await added(signer.kind, signer.pubkey);
+        await sendAsOwner(signing, record, [call], `${wallet.name} added as an owner of your account.`, shown(signer.kind, signer.pubkey));
+        await showHome(signing, record, resume);
       }),
     );
   }
@@ -244,8 +247,8 @@ async function walletsSection(signing: Signing, record: AccountRecord, reader: K
         status('The Ethereum wallet accepts ownership…');
         const { signer, call } = await ethereumWalletAcceptance(ethereum, record.account, owners, anchor, refuseIfGuardian);
         status('Adding the wallet to your account…');
-        await sendAsOwner(signing, record, [call], 'Ethereum wallet added as an owner of your account.');
-        await added(signer.kind, signer.pubkey);
+        await sendAsOwner(signing, record, [call], 'Ethereum wallet added as an owner of your account.', shown(signer.kind, signer.pubkey));
+        await showHome(signing, record, resume);
       }),
     );
   }
