@@ -111,7 +111,7 @@ The search `sessionCall` uses, for apps that build outside executions themselves
 
 ### `sponsor(url, call, send?): Promise<string>`
 
-`POST {url}` with `{ account, calldata }` and returns `transaction_hash`. Throws a [`KamuiSponsorError`](#kamuisponsorerror) on an error answer, a failed request or an answer without a hash. `send` defaults to `fetch`; pass your own to add headers server-side.
+`POST {url}` with `{ account, calldata }` and returns `transaction_hash`. The unreleased SDK throws a [`KamuiSponsorError`](#kamuisponsorerror) on an error answer, a failed request or an answer without a hash. `send` defaults to `fetch`; pass your own to add headers server-side.
 
 ### `KamuiSponsorError`
 

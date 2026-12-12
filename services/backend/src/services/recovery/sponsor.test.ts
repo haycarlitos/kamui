@@ -156,8 +156,8 @@ describe('preflight refusals are free; possible paid sends consume the budget', 
     expect(sent[3].details.nonce).toBe(20n);
     // A send the gateway refused at validation never entered the pool: its nonce (21) is handed back, while 20 stays in the pool.
     const execute = ctx.relayer.execute;
-    (ctx.relayer as any).execute = async () => { throw new RpcError({ code: 55, message: 'Account validation failed', data: 'Kamui: invalid owner signature' } as any, 'starknet_addInvokeTransaction', {}); };
-    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('400 REVERTED: Kamui: invalid owner signature');
+    (ctx.relayer as any).execute = async () => { throw rpc(VALIDATION_FAILED, 'private relayer validation details'); };
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_VALIDATION_FAILED');
     (ctx.relayer as any).execute = execute;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
     expect(sent[4].details.nonce).toBe(21n);
@@ -332,7 +332,7 @@ describe('the relayer\'s failures keep their causes apart', () => {
   });
 
   test('refusals, a busy relayer, an unfunded relayer and a node failure are told apart', async () => {
-    expect(relayerRefusal(rpc(VALIDATION_FAILED, "('Kamui: invalid session')"), 'sponsor')).toMatchObject({ decision: 'reverted', error: { status: 400, message: 'REVERTED: Kamui: invalid session' } });
+    expect(relayerRefusal(rpc(VALIDATION_FAILED, "('Kamui: invalid session')"), 'sponsor')).toMatchObject({ decision: 'relayer_validation_failed', error: { status: 503, message: 'RELAYER_VALIDATION_FAILED' } });
     expect(relayerRefusal(reverted(), 'sponsor')).toMatchObject({ decision: 'reverted', error: { status: 400, message: 'REVERTED: Kamui: invalid owner signature' } });
     expect(relayerRefusal(rpc(NONCE_REFUSED), 'sponsor')).toMatchObject({ decision: 'relayer_busy', error: { status: 503, message: 'RELAYER_BUSY', retryAfterSeconds: 1 } });
     const { result: unfunded, lines } = await logged(async () => [relayerRefusal(rpc(UNFUNDED), 'sponsor'), relayerRefusal(rpc(INSUFFICIENT_RESOURCES), 'wallet')]);
@@ -372,9 +372,9 @@ describe('the relayer\'s failures keep their causes apart', () => {
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
     expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_busy' })).toBe(1);
-    // The gateway refused the signature: nothing in the pool, but the refusal is a REVERTED and stays debited, as before.
+    // Sender validation failed and the attempt stays debited.
     sendFails(rpc(VALIDATION_FAILED, "('Kamui: invalid session')"));
-    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('400 REVERTED: Kamui: invalid session');
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_VALIDATION_FAILED');
     expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
     // A duplicate means the pool already holds it; an unexpected error may conceal acceptance: both stay debited and are the node's.
     sendFails(rpc(DUPLICATE));
@@ -384,7 +384,7 @@ describe('the relayer\'s failures keep their causes apart', () => {
     const { result } = await logged(() => status(sponsorOutsideExecution(call(), null, ctx)));
     expect(result).toBe('503 RELAYER_UNFUNDED');
     expect(funding.used('sponsor', 3_600_000, null)).toBe(3);
-    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'reverted' })).toBe(1);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_validation_failed' })).toBe(1);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'failed' })).toBe(1);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_unfunded' })).toBe(1);
     // The budget of 3 is spent by the three attempts that stayed debited, not by the released one.

@@ -49,7 +49,7 @@ The **account** is the authority over what the call may do: a call outside the s
 
 ## Errors
 
-Errors come back as `{ "error": "CODE" }` with an HTTP status, and `sponsor()` throws a `KamuiSponsorError` with `code`, `status` and `retryAfterMs`; `describeSponsorError(code)` says what to do. The common ones:
+Errors come back as `{ "error": "CODE" }` with an HTTP status, and SDK 0.2.0 includes the refusal code in the error message. The unreleased SDK adds typed errors and retry guidance. The common ones:
 
 | Code | Status | Meaning | What to do |
 |---|---|---|---|
@@ -62,6 +62,7 @@ Errors come back as `{ "error": "CODE" }` with an HTTP status, and `sponsor()` t
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | The address is not a Kamui account | Check the connection |
 | `REVERTED: <reason>` | 400 | The account refused the call; `detail` carries the reason | `checkSessionEnded`, see [When a call fails](/guide/sessions#when-a-call-fails) |
 | `RELAYER_BUSY` | 503 | The relayer's nonce was out of step; it is re-read on the next send. Nothing was sent or spent | Send again (`retry-after: 1`) |
+| `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender | Retry later |
 | `RATE_LIMITED` | 429 | Too many attempts from one client or overall | Wait `retryAfterMs`; rate-limit your own route |
 | `PAYMASTER_SUBMISSION_UNCERTAIN`, `RPC_ERROR`, `UPSTREAM_UNAVAILABLE` | 502 | The transaction may have been sent | Check the chain before you retry |
 

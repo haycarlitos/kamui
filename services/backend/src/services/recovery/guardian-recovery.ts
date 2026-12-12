@@ -93,10 +93,9 @@ async function attemptFailed(provider: GuardianRecoveryContext['provider'], last
 /**
  * What an RPC error from the relayer's estimate or send answers on this route, or the error
  * itself when it is the node's failure and the wrapper answers RPC_ERROR. A contract refusal is
- * GUARDIAN_REFUSED whichever of the three error types the node reported the revert as (a plain
- * CONTRACT_ERROR, an execution error at the estimate, a validation failure at the gateway); the
- * reason is the contract's own and is not passed on, as before. A busy or unfunded relayer
- * answers as on the other routes.
+ * GUARDIAN_REFUSED for a contract or transaction execution error. The contract's reason is
+ * kept private. Relayer failures, including validation of the sender, use the same codes as
+ * the other sponsor routes.
  */
 function guardianRefusal(error: unknown): unknown {
   const refusal = error instanceof RpcError ? relayerRefusal(error, 'recovery') : null;

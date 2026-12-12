@@ -211,7 +211,9 @@ export async function sponsorWalletManagement(body: SponsorRequest, ctx: WalletS
     return result;
   } catch(error) {
     const code=error instanceof HttpError?error.message:'';
-    metrics.sponsor.inc({budget:'wallet',decision:code==='RELAYER_BUSY'?'relayer_busy':code==='RELAYER_UNFUNDED'?'relayer_unfunded':error instanceof HttpError && error.status<500?'refused':'failed'});
+    const relayerFailure = code === 'RELAYER_BUSY' || code === 'RELAYER_UNFUNDED' || code === 'RELAYER_VALIDATION_FAILED';
+    const decision = relayerFailure ? code.toLowerCase() : error instanceof HttpError && error.status < 500 ? 'refused' : 'failed';
+    metrics.sponsor.inc({ budget: 'wallet', decision });
     throw error;
   }
 }

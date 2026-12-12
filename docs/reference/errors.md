@@ -5,7 +5,7 @@ Four ways an error reaches your app:
 1. The keychain answers a request with `{ ok: false, error }`, and `finishConnect`, `finishExecute` and `finishSignMessage` throw it as `Error('keychain: <reason>')`.
 2. Popup mode fails to get an answer at all: a `KeychainPopupError` with a `code`.
 3. A wallet connector refuses before anything is signed: a `KamuiWalletError` with a `code`.
-4. The sponsor route refuses or fails: a `KamuiSponsorError` with a `code`, a `status` and, when the backend sent one, `retryAfterMs`.
+4. The sponsor route refuses or fails. The unreleased SDK throws a `KamuiSponsorError` with a `code`, a `status` and, when the backend sent one, `retryAfterMs`.
 
 The backend answers every refusal as `{ "error": "CODE" }` with an HTTP status, and nothing else: no free text, except the contract's own reason after `REVERTED: ` and the pepper service's code after `PEPPER_SERVICE: `. The tables below are checked against the backend source by a test (`services/backend/src/errors-documented.test.ts`): every code the backend can answer is here, and every code here exists.
 
@@ -58,7 +58,7 @@ When the request itself cannot be read or trusted, the keychain shows the reason
 
 ## From the sponsor route
 
-`sponsor()` throws a `KamuiSponsorError`:
+The npm SDK at version 0.2.0 throws a plain error with the sponsor refusal in its message. The unreleased SDK adds `KamuiSponsorError` and `describeSponsorError`:
 
 | Field | |
 |---|---|
@@ -126,6 +126,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `REVERTED: <reason>` | 400 | The account, or a contract it called, refused. `reason` is the contract's own text when it has a Kamui prefix (`Kamui: invalid session`, `Spending: over per-call limit`, `Owners: already an owner`, `Guardians: not ready`, `Session: already expired`, `Ops: timelock not met`, `Account: unauthorized`), else `the account refused the call` | `isSessionRefusal(error)` is true for it. Call `checkSessionEnded`; see [When a call fails](/guide/sessions#when-a-call-fails) | no when the fee estimate refused (the usual case); yes when the gateway refused the send |
 | `RELAYER_BUSY` | 503 | The relayer's nonce was out of step and the gateway refused the send before the pool; the nonce is re-read on the next send. `retry-after: 1` | Send the same call again | no, released |
 | `RELAYER_UNFUNDED` | 503 | The relayer cannot pay fees: an operator outage, logged as one | Retry later | no at the estimate; yes if the send was refused |
+| `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender. The operator should check its signer and account configuration | Retry later | no at the estimate; yes if the send was refused |
 | `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | The node's estimate did not carry all three V3 resource bounds | Retry later | no |
 | `PAYMASTER_SUBMISSION_UNCERTAIN` | 502 | The external paymaster did not answer cleanly: transport failure, a non-2xx, or a malformed answer. The transaction may have been sent | Check the chain before you sign another call | yes |
 | `RPC_ERROR` | 502 | The Starknet node answered an error that is none of the above (a node 429 or 5xx, a duplicate transaction) | Before the send: retry later. After the send: the transaction may be in the pool; check the chain | no at the estimate; yes after the send |
@@ -162,7 +163,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `FUNDING_ALREADY_DEBITED` | 409 | This account and nonce were paid for before (the debit id is the nonce), and the send's outcome is unknown | yes |
 | `DURABLE_FUNDING_REQUIRED` | 503 | No durable funding ledger | no |
 | `WALLET_CHAIN_MISMATCH` | 503 | The node's chain id is not the configured one | no |
-| `RELAYER_BUSY`, `RELAYER_UNFUNDED`, `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | As on `/sponsor`; `RELAYER_BUSY` releases the paid nonce reservation | `RELAYER_BUSY` no; others as on `/sponsor` |
+| `RELAYER_BUSY`, `RELAYER_UNFUNDED`, `RELAYER_VALIDATION_FAILED`, `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | As on `/sponsor`; `RELAYER_BUSY` releases the paid nonce reservation | `RELAYER_BUSY` no; others as on `/sponsor` |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | as above | The `wallet` operation's bounds | no |
 | `WALLET_SUBMISSION_UNCERTAIN` | 502 | The relayer or paymaster answered without a valid hash, or the node failed after the debit | yes |
 | `RPC_ERROR` | 502 | A node failure before the debit | no |
@@ -179,7 +180,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `DURABLE_FUNDING_REQUIRED`, `WALLET_CHAIN_MISMATCH` | 503 | As on `/wallet/sponsor` |
 | `GUARDIAN_STATE_UNREADABLE` | 503 | The node did not answer the reads the route needs (latest block, the earlier attempt's receipt, the nonce) |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | as above | The `recovery` operation's bounds |
-| `RELAYER_BUSY`, `RELAYER_UNFUNDED` | 503 | As on `/sponsor`. At the fee estimate nothing is paid; when the gateway refused the send at admission, the attempt and its debit are forgotten, so the step can be sent again |
+| `RELAYER_BUSY`, `RELAYER_UNFUNDED`, `RELAYER_VALIDATION_FAILED` | 503 | As on `/sponsor`. At the fee estimate nothing is paid; when the gateway refused the send at admission, the attempt and its debit are forgotten, so the step can be sent again |
 | `RPC_ERROR` | 502 | Any other node failure. After the send the transaction may be in the pool and the attempt stays paid |
 
 ### `/registry/sessions`, `/registry/sessions/list`, `/registry/sessions/remove`: the session registry

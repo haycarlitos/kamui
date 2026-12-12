@@ -161,10 +161,10 @@ test('after the debit, only a relayer nonce the gateway refused releases the pai
   expect(seen.sent).toBe(2);
 });
 
-test('after the debit, a refusal keeps its reason and a node failure is an uncertain submission; both stay debited',async()=>{
+test('after the debit, relayer validation and funding failures and uncertain submissions stay debited',async()=>{
   resetMetrics();
   for(const [error,expected,decision] of [
-    [rpcError(55,"Transaction validation error: ('Kamui: invalid signature')"),'400 REVERTED: Kamui: invalid signature','refused'],
+    [rpcError(55,"Transaction validation error: ('Kamui: invalid signature')"),'503 RELAYER_VALIDATION_FAILED','relayer_validation_failed'],
     [rpcError(59),'502 WALLET_SUBMISSION_UNCERTAIN','failed'],
     [rpcError(63),'502 WALLET_SUBMISSION_UNCERTAIN','failed'],
     [rpcError(54),'503 RELAYER_UNFUNDED','relayer_unfunded'],

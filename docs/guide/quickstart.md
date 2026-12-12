@@ -74,26 +74,23 @@ history.replaceState(null, '', location.pathname); // take the answer out of the
 
 ```ts
 import { RpcProvider } from 'starknet';
-import { KamuiSponsorError, beginExtend, describeSponsorError, sessionCall, sponsor } from '@starknetfoundation/kamui-sdk';
+import { beginExtend, sessionCall, sponsor } from '@starknetfoundation/kamui-sdk';
 
 const provider = new RpcProvider({ nodeUrl: 'https://your-sepolia-node.example/rpc/v0_9' });
+
+if (!connection) throw new Error('Connect a Kamui account before sending a sponsored call.');
 
 const prepared = await sessionCall(connection, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }], provider);
 if (!prepared) {
   // The session has used all its `maxCalls`: renew it with the same terms, or connect again.
   location.assign(beginExtend(connection, SESSION, localStorage));
 } else {
-  try {
-    const transactionHash = await sponsor('/api/kamui/sponsor', prepared.call);
-    console.log('sent', transactionHash);
-  } catch (error) {
-    if (error instanceof KamuiSponsorError) console.warn(describeSponsorError(error.code).title, error.code, error.status);
-    throw error;
-  }
+  const transactionHash = await sponsor('/api/kamui/sponsor', prepared.call);
+  console.log('sent', transactionHash);
 }
 ```
 
-`sessionCall` returns `null` once the session's calls are used up ([renewing a session](/guide/sessions#renewing-a-session)); `sponsor()` throws a [`KamuiSponsorError`](/reference/errors#from-the-sponsor-route) with a `code` to branch on, and `describeSponsorError(code)` says what to do.
+`sessionCall` returns `null` once the session's calls are used up ([renewing a session](/guide/sessions#renewing-a-session)); See [Errors](/reference/errors#from-the-sponsor-route) for sponsor refusal codes and retry guidance.
 
 That is the whole loop. Next: [what a session can and cannot do](/guide/sessions).
 

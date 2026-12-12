@@ -77,7 +77,7 @@ export function revertReason(e: RpcError): string {
   return known ? known[1]!.trimEnd() : 'the account refused the call';
 }
 
-export type RelayerRefusal = { error: HttpError; decision: 'reverted' | 'relayer_busy' | 'relayer_unfunded' };
+export type RelayerRefusal = { error: HttpError; decision: 'reverted' | 'relayer_busy' | 'relayer_unfunded' | 'relayer_validation_failed' };
 
 /**
  * What an RPC error from the relayer's fee estimate or send means to the caller, or null when
@@ -95,7 +95,12 @@ export function relayerRefusal(e: RpcError, kind: 'sponsor' | 'wallet' | 'recove
     log('error', 'relayer_unfunded', { kind, rpc_code: e.code });
     return { error: new HttpError(503, 'RELAYER_UNFUNDED'), decision: 'relayer_unfunded' };
   }
-  if (e.isType('CONTRACT_ERROR') || e.isType('TRANSACTION_EXECUTION_ERROR') || e.isType('VALIDATION_FAILURE')) {
+  // The relayer is the transaction sender. Its __validate__ runs before the sponsored call.
+  if (e.isType('VALIDATION_FAILURE')) {
+    log('error', 'relayer_validation_failed', { kind, rpc_code: e.code });
+    return { error: new HttpError(503, 'RELAYER_VALIDATION_FAILED'), decision: 'relayer_validation_failed' };
+  }
+  if (e.isType('CONTRACT_ERROR') || e.isType('TRANSACTION_EXECUTION_ERROR')) {
     return { error: new HttpError(400, `REVERTED: ${revertReason(e)}`), decision: 'reverted' };
   }
   return null;

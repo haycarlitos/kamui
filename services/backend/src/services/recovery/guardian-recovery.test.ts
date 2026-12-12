@@ -182,15 +182,12 @@ async function logged<T>(work: () => Promise<T>): Promise<{ result: T; lines: st
   try { return { result: await work(), lines }; } finally { setLogSink(previous); }
 }
 
-test('a revert at the estimate is GUARDIAN_REFUSED whichever error type the node reports it as; a busy or unfunded relayer and a node failure are told apart; nothing is paid', async () => {
+test('the estimate distinguishes guardian reverts, relayer failures, and node failures before debit', async () => {
   const { ctx, seen } = context();
   const estimating = (error: unknown) => ({ ...ctx, relayer: { ...ctx.relayer, estimateInvokeFee: async () => { seen.estimated++; throw error; } } });
-  // The same revert, as the three types nodes report it: a plain contract error, an execution
-  // error (the usual answer to a reverted estimate) and a validation failure.
   const reverts = [
     rpc(CONTRACT_ERROR, { revert_error: "Guardians: not ready" }),
     rpc(EXECUTION_ERROR, { execution_error: "Transaction execution error: 0xdead ('Guardians: threshold not met')" }),
-    rpc(VALIDATION_FAILED, "Transaction validation error: 0x1 ('Kamui: invalid owner signature')"),
     rpc(EXECUTION_ERROR),
   ];
   for (const error of reverts) expect(await status(sponsorGuardianRecovery(initiate(), estimating(error)))).toBe('400 GUARDIAN_REFUSED');
@@ -203,13 +200,14 @@ test('a revert at the estimate is GUARDIAN_REFUSED whichever error type the node
   expect(lines.filter((l) => l.includes('relayer_unfunded')).map((l) => JSON.parse(l))).toMatchObject([{ level: 'error', event: 'relayer_unfunded', kind: 'recovery', rpc_code: 54 }, { kind: 'recovery', rpc_code: 53 }]);
   // Anything else is the node's failure, answered RPC_ERROR by the route wrapper.
   for (const error of [rpc(DUPLICATE), rpc(UNEXPECTED), rpc(29), new Error('socket hang up')]) await expect(sponsorGuardianRecovery(initiate(), estimating(error))).rejects.toBe(error);
-  expect(seen.estimated).toBe(reverts.length + 3 + 4);
+  expect(await status(sponsorGuardianRecovery(initiate(), estimating(rpc(VALIDATION_FAILED))))).toBe('503 RELAYER_VALIDATION_FAILED');
+  expect(seen.estimated).toBe(reverts.length + 4 + 4);
   expect(seen.debits).toHaveLength(0); expect(seen.sent).toHaveLength(0); expect(seen.signed).toBe(0);
 });
 
 test('a send the gateway refused at admission is forgotten and can be sent again at once', async () => {
   const answers: [RpcError, string][] = [
-    [rpc(VALIDATION_FAILED, "('Guardians: approval expired')"), '400 GUARDIAN_REFUSED'],
+    [rpc(VALIDATION_FAILED, "('Guardians: approval expired')"), '503 RELAYER_VALIDATION_FAILED'],
     [rpc(NONCE_REFUSED), '503 RELAYER_BUSY'],
     [rpc(UNFUNDED), '503 RELAYER_UNFUNDED'],
   ];
