@@ -47,20 +47,17 @@ import { beginConnect } from '@starknetfoundation/kamui-sdk';
 
 const STRK = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 
-location.assign(
-  beginConnect(
-    {
-      keychainUrl: 'https://sepolia.kamui.page',
-      redirectUri: `${location.origin}/`,
-      appName: 'My game',
-      validUntil: Math.floor(Date.now() / 1000) + 24 * 3600,
-      maxCalls: 200,
-      calls: [{ to: GAME, entrypoint: 'move' }, { to: STRK, entrypoint: 'transfer' }],
-      limits: [{ token: STRK, maxPerCall: 10n ** 18n, maxPerWindow: 5n * 10n ** 18n, windowSeconds: 86_400 }],
-    },
-    localStorage,
-  ),
-);
+const terms = () => ({
+  keychainUrl: 'https://sepolia.kamui.page',
+  redirectUri: `${location.origin}/`,
+  appName: 'My game',
+  validUntil: Math.floor(Date.now() / 1000) + 24 * 3600,
+  maxCalls: 200,
+  calls: [{ to: GAME, entrypoint: 'move' }, { to: STRK, entrypoint: 'transfer' }],
+  limits: [{ token: STRK, maxPerCall: 10n ** 18n, maxPerWindow: 5n * 10n ** 18n, windowSeconds: 86_400 }],
+});
+
+location.assign(beginConnect(terms(), localStorage));
 ```
 
    If the app has a reviewed preset, pass `preset: 'my-preset-id'` instead of `calls` and
@@ -83,13 +80,15 @@ history.replaceState(null, '', location.pathname);
    outside-execution nonce; `sponsor` posts it to your route and returns the transaction hash:
 
 ```ts
-import { sessionCall, sponsor } from '@starknetfoundation/kamui-sdk';
+import { beginExtend, sessionCall, sponsor } from '@starknetfoundation/kamui-sdk';
 
 const prepared = await sessionCall(connection, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }], provider);
 if (!prepared) {
-  // the session used all its calls: renew (step 5)
+  // The session used all its calls: ask for a renewal (step 5); nothing is sent.
+  location.assign(beginExtend(connection, terms(), localStorage));
+} else {
+  const transactionHash = await sponsor('/api/kamui/sponsor', prepared.call);
 }
-const transactionHash = await sponsor('/api/kamui/sponsor', prepared!.call);
 ```
 
    Several calls may be in flight at once; prepare them in order and send without waiting.
@@ -97,13 +96,23 @@ const transactionHash = await sponsor('/api/kamui/sponsor', prepared!.call);
 4. Watch the session so the app reacts when it ends, instead of failing on the next call:
 
 ```ts
-import { forgetConnection, watchSession } from '@starknetfoundation/kamui-sdk';
+import { forgetConnection, renewedConnection, watchSession } from '@starknetfoundation/kamui-sdk';
 
-const stop = watchSession(connection, provider, (end) => {
-  // end.reason: 'expired' | 'revoked' | 'all-revoked' | 'owners-changed' | 'replaced' | 'gone'
-  forgetConnection(localStorage);
-  // show "Connect with Kamui" again, with a sentence that says why
-});
+function watch(connection) {
+  return watchSession(connection, provider, (end) => {
+    // end.reason: 'expired' | 'revoked' | 'all-revoked' | 'owners-changed' | 'replaced' | 'gone'
+    // 'replaced' is also what a renewal made in another tab looks like: pick it up, do not forget it.
+    const renewed = end.reason === 'replaced' ? renewedConnection(connection, localStorage) : null;
+    if (renewed) {
+      useConnection(renewed); // your app's state
+      stop = watch(renewed);
+      return;
+    }
+    forgetConnection(localStorage);
+    // show "Connect with Kamui" again, with a sentence that says why
+  });
+}
+let stop = watch(connection);
 ```
 
 5. Renew before it runs out. `beginExtend(connection, options, store)` asks for new terms under
@@ -122,8 +131,10 @@ A plain `Request -> Response` handler; it drops into Next.js route handlers, Sve
 Bun.serve or Remix. Copy `docs/snippets/server/sponsor-route.ts` from the Kamui repository. It
 adds two headers, `x-kamui-app-key` and `x-kamui-sponsor-token`, forwards `{ account, calldata }`
 to the keychain's `/api/sponsor`, and passes the answer through: `{ transaction_hash }` or
-`{ error: CODE }`. Decide in that route who may spend your budget (your own login, a rate limit,
-an allow list). Never put the token in the browser.
+`{ error: CODE }`. **It answers 403 until you fill in `isAllowed`**: the route attaches the
+app's private credential to whatever it forwards, so it must decide who may spend the budget
+(your own login, a rate limit per user or IP, an allow list of accounts) before it forwards
+anything. Do not ship it returning `true` for everyone. Never put the token in the browser.
 
 ## Bots, scripts and game servers
 

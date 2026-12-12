@@ -25,7 +25,7 @@ export function pagesInOrder(sidebar: SidebarItem[] | DefaultTheme.SidebarMulti 
 }
 
 /** Markdown as a reader without VitePress sees it: snippets inlined, containers flattened. */
-export async function plainMarkdown(source: string, srcDir: string, linkBase = ''): Promise<string> {
+export async function plainMarkdown(source: string, srcDir: string, linkBase = '', pageUrl = ''): Promise<string> {
   const lines = source.split('\n');
   const out: string[] = [];
   for (const line of lines) {
@@ -46,8 +46,9 @@ export async function plainMarkdown(source: string, srcDir: string, linkBase = '
     if (/^:::\s*code-group\s*$/.test(line) || /^:::\s*$/.test(line)) continue;
     out.push(line);
   }
-  // Site-relative links (`/guide/sessions#renewing-a-session`) become absolute, so they work out of context.
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\]\(\/(?!\/)/g, `](${linkBase}/`);
+  // Site-relative links (`/guide/sessions#renewing-a-session`) become absolute, and links to a
+  // heading of the same page (`#calls-outside-the-session`) name their page, so both work out of context.
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\]\(\/(?!\/)/g, `](${linkBase}/`).replace(/\]\(#/g, `](${pageUrl}#`);
 }
 
 export async function writeLlmsFiles(config: SiteConfig, siteUrl: string) {
@@ -70,7 +71,7 @@ export async function writeLlmsFiles(config: SiteConfig, siteUrl: string) {
   const full: string[] = [`# ${config.site.title}`, '', `> ${config.site.description}`, '', `Source: ${url('/')}`, ''];
   for (const page of pages) {
     const source = await readFile(join(config.srcDir, `${page.link}.md`), 'utf8');
-    full.push('', '---', '', `<!-- ${url(page.link)} -->`, '', await plainMarkdown(source, config.srcDir, `${siteUrl}${base}`));
+    full.push('', '---', '', `<!-- ${url(page.link)} -->`, '', await plainMarkdown(source, config.srcDir, `${siteUrl}${base}`, url(page.link)));
   }
   await writeFile(join(config.outDir, 'llms.txt'), index);
   await writeFile(join(config.outDir, 'llms-full.txt'), full.join('\n') + '\n');
