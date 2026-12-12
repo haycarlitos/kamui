@@ -16,7 +16,6 @@ Kamui is a **development preview**. Read this page before you plan a launch on i
 
 ### Integration
 
-- **The SDK is not released on npm yet.** It builds as a package, and until the first release you install it from a file you build, see [Quickstart](/guide/quickstart#_1-add-the-sdk).
 - **Wallet connectors are limited to a session.** There is a wallet-standard wallet for [Starknet Start](/examples/starknet-start) (`KamuiStandardWallet`) and a get-starknet 4 wallet object (`KamuiWallet`), both limited to one chain and session transactions. Both return `UNSUPPORTED` for standard `wallet_signTypedData` requests. Apps can explicitly call `KamuiWallet.signTypedData` for session authentication or open the keychain for an owner signature. Both can be announced for discovery (`registerKamuiStandardWallet`, `injectKamuiWallet`), so pickers list Kamui; a picker expects `connect` to return, which it does in popup mode only. They are tested against `@starknetfoundation/starknet-start-react` 2.0.3 and get-starknet 4's scan with mocked redirects, not yet against the hosted keychain. There is no connector class for `@starknet-react/core` 5 (it needs `starknet` 8); its `injected({ id: 'kamui' })` reads the injected wallet object.
 - **Redirects by default.** Your page reloads on every connect and one-off approval unless you opt in to [popup mode](/guide/popup), tested in Chromium only, with [limits of its own](/guide/popup#limits).
 - **One-off approvals fail on hosted Sepolia.** The keychain's `/execute` page posts the user's transaction to the sponsor endpoint without app credentials, and the hosted backend refuses it with `APP_AUTH_REQUIRED`.
@@ -28,7 +27,7 @@ Kamui is a **development preview**. Read this page before you plan a launch on i
 
 ### Sponsorship
 
-- **Approval is manual.** Ask the Kamui team for an app key and token. There is no dashboard, usage view or self-serve rotation.
+- **Approval is manual.** Ask for an app key and token by [opening an issue](https://github.com/starknet-innovation/kamui/issues); see [Getting approved](/guide/sponsorship#getting-approved). There is no dashboard, usage view or self-serve rotation.
 - **A budget without a preset pays for any call the account accepts.** Naming a [preset](/guide/presets) in the app's funding entry limits the budget to the preset's sponsored methods; it is optional today and recommended on mainnet. The on-chain predicate a preset method could name (a contract that says whether a call is worth sponsoring) is not implemented.
 - **Every sponsored call needs your server**, because the credential cannot be in the browser.
 

@@ -7,10 +7,10 @@
 import { RpcError, hash, type Account, type RpcProvider } from 'starknet';
 import { clearExpiredGuardianRecoveryCall, finalizeGuardianRecoveryCall, initiateGuardianRecoveryCall, type GuardianApproval } from './guardian-calls';
 import { HttpError } from '../../http';
-import { log } from '../../log';
+import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
-import { requireSignedFeeBounds, type SponsorResult } from './sponsor';
-import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
+import { relayerRefusal, requireSignedFeeBounds, type SponsorResult } from './sponsor';
+import { beforeRelayerSend, nextRelayerNonce, relayerSendOutcome, sendWithRelayerNonce, signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
 import { shortStringFelt } from '../../short-string';
@@ -90,6 +90,19 @@ async function attemptFailed(provider: GuardianRecoveryContext['provider'], last
   return typeof block?.timestamp === 'number' && block.timestamp >= last.expiresAt;
 }
 
+/**
+ * What an RPC error from the relayer's estimate or send answers on this route, or the error
+ * itself when it is the node's failure and the wrapper answers RPC_ERROR. A contract refusal is
+ * GUARDIAN_REFUSED for a contract or transaction execution error. The contract's reason is
+ * kept private. Relayer failures, including validation of the sender, use the same codes as
+ * the other sponsor routes.
+ */
+function guardianRefusal(error: unknown): unknown {
+  const refusal = error instanceof RpcError ? relayerRefusal(error, 'recovery') : null;
+  if (!refusal) return error;
+  return refusal.decision === 'reverted' ? new HttpError(400, 'GUARDIAN_REFUSED') : refusal.error;
+}
+
 async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: GuardianRecoveryContext): Promise<SponsorResult> {
   const now = ctx.now ?? (() => Math.floor(Date.now() / 1000));
   const parsed = parseGuardianRecovery(body, now());
@@ -119,7 +132,7 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
     const debitId = attempt === 0 ? base : hash.computePoseidonHashOnElements([base, '0x' + attempt.toString(16)]);
     let estimate;
     try { estimate = await ctx.relayer.estimateInvokeFee(parsed.call, { skipValidate: false, tip: 0n }); }
-    catch (error) { if (error instanceof RpcError && error.isType('CONTRACT_ERROR')) throw new HttpError(400, 'GUARDIAN_REFUSED'); throw error; }
+    catch (error) { throw guardianRefusal(error); }
     requireSignedFeeBounds(estimate);
     // Sign in memory and record the transaction's hash with the debit, before broadcasting:
     // whatever happens to the answer, the next attempt is judged by this hash's receipt.
@@ -136,8 +149,19 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
       );
       await ctx.assertPaidAvailable?.();
     });
-    // No refund after this boundary: an error can conceal a paid submission.
-    const response = await sendWithRelayerNonce(ctx.relayer, relayerNonce, () => ctx.provider.invokeSignedTx(signed));
+    // No refund after this boundary: an error can conceal a paid submission, and the next request
+    // of this step is judged by this hash's receipt or expiry (attemptFailed). The one exception is
+    // the gateway's definite refusal at admission (relayerSendOutcome): nothing entered the pool,
+    // so the attempt and its debit are forgotten and the step can be tried again at once.
+    let response;
+    try { response = await sendWithRelayerNonce(ctx.relayer, relayerNonce, () => ctx.provider.invokeSignedTx(signed)); }
+    catch (error) {
+      if (relayerSendOutcome(error) !== 'unknown') {
+        try { await funding.forgetGuardianRelayAttempt?.({ base, attempt, transactionHash: transaction_hash, expiresAt: null }, debitId); }
+        catch (forgetError) { log('error', 'guardian_attempt_forget_failed', { code: errorCode(forgetError) }); }
+      }
+      throw guardianRefusal(error);
+    }
     if (!('transaction_hash' in response) || BigInt(response.transaction_hash) !== BigInt(transaction_hash)) throw new Error('TRANSACTION_HASH_MISMATCH');
     return { transaction_hash };
   });

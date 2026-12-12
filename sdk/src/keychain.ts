@@ -23,6 +23,7 @@
 // asking in an app's name with its own session key.
 import { CallData, type BigNumberish, type Call, type ProviderInterface, type TypedData } from 'starknet';
 import { MAX_SESSION_SCOPE_ENTRIES } from './constants.js';
+import { KamuiSponsorError, parseRetryAfter } from './errors.js';
 import { typedDataFelt, typedDataFields, typedDataHash } from './messages.js';
 import { searchSessionNonce, sessionOutsideExecution } from './outside.js';
 import { KamuiReader } from './reader.js';
@@ -766,16 +767,37 @@ export async function sessionCall(
   return { call, offset: next.offset };
 }
 
-/** Hands an `execute_from_outside_v2` call to a relayer over HTTP: `POST {url}` with `{ account, calldata }`. */
+/**
+ * Hands an `execute_from_outside_v2` call to a relayer over HTTP: `POST {url}` with
+ * `{ account, calldata }`. A refusal, a failed request or an answer without a hash throws a
+ * `KamuiSponsorError` (`code`, `status`, `retryAfterMs`, `detail`); `describeSponsorError(code)`
+ * says what to do. A call that is not an outside execution is a plain `Error` (misuse).
+ */
 export async function sponsor(url: string, call: Call, send: (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<Response> = (u, i) => fetch(u, i)): Promise<string> {
   if (call.entrypoint !== 'execute_from_outside_v2') throw new Error('sponsor: only outside executions can be sponsored');
-  const response = await send(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ account: call.contractAddress, calldata: call.calldata }),
-  });
+  let response: Response;
+  try {
+    response = await send(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ account: call.contractAddress, calldata: call.calldata }),
+    });
+  } catch (cause) {
+    // The browser's own failure (offline, CORS, DNS): nothing reached the route.
+    throw new KamuiSponsorError('NETWORK', 0, { detail: cause instanceof Error ? cause.message : String(cause), cause });
+  }
   const body = (await response.json().catch(() => ({}))) as { transaction_hash?: unknown; error?: unknown };
-  if (!response.ok) throw new Error(`sponsor: ${typeof body.error === 'string' ? body.error : response.status}`);
-  if (typeof body.transaction_hash !== 'string') throw new Error('sponsor: no transaction hash in the answer');
+  if (!response.ok) {
+    // A cross-origin answer hides `retry-after` unless the route exposes it: fall back to the backend's own values.
+    const fallbackMs = (code: string) => (code === 'RELAYER_BUSY' ? 1_000 : response.status === 429 || response.status === 503 ? 60_000 : undefined);
+    const header = parseRetryAfter(response.headers?.get('retry-after'));
+    if (typeof body.error !== 'string') throw new KamuiSponsorError('HTTP_ERROR', response.status, { retryAfterMs: header ?? fallbackMs(''), message: `sponsor: ${response.status}` });
+    // `REVERTED: Kamui: invalid session` is the code, then the contract's reason.
+    const colon = body.error.indexOf(':');
+    const code = colon < 0 ? body.error : body.error.slice(0, colon);
+    const detail = colon < 0 ? undefined : body.error.slice(colon + 1).trim();
+    throw new KamuiSponsorError(code, response.status, { retryAfterMs: header ?? fallbackMs(code), detail, message: `sponsor: ${body.error}` });
+  }
+  if (typeof body.transaction_hash !== 'string') throw new KamuiSponsorError('NO_TRANSACTION_HASH', response.status, { message: 'sponsor: no transaction hash in the answer' });
   return body.transaction_hash;
 }
