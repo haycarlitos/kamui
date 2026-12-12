@@ -13,7 +13,7 @@ A theme folder holds:
 |---|---|---|
 | `tokens.css` | yes | The custom properties (the contract below), one `:root` block for the base theme and one `[data-theme='name']` block for each other theme |
 | `fonts/*.woff2` | no | The fonts `tokens.css` names. Only files in this folder are served (`/theme/fonts/<name>.woff2`, names in lower-case letters, digits and hyphens); the page's Content Security Policy allows no other font origin |
-| `tokens.json` | no | The same values in the W3C Design Tokens format, for design tools. `bun scripts/theme-build.ts <folder>` writes `tokens.css` from it |
+| `tokens.json` | no | The same values in Kamui’s JSON token format. `bun scripts/theme-build.ts <folder>` writes `tokens.css` from it |
 
 Point the keychain at it with two settings:
 
@@ -33,10 +33,13 @@ cannot choose the theme: the keychain is the user's page, not the app's.
 
 ## Two ways to write a theme
 
-**Edit the JSON and build.** `tokens.json` is a W3C Design Tokens document, the format
-design-token tools such as Tokens Studio and Style Dictionary read. Its groups are: `starknet`, the brand
-palette for aliasing, not written to CSS; `dark`, the base theme, every token, written to
-`:root`; `light`, only what differs. Keys are the property names without `--k-`. Then:
+**Edit the JSON and build.** `tokens.json` uses Design Tokens Community Group naming for
+groups, types, values and aliases. The Kamui format uses CSS strings for colors and raw CSS,
+and accepts either `{ "value": 8, "unit": "px" }`-style dimension and duration objects or CSS
+strings for those types. Convert values from generic design-token exports to these shapes
+before building. The `starknet` group supplies palette aliases. The `dark` group defines
+every token and is written to `:root`. The `light` group holds overrides.
+Keys are the property names without `--k-`.
 
 ```sh
 bun scripts/theme-build.ts            # writes keychain/theme/tokens.css
@@ -54,7 +57,8 @@ contract in `:root`, add `[data-theme='name']` blocks for other themes, and writ
 switch.
 
 A new theme is a new group in the JSON (or a new block in the CSS). No code changes: the server
-reads the names from `tokens.css`.
+reads the names from `tokens.css`. Names start with a lowercase ASCII letter and may
+contain lowercase letters, digits and hyphens. `auto` is reserved for device preference.
 
 ## The contract
 
@@ -101,8 +105,8 @@ may be added with a fallback in `style.css`, so an older theme folder keeps work
   against its box and `--k-on-accent` against the gradient. The approval popup is where people
   read amounts and addresses.
 - Approve and Refuse must read as buttons and fit a popup about 480 px wide.
-- Fonts are served only from the theme folder. A `@font-face` pointing anywhere else is blocked
-  by the page's security policy and falls back to the system font.
+- Font files are loaded at server startup. The server disables caching so operators can
+  replace a font under the same name on the next deployment.
 - Copy, layout and the order of elements are the keychain's code, not the theme. The Starknet
   symbol at the foot of the page is markup in `index.html`: do not recolour or redraw it, and add
   no Starknet Foundation logo without the Foundation's files.
@@ -114,5 +118,6 @@ typeface follow the Starknet Brand Guidelines 2023 (the brand book and logo kit 
 starknet.io/media-kit): Infinite Blue `#0C0C4F` and White Flare `#FBFBFB` as the two
 backgrounds, the Nebula gradient `#EC796B` to `#D672EF` as the accent, the Tier A and Tier B
 supporting palette for lines, secondary text and status, and Inter as the typeface. Status
-colours are functional, not brand. Fonts: Inter and JetBrains Mono, variable woff2, latin
-subset, SIL Open Font License.
+colours are functional. The light theme darkens the accent and secondary text for contrast.
+The variable WOFF2 fonts use the SIL Open Font License.
+[Inter license](fonts/inter-OFL.txt) and [JetBrains Mono license](fonts/jetbrains-mono-OFL.txt).

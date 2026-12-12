@@ -10,13 +10,16 @@ export const FONTS_PATH = '/theme/fonts/';
 /** A font file name the server will serve: lower-case letters, digits and hyphens, .woff2 only. */
 const FONT_FILE = /^[a-z0-9][a-z0-9-]*\.woff2$/;
 
-/**
- * The theme names a tokens.css offers: 'auto' and every [data-theme='name'] block. The base
- * theme is written to :root and to an empty [data-theme='name'] block, so it is found too.
- */
+// Theme names use lowercase ASCII identifiers. Skip comments and strings before scanning
+// selectors so examples in comments or generated content cannot advertise a theme.
 export function themeNames(tokensCss: string): string[] {
   const names = new Set<string>(['auto']);
-  for (const match of tokensCss.matchAll(/\[data-theme=['"]([a-z][a-z0-9-]*)['"]\]/g)) names.add(match[1]!);
+  const commentsOrStrings = /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g;
+  const withoutComments = tokensCss.replace(commentsOrStrings, (part) => part.startsWith('/*') ? ' ' : part);
+  const selectorOrString = /\[\s*data-theme\s*=\s*(["']?)([a-z][a-z0-9-]*)\1\s*\]|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g;
+  for (const [, , name] of withoutComments.matchAll(selectorOrString)) {
+    if (name) names.add(name);
+  }
   return [...names];
 }
 
@@ -45,7 +48,7 @@ export async function loadTheme(dir: string): Promise<Theme> {
   return { dir, tokens, themes: themeNames(tokens), fonts };
 }
 
-// tokens.json (W3C Design Tokens format) to tokens.css.
+// Kamui tokens.json to tokens.css.
 //
 // The document is a group of groups. A group with "$extensions": { "kamui": { "css": false } }
 // is a palette for aliasing only (the Starknet brand colours) and is not written. Every other
@@ -66,12 +69,26 @@ function cssFontFamily(families: string[]): string {
   return families.map((family) => (/[\s]/.test(family) ? `'${family}'` : family)).join(', ');
 }
 
+function cssMeasurement(value: unknown, type: 'dimension' | 'duration'): string {
+  if (typeof value === 'string') return value;
+  const units = type === 'dimension' ? ['px', 'rem'] : ['ms', 's'];
+  const measurement = value as { value?: unknown; unit?: unknown } | null | undefined;
+  if (typeof measurement?.value === 'number' && Number.isFinite(measurement.value) &&
+      typeof measurement.unit === 'string' && units.includes(measurement.unit)) {
+    return `${measurement.value}${measurement.unit}`;
+  }
+  throw new Error(`THEME_TOKEN_VALUE_INVALID: ${type}`);
+}
+
 function cssValue(token: Token, resolve: (alias: string) => string): string {
   const value = token.$value;
   if (typeof value === 'string' && /^\{[^}]+\}$/.test(value)) return resolve(value.slice(1, -1));
   switch (token.$type) {
-    case 'color': case 'dimension': case 'duration': case 'css':
-      return String(value);
+    case 'dimension': case 'duration':
+      return cssMeasurement(value, token.$type);
+    case 'color': case 'css':
+      if (typeof value === 'string') return value;
+      throw new Error(`THEME_TOKEN_VALUE_INVALID: ${token.$type}`);
     case 'number': case 'fontWeight':
       return String(value);
     case 'fontFamily':
@@ -98,6 +115,9 @@ export function renderTokens(document: Group, prefix = '--k-'): string {
   const groups = Object.entries(document).filter(([key, value]) => !key.startsWith('$') && typeof value === 'object' && value !== null) as [string, Group][];
   const palettes = new Map(groups.filter(([, group]) => kamui(group).css === false));
   const themes = groups.filter(([, group]) => kamui(group).css !== false);
+  for (const [name] of themes) {
+    if (!/^[a-z][a-z0-9-]*$/.test(name) || name === 'auto') throw new Error(`THEME_NAME_INVALID: ${name}`);
+  }
   const base = themes.find(([, group]) => kamui(group).base === true);
   if (!base) throw new Error('THEME_BASE_MISSING: one theme group needs "$extensions": { "kamui": { "base": true } }');
   const tokensOf = (group: Group) => Object.entries(group).filter(([key, value]) => !key.startsWith('$') && isToken(value)) as [string, Token][];

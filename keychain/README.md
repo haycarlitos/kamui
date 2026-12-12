@@ -111,7 +111,7 @@ The same holds when the registry answers but refuses the record. A full registry
 How the keychain looks is a theme folder: `theme/tokens.css` (custom properties, the only thing
 `style.css` reads) and `theme/fonts/`. An operator mounts a folder of their own and points
 `KAMUI_THEME_DIR` at it; `KAMUI_THEME` picks `auto` or any theme the folder offers. The contract
-and the W3C Design Tokens source are described in [theme/README.md](theme/README.md).
+and the JSON token source are described in [theme/README.md](theme/README.md).
 
 ## Run
 

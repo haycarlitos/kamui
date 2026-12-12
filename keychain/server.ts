@@ -215,7 +215,8 @@ Bun.serve({
     if (url.pathname === '/main.js') return respond(script, 'text/javascript');
     if (url.pathname === '/style.css') return respond(style, 'text/css');
     if (url.pathname === TOKENS_PATH) return respond(tokens, 'text/css');
-    if (fonts.has(url.pathname) && request.method === 'GET') return new Response(fonts.get(url.pathname)!, { headers: { ...security, 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable' } });
+    // Theme deployments can replace a font at the same URL, so keep the default no-store.
+    if (fonts.has(url.pathname) && request.method === 'GET') return new Response(fonts.get(url.pathname)!, { headers: { ...security, 'content-type': 'font/woff2' } });
     if (url.pathname === '/config.json') return respond(JSON.stringify(config), 'application/json');
     if (url.pathname.startsWith('/api/')) {
       const target = url.pathname.slice(4);

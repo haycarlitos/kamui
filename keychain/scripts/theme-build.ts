@@ -1,4 +1,4 @@
-// Writes tokens.css from tokens.json (W3C Design Tokens format) in a theme folder.
+// Writes tokens.css from Kamui tokens.json in a theme folder.
 // Run: bun scripts/theme-build.ts [theme-folder] [--check]
 // Default folder: keychain/theme. --check exits 1 if tokens.css differs from what tokens.json says.
 import { renderTokens } from '../theme-config';

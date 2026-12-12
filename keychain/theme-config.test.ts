@@ -10,6 +10,14 @@ describe('theme names', () => {
     expect(themeNames(":root { --k-bg: #000; }\n[data-theme='dark'] { }\n[data-theme='light'] { }\n@media (x) { [data-theme='auto'] { } }\n[data-theme=\"light\"] { }")).toEqual(['auto', 'dark', 'light']);
     expect(themeNames('')).toEqual(['auto']);
   });
+  test('ignores comments and strings and accepts whitespace and unquoted names', () => {
+    expect(themeNames(`
+      /* [data-theme='deleted'] {} */
+      :root { --example: "[data-theme=example]"; }
+      [ data-theme /* live */ = 'sepia' ] {}
+      [data-theme=forest] {}
+    `)).toEqual(['auto', 'sepia', 'forest']);
+  });
   test('KAMUI_THEME must be one of them, else auto', () => {
     const names = ['auto', 'dark', 'light'];
     expect(pickTheme('light', names)).toBe('light');
@@ -64,9 +72,9 @@ describe('tokens.json to tokens.css', () => {
         gradient: { $type: 'gradient', $value: [{ color: '{night.accent}', position: 0 }, { color: '#00ff00', position: 1 }] },
         font: { $type: 'fontFamily', $value: ['Brand Sans', 'sans-serif'] },
         weight: { $type: 'fontWeight', $value: 600 },
-        radius: { $type: 'dimension', $value: '12px' },
+        radius: { $type: 'dimension', $value: { value: 12, unit: 'px' } },
         shadow: { $type: 'shadow', $value: { offsetX: '0px', offsetY: '2px', blur: '8px', spread: '0px', color: '{palette.blue}' } },
-        dur: { $type: 'duration', $value: '200ms' },
+        dur: { $type: 'duration', $value: { value: 0.2, unit: 's' } },
         ease: { $type: 'cubicBezier', $value: [0, 0, 1, 1] },
         opacity: { $type: 'number', $value: 0.5 },
         backdrop: { $type: 'css', $value: 'none' },
@@ -79,6 +87,8 @@ describe('tokens.json to tokens.css', () => {
     expect(css).toContain('--k-gradient: linear-gradient(90deg, var(--k-accent) 0%, #00ff00 100%);');
     expect(css).toContain("--k-font: 'Brand Sans', sans-serif;");
     expect(css).toContain('--k-weight: 600;');
+    expect(css).toContain('--k-radius: 12px;');
+    expect(css).toContain('--k-dur: 0.2s;');
     expect(css).toContain('--k-shadow: 0px 2px 8px #0000ff;');
     expect(css).toContain('--k-ease: cubic-bezier(0, 0, 1, 1);');
     expect(css).toContain('--k-opacity: 0.5;');
@@ -90,6 +100,12 @@ describe('tokens.json to tokens.css', () => {
     expect(css).not.toContain('--k-blue');
     expect(css).toContain('@media (prefers-reduced-motion: reduce) {\n  :root {\n    --k-dur: 0ms;\n  }\n}');
     expect(themeNames(css)).toEqual(['auto', 'night', 'day', 'sepia']);
+  });
+  test('refuses invalid measurements and theme names', () => {
+    const base = { $extensions: { kamui: { base: true } } };
+    expect(() => renderTokens({ dark: { ...base, gap: { $type: 'dimension', $value: { value: 8, unit: 's' } } } }))
+      .toThrow('THEME_TOKEN_VALUE_INVALID: dimension');
+    expect(() => renderTokens({ 'High Contrast': base })).toThrow('THEME_NAME_INVALID: High Contrast');
   });
   test('refuses a document without a base theme, an unknown alias and an unknown type', () => {
     expect(() => renderTokens({ a: { x: { $type: 'color', $value: '#000' } } })).toThrow('THEME_BASE_MISSING');
