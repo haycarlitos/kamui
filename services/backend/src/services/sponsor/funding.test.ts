@@ -107,6 +107,28 @@ describe('MemoryFunding mirrors PostgresFunding rules in memory', () => {
     )).rejects.toThrow('FUNDING_ALREADY_DEBITED');
   });
 
+  test('release forgets a sponsor attempt or a wallet nonce reservation, and nothing else', async () => {
+    const p = policy();
+    p.global.txPerPeriod = 2; p.operations.wallet = bound();
+    const funding = new MemoryFunding(p);
+    const attempt = '0x' + randomUUID().replaceAll('-', '');
+    await funding.debit(sponsorDebit({ id: attempt }));
+    await funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' });
+    await expect(funding.debit(sponsorDebit())).rejects.toThrow('FUNDING_CAP');
+    await funding.release({ kind: 'sponsor', id: attempt });
+    expect(funding.used('sponsor', 3_600_000, appKey)).toBe(0);
+    expect(funding.used('wallet', 3_600_000)).toBe(1);
+    // Released, the attempt no longer counts; a release of something unknown or of another kind changes nothing.
+    await funding.release({ kind: 'sponsor', id: attempt });
+    await funding.release({ kind: 'sponsor', id: '0x77' });
+    expect(funding.used('wallet', 3_600_000)).toBe(1);
+    await expect(funding.release({ kind: 'recovery', id: '0x1' })).rejects.toThrow('FUNDING_RELEASE_INVALID');
+    await expect(funding.release({ kind: 'wallet' })).rejects.toThrow('FUNDING_DEBIT_ID_INVALID');
+    await funding.release({ kind: 'wallet', id: '0x77' });
+    await funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' });
+    await expect(funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' })).rejects.toThrow('FUNDING_ALREADY_DEBITED');
+  });
+
   test('SPONSOR_BUDGETS_FILE fails fast at startup', () => {
     expect(() => assertNoLegacySponsorBudgetsEnv({})).not.toThrow();
     expect(() => assertNoLegacySponsorBudgetsEnv({ SPONSOR_BUDGETS_FILE: '/etc/kamui/budgets.json' })).toThrow('SPONSOR_BUDGETS_FILE_REMOVED');
@@ -139,6 +161,24 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       await funding.debit(rejected);
     });
   });
+  test('release deletes only the named sponsor attempt or wallet reservation; recovery and guardian debits stay', async () => {
+    await withDatabase(async (sql) => {
+      const p = policy(); p.operations.wallet = bound();
+      const funding = new PostgresFunding(sql, p);
+      const attempt = '0x' + randomUUID().replaceAll('-', '');
+      await funding.debit(sponsorDebit({ id: attempt }));
+      await funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' });
+      await funding.debit({ kind: 'recovery', account: '0x1', maxFee: 10n, id: '0x77' });
+      await funding.debitGuardianRelayAttempt({ kind: 'recovery', account: '0x2', maxFee: 10n, id: '0x78', external: false }, { base: '0x9', attempt: 0, transactionHash: '0x78', expiresAt: null });
+      await funding.release({ kind: 'sponsor', id: attempt });
+      await funding.release({ kind: 'wallet', id: '0x78' });
+      expect((await sql`SELECT id FROM funding_debits ORDER BY id`).map((r: { id: string }) => r.id)).toEqual(['tx:77', 'tx:78', 'wallet:77']);
+      await funding.release({ kind: 'wallet', id: '0x77' });
+      expect((await sql`SELECT id FROM funding_debits ORDER BY id`).map((r: { id: string }) => r.id)).toEqual(['tx:77', 'tx:78']);
+      await funding.debit({ kind: 'wallet', account: '0x1', maxFee: 10n, id: '0x77' });
+    });
+  });
+
   test('concurrent cross-connection debits enforce the combined global count atomically', async () => {
     await withDatabase(async (sql, other) => {
       const p = policy(); p.global.txPerPeriod = 3;

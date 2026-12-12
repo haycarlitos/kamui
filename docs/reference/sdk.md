@@ -111,7 +111,15 @@ The search `sessionCall` uses, for apps that build outside executions themselves
 
 ### `sponsor(url, call, send?): Promise<string>`
 
-`POST {url}` with `{ account, calldata }` and returns `transaction_hash`. Throws `sponsor: CODE` on an error answer. `send` defaults to `fetch`; pass your own to add headers server-side.
+`POST {url}` with `{ account, calldata }` and returns `transaction_hash`. The unreleased SDK throws a [`KamuiSponsorError`](#kamuisponsorerror) on an error answer, a failed request or an answer without a hash. `send` defaults to `fetch`; pass your own to add headers server-side.
+
+### `KamuiSponsorError`
+
+What `sponsor()` throws. `code` is the backend's code (`REVERTED` for `REVERTED: <reason>`, the reason in `detail`), or `NETWORK` (the request never got an answer, `status` 0), `HTTP_ERROR` (an error answer without a code) or `NO_TRANSACTION_HASH`. `status` is the HTTP status, `retryAfterMs` the `retry-after` header when the answer sent one. `message` is `sponsor: <error>` as before, so text matching keeps working. The codes: [Errors](/reference/errors#from-the-sponsor-route).
+
+### `describeSponsorError(code): { title, hint, retry, spent }`
+
+What a code means and what to do: a sentence for a person, a hint for the developer, `retry` (`now`, `later`, `never`, `check-chain`) and whether the sponsorship budget was spent (`true`, `false`, `'unknown'`). Answers for every backend code and a generic entry for an unknown one. `SPONSOR_ERRORS` is the table; `parseRetryAfter(header)` reads a `retry-after` value as milliseconds.
 
 ### `createSessionAccount({ provider, address, sessionPrivateKey, validUntil }): SessionAccount`
 
