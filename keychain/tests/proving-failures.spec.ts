@@ -9,7 +9,7 @@ test('unsupported proving fails before deployment or relay without server fallba
   page.on('request', r => { if (r.url().includes('/api/')) sends.push(r.url()); });
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
-  await expect(page.getByText(/Recovery proving requires/)).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('needs a recent desktop Chrome or Edge');
   expect(world.deployed).toBe(false);
   expect(world.recoverRequests).toHaveLength(0);
   expect(sends).toEqual([]);
@@ -23,7 +23,7 @@ test('cancelling a running prover never submits a proof or starts server proving
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.locator('#status')).toHaveText(/Proving in this browser/);
   await page.getByRole('button', { name: 'Cancel proving' }).click();
-  await expect(page.getByText(/proving cancelled/i)).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('You stopped the sign-in before it finished');
   expect(world.recoverRequests).toHaveLength(0);
 });
 
@@ -33,7 +33,7 @@ test('private worker errors are sanitized and cannot reach a relay', async ({ pa
   await context.route(`${KEYCHAIN}/prover/v1.1.2/public-run-controller.mjs`, route => route.fulfill({ contentType: 'text/javascript', body: `export class PublicRunController { constructor(h){this.h=h} start(){this.h.onStatus({kind:'error',error:'private-witness-marker JWT pepper calldata'})} cancel(){} }` }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
-  await expect(page.getByText(/Browser proving failed/)).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Kamui could not verify your sign-in in this browser');
   await expect(page.locator('body')).not.toContainText('private-witness-marker');
   expect(world.recoverRequests).toHaveLength(0);
 });
@@ -63,7 +63,7 @@ test('cancellation also interrupts preparation RPC before any Worker or relay', 
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await preparing;
   await page.getByRole('button', { name: 'Cancel proving' }).click();
-  await expect(page.getByText(/Browser proving cancelled/)).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('You stopped the sign-in before it finished');
   expect(world.recoverRequests).toHaveLength(0);
 });
 
@@ -80,7 +80,7 @@ test('the deadline bounds hung preparation rather than only running Workers', as
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await preparing;
   await page.clock.fastForward(20 * 60_000 + 1);
-  await expect(page.getByText(/Browser proving timed out/)).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('took too long and was stopped');
   expect(world.recoverRequests).toHaveLength(0);
 });
 
@@ -93,7 +93,7 @@ test('missing verified assets fail before paying for a deployment', async ({ pag
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Continue with Google' }).click();
-  await expect(page.getByText(/Browser prover assets are unavailable/)).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('This site cannot add new devices right now');
   expect(world.deployed).toBe(false);
   expect(world.recoverRequests).toHaveLength(0);
 });

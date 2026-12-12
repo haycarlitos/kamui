@@ -30,9 +30,9 @@ import {
 import { loadLogin, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingDevice, savePendingPepperFile, takePendingPepperFile } from './vault';
 import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
-import { config, provider, view } from './context';
+import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
-import { button, el, sameFelt, short, show, status } from './ui';
+import { button, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
 
 const ATTEMPT = 'kamui.keychain.attempt';
 /** A recovery file is a few hundred bytes. Anything much larger is not one. */
@@ -42,7 +42,7 @@ const MAX_RECOVERY_FILE_BYTES = 16_384;
 type Resume = () => Promise<void>;
 
 /** Why Google and Apple sign-in are missing on a chain without browser proving. */
-export const NO_BROWSER_PROVING = 'This Starknet mainnet keychain cannot create a new account or add a new device yet. Google and Apple sign-in need browser proving, which is not set up on this keychain yet. You can only sign in with a passkey already added to your account on this site, or recover your account through guardians you already set up.';
+export const NO_BROWSER_PROVING = 'Accounts cannot be created on this site yet. If you already have a passkey or guardians, you can sign in with them.';
 const browserProving = () => config.browserProving !== false;
 
 function assertProvingAvailable() {
@@ -130,7 +130,11 @@ async function signInWithPasskey(resume: Resume) {
   const owners = await new KamuiReader(provider, found.account).ownersDetailed();
   const candidates = owners.filter((owner) => sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256));
   const match = await findPasskeyOwner(candidates, found.assertion);
-  if (!match) throw new Error('This passkey is not an owner of the account it names. It may have been removed; sign in with Google to add a key for this device instead.');
+  if (!match) {
+    throw new Error(
+      `This passkey is not an owner of the account it names. It may have been removed; ${browserProving() ? `sign in with ${signInServices()} to add a key for this device instead` : 'use another passkey added to your account, or recover with your guardians'}.`,
+    );
+  }
   await saveLogin(
     {
       kind: 'WEBAUTHN_P256',
@@ -140,6 +144,7 @@ async function signInWithPasskey(resume: Resume) {
     },
     { account: found.account, chainId, classHash },
   );
+  noteDone('Signed in with your passkey. No session was ended.');
   await resume();
 }
 
@@ -149,7 +154,8 @@ export function showSignIn(resume: Resume, reason = '') {
   const nodes: Node[] = [el('h2', 'Sign in')];
   if (pending) {
     const origin = new URL(pending.request.redirectUri).origin;
-    nodes.push(el('p', pending.kind === 'connect' ? `${origin} wants to connect. Sign in first.` : `${origin} asks you to approve a transaction. Sign in first.`));
+    const asks = pending.kind === 'connect' ? 'wants to connect' : pending.kind === 'execute' ? 'asks you to approve a transaction' : 'asks you to sign a message';
+    nodes.push(el('p', `${origin} ${asks}. Sign in first.`));
   }
   if (reason) nodes.push(el('p', reason, 'note'));
 
@@ -268,7 +274,11 @@ export async function finishLogin() {
   const proving = new AbortController();
   const cancel = button('Cancel proving', () => proving.abort());
   view.append(cancel);
-  const login = await completeLogin({
+  // Leaving the page now would lose minutes of proving, or a submission in flight.
+  const unguard = guardLeaving();
+  let login: Awaited<ReturnType<typeof completeLogin>>;
+  try {
+    login = await completeLogin({
     provider,
     backend: browserRecoverBackend({
       apiUrl: config.apiUrl, provider, classHash: config.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
@@ -283,9 +293,12 @@ export async function finishLogin() {
     attempt,
     device,
     pepper,
-  });
+    });
+  } finally {
+    unguard();
+    cancel.remove();
+  }
 
-  cancel.remove();
   await saveLogin(storedStarkOwner(device), {
     account: login.account,
     chainId,
@@ -294,5 +307,10 @@ export async function finishLogin() {
     keyVersion: pepper.keyVersion,
     pepperFile: exportPepper({ chainId, classHash: config.classHash, claims: response.claims, pepper: pepper.pepper, keyVersion: pepper.keyVersion }),
   });
+  const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
+  noteDone(
+    login.existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.',
+    transaction,
+  );
   status('');
 }

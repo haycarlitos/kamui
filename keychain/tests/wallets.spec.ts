@@ -161,10 +161,10 @@ test.describe('wallets as owners', () => {
     // 48 hours later, in a fresh page: the wallet is not asked again, the proposal is still there.
     world.pendingOps.get(opId)!.validAfter = Math.floor(Date.now() / 1000) - 1;
     await page.reload();
-    await page.getByRole('button', { name: 'Finish: adding ethereum wallet as a guardian' }).click();
+    await page.getByRole('button', { name: 'Finish: adding Ethereum wallet as a guardian' }).click();
     await expect(page.getByRole('cell', { name: 'Ethereum wallet' })).toBeVisible();
     expect(world.sponsorRequests.at(-1)!.calls[0]!.selector).toBe(selectorOf('execute_add_guardian'));
     expect(world.guardians.map((g) => g?.kind)).toEqual(['0x' + BigInt(OWNER_KINDS.EIP191_SECP256K1).toString(16)]);
-    await expect(page.getByRole('button', { name: /^Finish: adding ethereum wallet/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Finish: adding Ethereum wallet/ })).toHaveCount(0);
   });
 });

@@ -20,11 +20,12 @@ import {
   type OwnerSigner,
 } from '../../sdk/src';
 import type { TypedData } from 'starknet';
-import { config, provider } from './context';
+import { config, provider, signInServices } from './context';
 import { storedStarkOwner } from './owner';
-import { ask, button, el, sameFelt, short, show, status } from './ui';
+import { ask, button, code, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
 import { clearPendingGuardianRecovery, loadPendingGuardianRecovery, saveLogin, savePendingGuardianRecovery } from './vault';
 import { matchesRecovery, recoveryStatus, type PendingGuardianRecoveryRecord, type RecoveryStatus } from './guardian-recovery-state';
+import { relative } from './time';
 import { ethereumProvider, inWords, starknetWallets } from './wallets';
 
 type Resume = () => Promise<void>;
@@ -119,7 +120,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
         return false;
       }
       if (!guardians.length) {
-        result.append(el('p', 'This account has no guardians, so it cannot be recovered this way. Sign in with Google or Apple instead if the account was made that way.', 'warn'));
+        result.append(el('p', `This account has no guardians, so it cannot be recovered this way. ${config.browserProving === false ? 'On this site, only a passkey already added to the account can sign in.' : `Sign in with ${signInServices()} instead if the account was made that way.`}`, 'warn'));
         return false;
       }
       status('Looking for the guardians in this browser…');
@@ -156,12 +157,15 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
           let saved: PendingGuardianRecoveryRecord = { account, chainId, classHash, device, phase: 'initiating', expiresAt, recoveryNonce };
           await savePendingGuardianRecovery(saved);
           status('Starting the recovery…');
+          const unguard = guardLeaving();
           try {
             const tx = await relay({ account, action: 'initiate', newKind: OWNER_KINDS.STARK, newPubkey: [device.publicKey], expiresAt, approvals });
             saved = { ...saved, phase: 'submitted', transactionHash: tx };
             await savePendingGuardianRecovery(saved);
-            await provider.waitForTransaction(tx);
+            unguard();
+            await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
           } catch (error) {
+            unguard();
             if (error instanceof RelayRefused) {
               // Refused before anything was sent: the key was never offered to the chain.
               await clearPendingGuardianRecovery();
@@ -188,7 +192,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
 async function clearExpired(account: string): Promise<void> {
   status('Clearing the expired recovery…');
   const tx = await relay({ account, action: 'clear' });
-  await provider.waitForTransaction(tx);
+  await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
   status('');
 }
 
@@ -226,15 +230,15 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
   const reader = new KamuiReader(provider, record.account);
   const nodes: Node[] = [el('h2', 'Recovery in progress'), el('p', `Account ${short(record.account)}, new key for this device ${short(record.device.publicKey)}.`, 'note')];
   const state = await readStatus(record, reader, rememberObservation);
-  const finish = async () => {
+  const finish = async (transaction?: string) => {
     await saveLogin(storedStarkOwner(record.device), { account: record.account, chainId: record.chainId, classHash: record.classHash });
     await clearPendingGuardianRecovery();
-    status('');
+    noteDone('Recovery complete: this device\'s key is now an owner of your account, and every session on it has ended. The owners you lost are still listed; remove the ones you no longer hold.', transaction ? { hash: transaction, chainId: record.chainId } : undefined);
     await resume();
   };
   switch (state.phase) {
     case 'completed':
-      nodes.push(el('p', 'The recovery is complete: this device\'s key is an owner of the account.'), button('Open the account', finish, true));
+      nodes.push(el('p', 'The recovery is complete: this device\'s key is an owner of the account.'), button('Open the account', () => finish(), true));
       break;
     case 'ended':
       nodes.push(
@@ -248,7 +252,7 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
       nodes.push(
         el('p', record.phase === 'legacy'
           ? 'This older recovery record has no approval details. The account does not show the recovery, and this device cannot tell whether it can still start. Keep the key and check again later.'
-          : `The account does not show this recovery yet, but the request that starts it may still be on its way. This device keeps the new key until the recovery shows up or can no longer start${state.expiresAt ? ` (${inWords(state.expiresAt)} at the latest)` : ''}.`, 'warn'),
+          : `The account does not show this recovery yet, but the request that starts it may still be on its way. This device keeps the new key until the recovery shows up or can no longer start${state.expiresAt ? ` (${relative(state.expiresAt)} at the latest)` : ''}.`, 'warn'),
         button('Check again', () => showRecoveryStatus(record, resume), true),
       );
       break;
@@ -274,9 +278,9 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
         button('Complete the recovery', async () => {
           status('Completing the recovery…');
           const tx = await relay({ account: record.account, action: 'finalize', newKind: OWNER_KINDS.STARK, newPubkey: [record.device.publicKey] });
-          await provider.waitForTransaction(tx);
+          await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
           if (!(await reader.isOwner(record.device.publicKey))) throw new Error('The recovery was sent but the account does not list the new key yet. Check again in a moment.');
-          await finish();
+          await finish(tx);
         }, true),
       );
       break;

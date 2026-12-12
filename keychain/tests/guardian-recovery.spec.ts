@@ -52,7 +52,7 @@ test.describe('guardian recovery', () => {
     await expect(page.getByText('Guardian 1: Starknet wallet (Fake Wallet (Starknet wallet), in this browser)')).toBeVisible();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
     await expect(page.getByRole('heading', { name: 'Recovery in progress' })).toBeVisible();
-    await expect(page.getByText('The guardians approved. The recovery can be completed in 168 hours', { exact: false })).toBeVisible();
+    await expect(page.getByText('The guardians approved. The recovery can be completed in 7 days (', { exact: false })).toBeVisible();
     const started = world.guardianRecoveryRequests[0]!;
     expect(started.action).toBe('initiate');
     expect(BigInt(started.newKind)).toBe(BigInt(OWNER_KINDS.STARK));
@@ -134,7 +134,7 @@ test.describe('guardian recovery', () => {
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
     // The relay's answer never came, but the recovery is on chain: the page reads it back.
     await expect(page.getByRole('heading', { name: 'Recovery in progress' })).toBeVisible();
-    await expect(page.getByText('Kamui could not send the recovery (BAD_GATEWAY).')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('The recovery request may still be on its way');
     await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
     const newKey = world.guardianRecoveryRequests[0]!.newPubkey[0] as string;
 
@@ -182,7 +182,7 @@ test.describe('guardian recovery', () => {
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
-    await expect(page.getByText('Kamui could not send the recovery (BAD_GATEWAY).')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('The recovery request may still be on its way');
     // Nothing on chain yet, but the initiation may still land: no "Start over", only checking again.
     await expect(page.getByText('The account does not show this recovery yet', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
@@ -249,7 +249,7 @@ test.describe('guardian recovery', () => {
     await page.getByLabel('Account address').fill(ACCOUNT);
     await page.getByRole('button', { name: 'Find the guardians' }).click();
     await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
-    await expect(page.getByText('Kamui could not send the recovery (GUARDIAN_REFUSED).')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('The recovery was not sent. Your account refused this recovery step');
     await expect(page.getByRole('heading', { name: 'Recover with a guardian' })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('button', { name: 'Continue the guardian recovery' })).toHaveCount(0);
