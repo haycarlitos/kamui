@@ -42,7 +42,11 @@ export class KamuiSponsorError extends Error {
   readonly code: string;
   /** The HTTP status; 0 when the request never got an answer. */
   readonly status: number;
-  /** From the `retry-after` header, when the answer sent one (429 and 503 do). */
+  /**
+   * From the `retry-after` header, when the answer sent one (429 and 503 do). A browser reads it
+   * from another origin only if the route sends `Access-Control-Expose-Headers: retry-after`;
+   * without it, a 429 or 503 gets the backend's own defaults (1 s for `RELAYER_BUSY`, 60 s otherwise).
+   */
   readonly retryAfterMs?: number;
   /** What followed the code in the backend's `error` (`Kamui: invalid session`), or the fetch failure's text for `NETWORK`. */
   readonly detail?: string;
@@ -101,7 +105,7 @@ export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> =
   ACCOUNT_NOT_DEPLOYED: never('This account is not deployed on this network.', 'The user has no account here yet. Connect again.'),
   WRONG_CLASS: never('This address is not a Kamui account of the supported class.', 'Another wallet, or an older Kamui class. Connect again with a Kamui account.'),
   REVERTED: { title: 'The account refused the call.', hint: 'The reason is in `detail` (`Kamui: invalid session`, `Spending: over per-call limit`, ...). Call `checkSessionEnded`: an ended session needs a new connection. Not spent when the fee estimate refused, which is the usual case; a refusal of the send keeps the debit.', retry: 'never', spent: 'unknown' },
-  RELAYER_BUSY: { title: 'Kamui\'s relayer is busy. Try again.', hint: 'Another send took the relayer\'s nonce. Nothing was sent and nothing was spent; retry after `retryAfterMs`.', retry: 'now', spent: false },
+  RELAYER_BUSY: { title: 'Kamui\'s relayer is busy. Try again.', hint: 'The relayer\'s nonce was out of step; it is re-read on the next send. Nothing was sent and nothing was spent; retry after `retryAfterMs`.', retry: 'now', spent: false },
   RELAYER_UNFUNDED: later('Kamui\'s relayer cannot pay fees right now.', 'An operator outage, nothing on your side. Retry later. Not spent when the fee estimate failed; a refusal of the send keeps the debit.', 'unknown'),
   SIGNED_FEE_BOUNDS_REQUIRED: later('The node did not give a complete fee estimate.', 'An operator problem. Retry later.'),
   PAYMASTER_SUBMISSION_UNCERTAIN: checkChain('The transaction may have been sent.', 'The paymaster did not answer cleanly. Check the chain for the session nonce before you sign another call.', true),
@@ -119,7 +123,7 @@ export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> =
   DURABLE_FUNDING_REQUIRED: later('Kamui cannot pay for approvals on this deployment.', 'The backend has no durable funding ledger. An operator problem.'),
   WALLET_SUBMISSION_UNCERTAIN: checkChain('The transaction may have been sent.', 'The relayer did not answer cleanly. Read the account before sending the approval again.', true),
   // The SDK's own, for answers without a code.
-  NETWORK: later('Could not reach the sponsor route.', 'The browser\'s request failed (offline, CORS, DNS). Nothing was sent. Retry when online.'),
+  NETWORK: checkChain('Could not reach the sponsor route.', 'The request got no answer (offline, CORS, DNS, a dropped connection, your own timeout); the original error is `cause`. It may have reached the route: check the chain for the session nonce before signing another call.'),
   HTTP_ERROR: checkChain('The sponsor route answered an error without a Kamui code.', 'Your route, a proxy or a CDN answered `status` without `{ error }`. Check its logs; pass the backend\'s body and status through unchanged. Whether the call was sent is unknown.'),
   NO_TRANSACTION_HASH: checkChain('The sponsor route answered without a transaction hash.', 'Your route answered 2xx without Kamui\'s `{ transaction_hash }`. The transaction was probably sent: check the chain, and pass the backend\'s body through unchanged.'),
 };

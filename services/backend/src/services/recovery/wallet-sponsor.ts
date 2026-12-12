@@ -2,7 +2,7 @@
 // The account remains authority; this service only limits which signed actions it funds.
 import { RpcError, hash, typedData, type Account, type RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
-import { log } from '../../log';
+import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import type { FundingController } from '../sponsor/funding';
@@ -191,7 +191,11 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     // released for the retry; any other RPC failure may conceal a paid submission and stays debited.
     const refusal=relayerRefusal(error,'wallet');
     if (!refusal) throw new HttpError(502,'WALLET_SUBMISSION_UNCERTAIN');
-    if (refusal.decision==='relayer_busy' && !ctx.paymaster) await ctx.funding!.release?.({kind:'wallet',id:parsed.debitId});
+    if (refusal.decision==='relayer_busy' && !ctx.paymaster) {
+      // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
+      try {await ctx.funding!.release?.({kind:'wallet',id:parsed.debitId});}
+      catch(releaseError) {log('error','funding_release_failed',{kind:'wallet',code:errorCode(releaseError)});}
+    }
     throw refusal.error;
   }
 }

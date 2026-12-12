@@ -33,6 +33,13 @@ function memoryFunding() {
       debits.push({ kind: debit.kind, id: debit.id!, maxFee: debit.maxFee });
       attempts.set(BigInt(attempt.base).toString(), [...list, attempt]);
     },
+    async forgetGuardianRelayAttempt(attempt: GuardianRelayAttempt, debitId: string) {
+      const list = attempts.get(BigInt(attempt.base).toString()) ?? [];
+      if (list.at(-1)?.attempt !== attempt.attempt) return;
+      attempts.set(BigInt(attempt.base).toString(), list.slice(0, -1));
+      const index = debits.findIndex((d) => BigInt(d.id) === BigInt(debitId));
+      if (index >= 0) debits.splice(index, 1);
+    },
   };
   return { funding, debits, attempts };
 }
@@ -200,13 +207,29 @@ test('a revert at the estimate is GUARDIAN_REFUSED whichever error type the node
   expect(seen.debits).toHaveLength(0); expect(seen.sent).toHaveLength(0); expect(seen.signed).toBe(0);
 });
 
-test('a refused send answers the same codes but stays paid and pending: a gateway refusal can conceal nothing, a step is judged by its receipt alone', async () => {
+test('a send the gateway refused at admission is forgotten and can be sent again at once', async () => {
   const answers: [RpcError, string][] = [
     [rpc(VALIDATION_FAILED, "('Guardians: approval expired')"), '400 GUARDIAN_REFUSED'],
-    [rpc(CONTRACT_ERROR), '400 GUARDIAN_REFUSED'],
-    [rpc(EXECUTION_ERROR), '400 GUARDIAN_REFUSED'],
     [rpc(NONCE_REFUSED), '503 RELAYER_BUSY'],
     [rpc(UNFUNDED), '503 RELAYER_UNFUNDED'],
+  ];
+  for (const [error, expected] of answers) {
+    // Finalization carries no expiry: before, a refused send locked it until an operator stepped in.
+    const { ctx, seen } = context();
+    const finalize: GuardianRecoveryRequest = { account, action: 'finalize', newKind: OWNER_KINDS.STARK, newPubkey: ['0xabc'] };
+    const sending = { ...ctx, provider: { ...ctx.provider, invokeSignedTx: (async () => { throw error; }) as any } };
+    const { result } = await logged(() => status(sponsorGuardianRecovery(finalize, sending)));
+    expect(result).toBe(expected);
+    expect(seen.debits).toHaveLength(0);
+    await sponsorGuardianRecovery(finalize, ctx);
+    expect(seen.debits).toHaveLength(1); expect(seen.sent).toHaveLength(1);
+  }
+});
+
+test('any other refused send answers the same codes but stays paid and pending: the step is judged by its receipt alone', async () => {
+  const answers: [RpcError, string][] = [
+    [rpc(CONTRACT_ERROR), '400 GUARDIAN_REFUSED'],
+    [rpc(EXECUTION_ERROR), '400 GUARDIAN_REFUSED'],
   ];
   let expiresAt = now + 3600;
   for (const [error, expected] of answers) {

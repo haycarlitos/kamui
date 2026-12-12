@@ -78,6 +78,12 @@ export interface FundingController {
   lastGuardianRelayAttempt?(base: string): Promise<GuardianRelayAttempt | null>;
   /** Debits `request` and records `attempt` in one transaction; refuses an attempt that is not the next one of its step. */
   debitGuardianRelayAttempt?(request: FundingDebit, attempt: GuardianRelayAttempt): Promise<void>;
+  /**
+   * Forgets the latest attempt of a guardian relay step, and its debit, when the gateway refused
+   * its transaction at admission (relayerSendOutcome is not 'unknown'), so nothing entered the
+   * pool and the step can be tried again. Only that attempt, and only while it is the latest.
+   */
+  forgetGuardianRelayAttempt?(attempt: GuardianRelayAttempt, debitId: string): Promise<void>;
 }
 export const FUNDING_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS funding_control (
@@ -315,6 +321,17 @@ export class PostgresFunding implements FundingController {
     });
   }
 
+  async forgetGuardianRelayAttempt(attempt: GuardianRelayAttempt, debitId: string): Promise<void> {
+    const key = relayBase(attempt.base);
+    const hash = '0x' + BigInt(attempt.transactionHash).toString(16);
+    await this.sql.begin(async tx => {
+      await accountingLock(tx);
+      const [row] = await tx`DELETE FROM guardian_relay_attempts WHERE base = ${key} AND attempt = ${attempt.attempt} AND transaction_hash = ${hash}
+        AND attempt = (SELECT MAX(attempt) FROM guardian_relay_attempts WHERE base = ${key}) RETURNING debit_id`;
+      if (row && row.debit_id === 'tx:' + BigInt(debitId).toString(16)) await tx`DELETE FROM funding_debits WHERE id = ${row.debit_id} AND kind = 'recovery'`;
+    });
+  }
+
   private async debitWithin(tx: SQL, request: FundingDebit, id: string, account: string, app: string | null, now: number): Promise<void> {
     const [control] = await tx`SELECT paused FROM funding_control WHERE key = 'global'`;
     if (!control || control.paused) throw new HttpError(503, 'SPENDING_PAUSED');
@@ -451,6 +468,17 @@ export class MemoryFunding implements FundingController {
     this.debitSync(request, id, account, null, now);
     list.push({ base: attempt.base, attempt: attempt.attempt, transactionHash: '0x' + BigInt(attempt.transactionHash).toString(16), expiresAt: attempt.expiresAt });
     this.guardianAttempts.set(key, list);
+  }
+
+  async forgetGuardianRelayAttempt(attempt: GuardianRelayAttempt, debitId: string): Promise<void> {
+    const list = this.guardianAttempts.get(relayBase(attempt.base));
+    const last = list?.[list.length - 1];
+    if (!last || last.attempt !== attempt.attempt || BigInt(last.transactionHash) !== BigInt(attempt.transactionHash)) return;
+    const id = 'tx:' + BigInt(debitId).toString(16);
+    const index = this.debits.findIndex(d => d.id === id && d.kind === 'recovery');
+    list!.pop();
+    if (index >= 0) this.debits.splice(index, 1);
+    this.debitIds.delete(id);
   }
 
   private debitSync(request: FundingDebit, id: string, account: string, app: string | null, now: number): void {

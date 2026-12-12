@@ -61,7 +61,7 @@ Errors come back as `{ "error": "CODE" }` with an HTTP status, and `sponsor()` t
 | `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | 402 | The call costs more than allowed | Split the work into smaller calls |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | The address is not a Kamui account | Check the connection |
 | `REVERTED: <reason>` | 400 | The account refused the call; `detail` carries the reason | `checkSessionEnded`, see [When a call fails](/guide/sessions#when-a-call-fails) |
-| `RELAYER_BUSY` | 503 | Another send took the relayer's nonce; nothing was sent or spent | Send again (`retry-after: 1`) |
+| `RELAYER_BUSY` | 503 | The relayer's nonce was out of step; it is re-read on the next send. Nothing was sent or spent | Send again (`retry-after: 1`) |
 | `RATE_LIMITED` | 429 | Too many attempts from one client or overall | Wait `retryAfterMs`; rate-limit your own route |
 | `PAYMASTER_SUBMISSION_UNCERTAIN`, `RPC_ERROR`, `UPSTREAM_UNAVAILABLE` | 502 | The transaction may have been sent | Check the chain before you retry |
 

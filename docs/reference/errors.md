@@ -64,7 +64,7 @@ When the request itself cannot be read or trusted, the keychain shows the reason
 |---|---|
 | `code` | The backend's code: the token before the first colon of its `error` (`REVERTED` for `REVERTED: Kamui: invalid session`). Three are the SDK's own: `NETWORK` when the request never got an answer, `HTTP_ERROR` when the answer had a status but no `{ error }`, `NO_TRANSACTION_HASH` when a 2xx answer had no hash |
 | `status` | The HTTP status; `0` for `NETWORK` |
-| `retryAfterMs` | From the `retry-after` header when the answer sent one (429 and 503 do) |
+| `retryAfterMs` | From the `retry-after` header when the answer sent one (429 and 503 do). A browser reads it from another origin only if the route sends `Access-Control-Expose-Headers: retry-after`; without it, a 429 or 503 gets the backend's own defaults (1 s for `RELAYER_BUSY`, 60 s otherwise) |
 | `detail` | What followed the code (`Kamui: invalid session`), or the browser's text for `NETWORK` |
 | `message` | `sponsor: <error>` with the body's `error` as is, or `sponsor: <status>` when there was no code: the text apps matched on before the class existed |
 
@@ -124,7 +124,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `ACCOUNT_NOT_DEPLOYED` | 400 | No contract at the address on this network | Connect again | no |
 | `WRONG_CLASS` | 400 | Deployed, but not the configured Kamui class: an older Kamui account or another wallet | Connect again with a Kamui account | no |
 | `REVERTED: <reason>` | 400 | The account, or a contract it called, refused. `reason` is the contract's own text when it has a Kamui prefix (`Kamui: invalid session`, `Spending: over per-call limit`, `Owners: already an owner`, `Guardians: not ready`, `Session: already expired`, `Ops: timelock not met`, `Account: unauthorized`), else `the account refused the call` | `isSessionRefusal(error)` is true for it. Call `checkSessionEnded`; see [When a call fails](/guide/sessions#when-a-call-fails) | no when the fee estimate refused (the usual case); yes when the gateway refused the send |
-| `RELAYER_BUSY` | 503 | Another send took the relayer's nonce and the gateway refused this one before the pool. `retry-after: 1` | Send the same call again | no, released |
+| `RELAYER_BUSY` | 503 | The relayer's nonce was out of step and the gateway refused the send before the pool; the nonce is re-read on the next send. `retry-after: 1` | Send the same call again | no, released |
 | `RELAYER_UNFUNDED` | 503 | The relayer cannot pay fees: an operator outage, logged as one | Retry later | no at the estimate; yes if the send was refused |
 | `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | The node's estimate did not carry all three V3 resource bounds | Retry later | no |
 | `PAYMASTER_SUBMISSION_UNCERTAIN` | 502 | The external paymaster did not answer cleanly: transport failure, a non-2xx, or a malformed answer. The transaction may have been sent | Check the chain before you sign another call | yes |
@@ -137,7 +137,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 
 | Code | Status | Meaning | What to do | Budget |
 |---|---|---|---|---|
-| `NETWORK` | 0 | The browser's request failed: offline, CORS, DNS. `detail` is the browser's text | Retry when online | no |
+| `NETWORK` | 0 | The request got no answer: offline, CORS, DNS, a dropped connection or your own `send`'s timeout. `detail` is the error's text, `cause` the error | Check the chain for the session nonce before signing another call: the request may have reached the route | unknown |
 | `HTTP_ERROR` | the answer's | An error answer without `{ error }`: your route, a proxy or a CDN error page. `message` is `sponsor: <status>` | Check your route's logs; pass the backend's status and body through unchanged | unknown |
 | `NO_TRANSACTION_HASH` | the answer's | A 2xx without `transaction_hash` | Your route swallowed the body. The transaction was probably sent: check the chain | unknown |
 
@@ -173,13 +173,13 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 |---|---|---|
 | `GUARDIAN_BAD_REQUEST`, `BAD_ACCOUNT` | 400 | Not `initiate`, `finalize` or `clear`, or a malformed key, approval or account |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | As on `/sponsor` |
-| `GUARDIAN_REFUSED` | 400 | The account refused the call (threshold not met, recovery not ready, an owner's veto), whichever error type the node reported the revert as. At the fee estimate, the usual case, nothing is paid; when the gateway refused the signed transaction instead, the attempt stays paid and the step stays `GUARDIAN_RELAY_PENDING` until its receipt or expiry shows it failed |
+| `GUARDIAN_REFUSED` | 400 | The account refused the call (threshold not met, recovery not ready, an owner's veto), whichever error type the node reported the revert as. At the fee estimate, the usual case, nothing is paid; when the gateway refused the signed transaction at admission (a validation failure), the attempt is forgotten and the step can be sent again; any other refusal of the send leaves the attempt paid and the step `GUARDIAN_RELAY_PENDING` until its receipt or expiry shows it failed |
 | `GUARDIAN_RELAY_PENDING` | 409 | An earlier attempt of this step is still in flight; it must fail on chain before another is paid |
 | `FUNDING_ALREADY_DEBITED` | 409 | Another request paid for the same attempt first |
 | `DURABLE_FUNDING_REQUIRED`, `WALLET_CHAIN_MISMATCH` | 503 | As on `/wallet/sponsor` |
 | `GUARDIAN_STATE_UNREADABLE` | 503 | The node did not answer the reads the route needs (latest block, the earlier attempt's receipt, the nonce) |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | as above | The `recovery` operation's bounds |
-| `RELAYER_BUSY`, `RELAYER_UNFUNDED` | 503 | As on `/sponsor`. At the fee estimate nothing is paid; at the send the attempt stays paid and pending, this route releases nothing it has signed |
+| `RELAYER_BUSY`, `RELAYER_UNFUNDED` | 503 | As on `/sponsor`. At the fee estimate nothing is paid; when the gateway refused the send at admission, the attempt and its debit are forgotten, so the step can be sent again |
 | `RPC_ERROR` | 502 | Any other node failure. After the send the transaction may be in the pool and the attempt stays paid |
 
 ### `/registry/sessions`, `/registry/sessions/list`, `/registry/sessions/remove`: the session registry
@@ -218,6 +218,7 @@ The keychain's `recover API: <CODE>` errors. `/recover` and `/deploy` are retire
 | `DEPLOY_DISABLED` | 403 | Deployments are off on this backend |
 | `RECOVERY_JOB_NOT_FOUND` | 404 | No job with this id |
 | `IN_PROGRESS`, `JOB_CONFLICT` | 409 | A recovery for this account is already running, or the job id was used with another request |
+| `RECOVERY_INTENT_CHANGED` | 409 | Another request for the same job recorded its transaction first; read the job's status |
 | `RATE_LIMITED`, `DEPLOY_CAP` | 429 | The route's attempt limit, or the hourly deployment cap |
 | `JWKS_UNAVAILABLE`, `PEPPER_SERVICE_UNAVAILABLE` | 502 | The issuer's keys or the pepper service could not be fetched |
 | `DURABLE_JOURNAL_REQUIRED`, `RECOVERY_JOBS_FULL`, `TRANSACTION_NOT_ACCEPTED` | 503 | No durable journal, too many jobs, or the transaction did not reach acceptance |

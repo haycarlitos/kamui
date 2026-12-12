@@ -34,6 +34,13 @@ describe('KamuiSponsorError', () => {
     expect(describeSponsorError(error.code)).toMatchObject({ retry: 'now', spent: false });
   });
 
+  test('a 429 or 503 whose retry-after is unreadable (cross-origin) gets the backend\'s defaults', async () => {
+    const busy = await caught(sponsor('u', call, failing(503, { error: 'RELAYER_BUSY' })));
+    const limited = await caught(sponsor('u', call, failing(429, { error: 'RATE_LIMITED' })));
+    const refused = await caught(sponsor('u', call, failing(400, { error: 'BAD_CALLDATA' })));
+    expect([busy.retryAfterMs, limited.retryAfterMs, refused.retryAfterMs]).toEqual([1000, 60_000, undefined]);
+  });
+
   test('an answer without a code keeps the status as the message, as before', async () => {
     const error = await caught(sponsor('u', call, async () => new Response('<html>Bad gateway</html>', { status: 502 })));
     expect(error.message).toBe('sponsor: 502');
@@ -54,7 +61,7 @@ describe('KamuiSponsorError', () => {
     expect(error).toBeInstanceOf(KamuiSponsorError);
     expect([error.code, error.status, error.detail, error.message]).toEqual(['NETWORK', 0, 'Failed to fetch', 'sponsor: NETWORK: Failed to fetch']);
     expect(error.cause).toBe(cause);
-    expect(describeSponsorError('NETWORK').spent).toBe(false);
+    expect([describeSponsorError('NETWORK').retry, describeSponsorError('NETWORK').spent]).toEqual(['check-chain', 'unknown']);
   });
 
   test('misuse stays a plain Error, so it is not mistaken for the route\'s answer', async () => {

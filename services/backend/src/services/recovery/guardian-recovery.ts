@@ -7,10 +7,10 @@
 import { RpcError, hash, type Account, type RpcProvider } from 'starknet';
 import { clearExpiredGuardianRecoveryCall, finalizeGuardianRecoveryCall, initiateGuardianRecoveryCall, type GuardianApproval } from './guardian-calls';
 import { HttpError } from '../../http';
-import { log } from '../../log';
+import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
 import { relayerRefusal, requireSignedFeeBounds, type SponsorResult } from './sponsor';
-import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
+import { beforeRelayerSend, nextRelayerNonce, relayerSendOutcome, sendWithRelayerNonce, signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
 import { shortStringFelt } from '../../short-string';
@@ -150,12 +150,19 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
       );
       await ctx.assertPaidAvailable?.();
     });
-    // No refund after this boundary: an error can conceal a paid submission. The attempt stays
-    // recorded whatever the gateway answered, a refusal included: the next request of this step
-    // is judged by this hash's receipt or expiry (attemptFailed), never by the gateway's text.
+    // No refund after this boundary: an error can conceal a paid submission, and the next request
+    // of this step is judged by this hash's receipt or expiry (attemptFailed). The one exception is
+    // the gateway's definite refusal at admission (relayerSendOutcome): nothing entered the pool,
+    // so the attempt and its debit are forgotten and the step can be tried again at once.
     let response;
     try { response = await sendWithRelayerNonce(ctx.relayer, relayerNonce, () => ctx.provider.invokeSignedTx(signed)); }
-    catch (error) { throw guardianRefusal(error); }
+    catch (error) {
+      if (relayerSendOutcome(error) !== 'unknown') {
+        try { await funding.forgetGuardianRelayAttempt?.({ base, attempt, transactionHash: transaction_hash, expiresAt: null }, debitId); }
+        catch (forgetError) { log('error', 'guardian_attempt_forget_failed', { code: errorCode(forgetError) }); }
+      }
+      throw guardianRefusal(error);
+    }
     if (!('transaction_hash' in response) || BigInt(response.transaction_hash) !== BigInt(transaction_hash)) throw new Error('TRANSACTION_HASH_MISMATCH');
     return { transaction_hash };
   });

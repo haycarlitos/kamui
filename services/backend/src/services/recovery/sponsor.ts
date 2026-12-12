@@ -17,7 +17,7 @@
 import { randomUUID } from 'node:crypto';
 import { RpcError } from 'starknet';
 import { HttpError } from '../../http';
-import { log } from '../../log';
+import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
@@ -84,7 +84,9 @@ export type RelayerRefusal = { error: HttpError; decision: 'reverted' | 'relayer
  * it is the node's failure and the route answers `RPC_ERROR` (or its own uncertain-submission
  * code after a send). A contract refusal keeps the contract's reason as `REVERTED: <reason>`,
  * which the SDK's `isSessionRefusal` reads. A refused relayer nonce is `RELAYER_BUSY`: the
- * gateway answered before the pool, so the attempt sent nothing and can be retried at once. A
+ * relayer's nonce was out of step (sendWithRelayerNonce drops the allocator's memory, so it is
+ * re-read on the next send) and the gateway answered before the pool, so the attempt sent
+ * nothing and can be retried at once. A
  * relayer that cannot pay is `RELAYER_UNFUNDED`: an outage on the operator's side, logged as one.
  */
 export function relayerRefusal(e: RpcError, kind: 'sponsor' | 'wallet' | 'recovery'): RelayerRefusal | null {
@@ -220,7 +222,11 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
       // transaction may be in the pool.
       const refusal = e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
       if (!refusal) throw e;
-      if (refusal.decision === 'relayer_busy' && !ctx.paymaster) await ctx.funding.release?.({ kind: 'sponsor', id: attempt });
+      if (refusal.decision === 'relayer_busy' && !ctx.paymaster) {
+        // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
+        try { await ctx.funding.release?.({ kind: 'sponsor', id: attempt }); }
+        catch (releaseError) { log('error', 'funding_release_failed', { kind: 'sponsor', code: errorCode(releaseError) }); }
+      }
       decide(refusal.decision);
       throw refusal.error;
     }
