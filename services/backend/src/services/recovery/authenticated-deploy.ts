@@ -3,6 +3,7 @@ import { accountAddress, deployCall, extractIdentity } from '../../social-accoun
 import { verifyJwt } from '../../jwk/verification';
 import { HttpError } from '../../http';
 import { HOUR } from '../../limiter';
+import { errorCode } from '../../log';
 import { assertPepperShape, confirmPepper } from './pepper';
 import { isDeployed, precheckRecover, type RecoverContext, type RecoverRequest } from './recover';
 import type { RecoveryJournal } from './jobs';
@@ -11,7 +12,15 @@ import { journaledTransaction, waitForAcceptedTransaction } from './transaction'
 export async function prepareDeployment(req: RecoverRequest, ip: string, ctx: RecoverContext) {
   if (req.override) throw new HttpError(400, 'OVERRIDE_NOT_SUPPORTED');
   const token = precheckRecover(req, ctx);
-  await verifyJwt(token, await ctx.jwks.keys(token.iss, token.kid));
+  try {
+    await verifyJwt(token, await ctx.jwks.keys(token.iss, token.kid));
+  } catch (e) {
+    // The token's own faults are the client's: 400 with the verifier's name for it. A JWKS
+    // fetch failure already carries its 502; anything else is a server failure.
+    const code = errorCode(e);
+    if (!(e instanceof HttpError) && ['UNKNOWN_KID', 'BAD_SIGNATURE', 'WRONG_ISSUER', 'TOKEN_EXPIRED'].includes(code)) throw new HttpError(400, code);
+    throw e;
+  }
   assertPepperShape(req.pepper, ctx.pepper);
   const identity = extractIdentity(token, req.pepper);
   const address = accountAddress(token.aud, identity, ctx.classHash);

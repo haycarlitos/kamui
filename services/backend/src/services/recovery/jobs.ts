@@ -70,7 +70,7 @@ export class RecoveryJobs {
       row: (key) => this.row(key),
       unfinished: () => this.db.query('SELECT * FROM recovery_jobs WHERE finished_at IS NULL').all() as Row[],
       setIntent: (key, intent) => {
-        if (this.db.query('UPDATE recovery_jobs SET intent = ? WHERE id = ? AND finished_at IS NULL AND intent IS NULL').run(JSON.stringify(intent), key).changes !== 1) throw new Error('RECOVERY_INTENT_CHANGED');
+        if (this.db.query('UPDATE recovery_jobs SET intent = ? WHERE id = ? AND finished_at IS NULL AND intent IS NULL').run(JSON.stringify(intent), key).changes !== 1) throw new HttpError(409, 'RECOVERY_INTENT_CHANGED');
       },
       markReconciling: (row, hash) => this.db.query('UPDATE recovery_jobs SET state = ? WHERE id = ? AND finished_at IS NULL AND intent = ?').run(JSON.stringify({ status: 'running', phase: 'reconciling', transaction_hash: hash }), row.id, row.intent).changes === 1,
       recordProofRejection: (row, intent) => this.db.query('UPDATE recovery_jobs SET intent = ? WHERE id = ? AND fingerprint = ? AND account = ? AND finished_at IS NULL AND intent IS ?')

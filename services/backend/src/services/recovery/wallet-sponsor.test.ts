@@ -1,5 +1,5 @@
 import { expect, test, describe } from 'bun:test';
-import { hash, type Call } from 'starknet';
+import { RpcError, hash, type Call } from 'starknet';
 import { randomUUID } from 'node:crypto';
 import { SQL } from 'bun';
 import { outsideExecutionCall, outsideExecutionHash } from '../../../../../sdk/src/outside';
@@ -7,7 +7,9 @@ import { addSessionCall, setSpendingPolicyCall, revokeSessionCall, revokeAllSess
 import { addOwnerCall, addOwnerOfKindCall, removeOwnerCall } from '../../../../../sdk/src/owners';
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS } from '../../../../../sdk/src/signers';
 import { parseWalletManagement, sponsorWalletManagement, type WalletSponsorContext } from './wallet-sponsor';
-import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, MemoryFunding, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingLimit } from '../sponsor/funding';
+import { FUNDING_SCHEMA_SQL, FUNDING_V3_MIGRATION_SQL, MemoryFunding, PostgresFunding, disabledFundingPolicy, parseFundingPolicy, type FundingDebit, type FundingLimit } from '../sponsor/funding';
+import { metrics, resetMetrics } from '../../metrics';
+import { setLogSink } from '../../log';
 import { shortStringFelt } from '../../short-string';
 import { forgetRelayerNonce } from './transaction';
 
@@ -115,6 +117,67 @@ test('paid nonce identity binds chain/account/nonce despite changed calls/signat
   expect(parseWalletManagement(signed([revokeSessionCall(account,'0x5')],'0x1',['0x7','0x8']),chainId,now).debitId).toBe(first.debitId);
   expect(parseWalletManagement(signed(undefined,'0x2'),chainId,now).debitId).not.toBe(first.debitId);
   expect(parseWalletManagement(signed(),shortStringFelt('SN_MAIN'),now).debitId).not.toBe(first.debitId);
+});
+
+const rpcError=(code:number,data?:unknown)=>new RpcError({code,message:'gateway',...(data===undefined?{}:{data})} as any,'starknet_addInvokeTransaction',{});
+const rejects=(p:Promise<unknown>)=>p.then(()=>'ok',(e:{status?:number;message:string})=>`${e.status ?? ''} ${e.message}`.trim());
+/** A durable-looking controller over MemoryFunding, so release and the paid nonce reservation are real. */
+function durableMemory(){
+  const p=disabledFundingPolicy();p.global={...bound};p.operations.wallet={...bound};
+  const memory=new MemoryFunding(p);const released:Pick<FundingDebit,'kind'|'id'>[]=[];
+  return {released,memory,funding:{durable:true,authorizeApp(){},debit:(r:FundingDebit)=>memory.debit(r),release:async(r:Pick<FundingDebit,'kind'|'id'>)=>{released.push(r);await memory.release(r);}}};
+}
+
+test('the account\'s refusal at the estimate is REVERTED with its reason, and nothing is debited',async()=>{
+  const {ctx,seen}=context();
+  ctx.relayer.estimateInvokeFee=async()=>{seen.estimated++;throw rpcError(41,"Transaction execution error: 0x1 ('Owners: already an owner')");};
+  expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('400 REVERTED: Owners: already an owner');
+  ctx.relayer.estimateInvokeFee=async()=>{seen.estimated++;throw rpcError(52);};
+  expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_BUSY');
+  const previous=setLogSink(()=>{});
+  try {
+    ctx.relayer.estimateInvokeFee=async()=>{seen.estimated++;throw rpcError(54);};
+    expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_UNFUNDED');
+  } finally {setLogSink(previous);}
+  // The node's own failure is left to the route wrapper (RPC_ERROR).
+  ctx.relayer.estimateInvokeFee=async()=>{seen.estimated++;throw rpcError(63);};
+  await expect(sponsorWalletManagement(signed(),ctx)).rejects.toBeInstanceOf(RpcError);
+  expect(seen.estimated).toBe(4);expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);
+});
+
+test('after the debit, only a relayer nonce the gateway refused releases the paid nonce reservation',async()=>{
+  resetMetrics();
+  const {ctx,seen}=context();const {funding,memory,released}=durableMemory();ctx.funding=funding;
+  const parsed=parseWalletManagement(signed(),chainId,now);
+  ctx.relayer.execute=async()=>{seen.sent++;throw rpcError(52);};
+  expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('503 RELAYER_BUSY');
+  expect(released).toEqual([{kind:'wallet',id:parsed.debitId}]);
+  expect(memory.used('wallet',3_600_000)).toBe(0);
+  expect(metrics.sponsor.get({budget:'wallet',decision:'relayer_busy'})).toBe(1);
+  // The same signed payload can be paid again, and now goes through.
+  ctx.relayer.execute=async()=>{seen.sent++;return{transaction_hash:'0xabc'};};
+  expect(await sponsorWalletManagement(signed(),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(memory.used('wallet',3_600_000)).toBe(1);
+  expect(seen.sent).toBe(2);
+});
+
+test('after the debit, relayer validation and funding failures and uncertain submissions stay debited',async()=>{
+  resetMetrics();
+  for(const [error,expected,decision] of [
+    [rpcError(55,"Transaction validation error: ('Kamui: invalid signature')"),'503 RELAYER_VALIDATION_FAILED','relayer_validation_failed'],
+    [rpcError(59),'502 WALLET_SUBMISSION_UNCERTAIN','failed'],
+    [rpcError(63),'502 WALLET_SUBMISSION_UNCERTAIN','failed'],
+    [rpcError(54),'503 RELAYER_UNFUNDED','relayer_unfunded'],
+  ] as const){
+    const {ctx}=context();const {funding,memory,released}=durableMemory();ctx.funding=funding;
+    ctx.relayer.execute=async()=>{throw error;};
+    const previous=setLogSink(()=>{});
+    try {expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe(expected);} finally {setLogSink(previous);}
+    expect(released).toEqual([]);
+    expect(memory.used('wallet',3_600_000)).toBe(1);
+    expect(await rejects(sponsorWalletManagement(signed(),ctx))).toBe('409 FUNDING_ALREADY_DEBITED');
+    expect(metrics.sponsor.get({budget:'wallet',decision})).toBeGreaterThanOrEqual(1);
+  }
 });
 
 const url=process.env.KAMUI_TEST_POSTGRES_URL;
