@@ -8,40 +8,9 @@ import {
 } from '../../sdk/src';
 import { pendingUploads, queueSession, transitionUpload, type SessionUpload, type AccountRecord } from './vault';
 import type { Signing } from './owner';
-import { loadCommitted, saveCommitted, type Committed } from './request';
+import { reconcileSubmissions } from './submissions';
 import type { Limit } from './tokens';
 import { sameFelt } from './ui';
-
-/** How long after its window a signed call is still taken as able to land, in seconds (approval.ts). */
-const WINDOW_MARGIN_SECONDS = 60;
-
-/**
- * Settles what this keychain sent for sites earlier and may never have answered (`Committed`,
- * request.ts) against the account. A call whose nonce the account has used landed: a session
- * that landed is written to this device's records, so the account page lists it and sends it to
- * the registry, and a transaction is just reported. A call whose window closed with its nonce
- * unused never will land, and is dropped. One still in flight is kept for a later visit. Returns
- * what landed for `origin`, each once. Never throws.
- */
-export async function settleCommitted(reader: KamuiReader, origin: string): Promise<Committed[]> {
-  try {
-    const all = loadCommitted();
-    if (all.length === 0) return [];
-    const now = Math.floor(Date.now() / 1000);
-    const used = await Promise.all(all.map(async (record) => !(await reader.isOutsideNonceAvailable(record.nonce))));
-    const landed = all.filter((_, index) => used[index]);
-    const inFlight = all.filter((record, index) => !used[index] && now <= record.executeBefore + WINDOW_MARGIN_SECONDS);
-    const sessions = landed.flatMap((record) => (record.kind === 'connect' ? [record.session] : []));
-    // Queued for the registry: the account page lists it and sends it on its next visit.
-    for (const session of sessions) await queueSession(session);
-    // What landed for another site is kept until that site asks again, so it is told too, or
-    // until the session it is about has expired.
-    saveCommitted([...inFlight, ...landed.filter((record) => record.origin !== origin && !(record.kind === 'connect' && record.session.validUntil < now))]);
-    return landed.filter((record) => record.origin === origin);
-  } catch {
-    return [];
-  }
-}
 
 export const registryFor = (signing: Signing, _record: AccountRecord) => signing.registry();
 
@@ -197,6 +166,7 @@ async function readLiveSession(reader: KamuiReader, claimed: RegistrySession): P
  * called, possibly after this returns, if the registry has no room for one.
  */
 export async function loadSessions(signing: Signing, record: AccountRecord, reader: KamuiReader, onFull: () => void): Promise<{ sessions: LiveSession[]; registryReachable: boolean }> {
+  await reconcileSubmissions(record, reader);
   const registry = registryFor(signing, record);
   const waiting = await pendingUploads();
   let listed: RegistryEntry[] = [];

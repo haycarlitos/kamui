@@ -615,6 +615,21 @@ test.describe('transaction requests', () => {
     expect(world.sponsorRequests).toHaveLength(1);
   });
 
+  test('a lost relayer answer survives reload without sending a second transaction', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    world.sponsorUncertain = 'applied';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+    await page.reload();
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('heading', { name: 'Transaction sent' })).toBeVisible();
+    await page.getByRole('link', { name: /^Back to / }).click();
+    expect((await transactionAnswer(page, store)).ok).toBe(false);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
   test('a denied transaction tells the app and sends nothing', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
@@ -1286,6 +1301,21 @@ test.describe('sessions', () => {
     await requestFrom(again, APP);
     await expect(again.getByText('Your earlier approval')).toHaveCount(0);
     await expect(again.getByText(/^This site already has a session on your account/)).toBeVisible();
+  });
+
+  test('a grant interrupted by closing the page appears when the account page opens directly', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP);
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await page.close();
+    await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
+    const accountPage = await context.newPage();
+    await accountPage.goto(KEYCHAIN);
+    await expect(accountPage.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await expect(accountPage.locator('.session .origin')).toHaveText(APP);
   });
 
   test('a site cannot renew a session that was approved for another site', async ({ page, context }) => {
