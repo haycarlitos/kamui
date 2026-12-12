@@ -1,7 +1,9 @@
 // The theme: where it is read from, which theme names it offers, and how tokens.css is written
 // from tokens.json. Pure functions here, so they are unit tested (theme-config.test.ts); the
 // server and scripts/theme-build.ts call them.
-import { readdir } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, readdir, realpath } from 'node:fs/promises';
+import { isAbsolute, join, relative, sep } from 'node:path';
 
 export const THEME_PATH = '/theme/';
 export const TOKENS_PATH = '/theme/tokens.css';
@@ -30,20 +32,45 @@ export function pickTheme(requested: string | undefined, names: readonly string[
 
 export type Theme = { dir: string; tokens: string; themes: string[]; fonts: Map<string, Uint8Array> };
 
-/**
- * Reads a theme folder: tokens.css (required) and fonts/*.woff2 (an allow-list built from the
- * folder, safe names only, no listing served). KAMUI_THEME_DIR points at a mounted folder; the
- * default is the theme bundled with the keychain.
- */
+async function resolveThemePath(root: string, path: string): Promise<string | undefined> {
+  const resolved = await realpath(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (resolved === undefined) return undefined;
+  const fromRoot = relative(root, resolved);
+  if (!fromRoot || fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+    throw new Error(`THEME_PATH_OUTSIDE_FOLDER: ${path}`);
+  }
+  return resolved;
+}
+
+async function readThemeFile(path: string): Promise<Buffer> {
+  // Reject a leaf replaced by a symlink after resolution. Nonblocking open lets us check the
+  // descriptor type before reading, even if a named pipe has been placed at the path.
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) throw new Error(`THEME_NOT_REGULAR_FILE: ${path}`);
+    return await file.readFile();
+  } finally {
+    await file.close();
+  }
+}
+
+/** Load public theme assets at startup, following only links that resolve within the theme folder. */
 export async function loadTheme(dir: string): Promise<Theme> {
-  const tokensFile = Bun.file(`${dir}/tokens.css`);
-  if (!(await tokensFile.exists())) throw new Error(`THEME_TOKENS_MISSING: ${dir}/tokens.css`);
-  const tokens = await tokensFile.text();
+  const root = await realpath(dir);
+  const tokensPath = await resolveThemePath(root, join(root, 'tokens.css'));
+  if (!tokensPath) throw new Error(`THEME_TOKENS_MISSING: ${dir}/tokens.css`);
+  const tokens = (await readThemeFile(tokensPath)).toString('utf8');
   const fonts = new Map<string, Uint8Array>();
-  const names = await readdir(`${dir}/fonts`).catch(() => [] as string[]);
-  for (const name of names.sort()) {
-    if (!FONT_FILE.test(name)) continue;
-    fonts.set(`${FONTS_PATH}${name}`, new Uint8Array(await Bun.file(`${dir}/fonts/${name}`).arrayBuffer()));
+  const fontsDir = await resolveThemePath(root, join(root, 'fonts'));
+  if (fontsDir) {
+    for (const name of (await readdir(fontsDir)).sort()) {
+      if (!FONT_FILE.test(name)) continue;
+      const path = await resolveThemePath(root, join(fontsDir, name));
+      if (path) fonts.set(`${FONTS_PATH}${name}`, await readThemeFile(path));
+    }
   }
   return { dir, tokens, themes: themeNames(tokens), fonts };
 }

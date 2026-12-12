@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { loadTheme, pickTheme, renderTokens, themeNames } from './theme-config';
 
@@ -35,6 +35,25 @@ describe('theme folder', () => {
     expect([...theme.fonts.keys()]).toEqual(['/theme/fonts/inter.woff2', '/theme/fonts/jetbrains-mono.woff2']);
     for (const bytes of theme.fonts.values()) expect(bytes.length).toBeGreaterThan(1000);
     expect(theme.tokens).toContain('--k-bg:');
+  });
+  test('reads links within the theme folder and rejects nonregular assets', async () => {
+    const dir = await mkdtemp(`${tmpdir()}/kamui-theme-`);
+    try {
+      await mkdir(`${dir}/assets/fonts`, { recursive: true });
+      await writeFile(`${dir}/assets/default.css`, ':root {}');
+      await writeFile(`${dir}/assets/font.woff2`, new Uint8Array([1, 2, 3]));
+      await symlink('assets/default.css', `${dir}/tokens.css`);
+      await symlink('assets/fonts', `${dir}/fonts`);
+      await symlink('../font.woff2', `${dir}/assets/fonts/brand-sans.woff2`);
+      const theme = await loadTheme(dir);
+      expect(theme.tokens).toBe(':root {}');
+      expect([...theme.fonts.get('/theme/fonts/brand-sans.woff2')!]).toEqual([1, 2, 3]);
+
+      await mkdir(`${dir}/assets/fonts/directory.woff2`);
+      await expect(loadTheme(dir)).rejects.toThrow('THEME_NOT_REGULAR_FILE');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
   test('a mounted folder is read the same way; only safe woff2 names are served; tokens.css is required', async () => {
     const dir = await mkdtemp(`${tmpdir()}/kamui-theme-`);

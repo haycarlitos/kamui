@@ -28,6 +28,9 @@ With the production image, mount the folder and set the variables:
 docker run -v /srv/kamui-theme:/theme:ro -e KAMUI_THEME_DIR=/theme -e KAMUI_THEME=auto ...
 ```
 
+Theme assets must be regular files. Symbolic links are allowed when they resolve inside
+the theme folder.
+
 A name that `tokens.css` does not offer falls back to `auto` with a warning in the log. An app
 cannot choose the theme: the keychain is the user's page, not the app's.
 
