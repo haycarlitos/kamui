@@ -142,22 +142,45 @@ no declares, no `wallet_deploymentData`, no `watchAsset`.
 
 ## Errors
 
-The sponsor route answers `{ error: CODE }` and `sponsor()` throws `sponsor: CODE`. What an app
-does per code:
+The sponsor route answers `{ error: CODE }` with an HTTP status. SDK 0.2.0 (on npm) throws a
+plain error whose message is `sponsor: CODE`; the next release throws `KamuiSponsorError` with
+`code`, `status`, `retryAfterMs` and `detail`, and `describeSponsorError(code)` returns
+`{ title, hint, retry, spent }` so the app does not keep its own table:
+
+```ts
+import { KamuiSponsorError, describeSponsorError, sponsor } from '@starknetfoundation/kamui-sdk';
+
+try {
+  await sponsor('/api/kamui/sponsor', prepared.call);
+} catch (error) {
+  if (error instanceof KamuiSponsorError) {
+    const { title, retry } = describeSponsorError(error.code);
+    if (retry === 'now') return send(); // RELAYER_BUSY: nothing was sent
+    if (retry === 'check-chain') return reconcile(); // the transaction may be on chain
+    show(title); // a sentence, never the code
+  }
+  throw error;
+}
+```
+
+What an app does per code, whichever SDK version it has:
 
 | Code | Meaning | Do |
 |---|---|---|
 | `APP_AUTH_REQUIRED`, `UNKNOWN_APP_KEY` | Credentials missing or wrong | Fix the server's headers and secrets |
 | `CALL_NOT_SPONSORED` | The call is not one the app's preset sponsors | Pay for it, or extend the preset |
-| `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | The app's or global budget, or this account's budget, is spent for this period | Tell the user to wait; ask for a larger budget |
-| `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | Paused by the operator | Retry later |
-| `FEE_ABOVE_CEILING` | The call costs more than allowed | Smaller calls |
+| `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | The app's, the global or this account's budget is spent for the period | Tell the user to wait; ask for a larger budget |
+| `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | Paused or off by the operator | Retry later |
+| `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | The call costs more than allowed | Smaller calls |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | Not a Kamui account | Check the connection |
-| `PAYMASTER_SUBMISSION_UNCERTAIN` | The transaction may have been sent | Check the chain before retrying |
+| `REVERTED` | The account refused the call; `detail` says why | `checkSessionEnded`; the session may be over |
+| `RELAYER_BUSY` | The relayer's nonce was out of step; nothing was sent or spent | Send again |
+| `RATE_LIMITED` | Too many attempts | Wait `retryAfterMs`; rate-limit your own route |
+| `PAYMASTER_SUBMISSION_UNCERTAIN`, `RPC_ERROR`, `UPSTREAM_UNAVAILABLE` | The transaction may have been sent | Check the chain before retrying |
 
 A timeout or a lost answer may still have spent a nonce and budget: reconcile with the chain
 before sending the same work again. `isSessionRefusal(error)` tells a session the account
-refused apart from any other failure. Full list: the Errors reference.
+refused apart from any other failure. Full list, with what was spent: the Errors reference.
 
 ## Words to show users
 
