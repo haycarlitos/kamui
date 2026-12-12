@@ -14,9 +14,10 @@
 // then the request is parsed, the app is authorized and its preset checked, the account class
 // is read, the fee is estimated, and the debit + transaction send run together. Preflight
 // refusals are never debited; uncertain sends stay debited.
+import { randomUUID } from 'node:crypto';
 import { RpcError } from 'starknet';
 import { HttpError } from '../../http';
-import { log } from '../../log';
+import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
@@ -64,10 +65,45 @@ export function parseSponsorRequest(body: SponsorRequest): SponsorRequest {
   return { account: body.account, calldata: body.calldata };
 }
 
-function revertReason(e: RpcError): string {
+/**
+ * The contract's own reason out of an RPC error, when the account or a called contract gave one.
+ * The prefixes are the ones the contracts use (contracts/src: Kamui, Owners, Guardians, Session,
+ * Spending, Account, Ops) and the characters their reasons are written with; nothing else of the
+ * node's text is passed on, since it repeats the request.
+ */
+export function revertReason(e: RpcError): string {
   const text = JSON.stringify(e.baseError ?? e.message);
-  const known = /(Kamui: [a-z =<>_]+|Spending: [a-z -]+|Owners: [a-z ]+|Session: [a-z ]+|Account: [a-z ]+)/.exec(text);
-  return known ? known[1]! : 'the account refused the call';
+  const known = /((?:Kamui|Owners|Guardians|Session|Spending|Account|Ops): [a-z][a-z0-9 =<>_-]*)/.exec(text);
+  return known ? known[1]!.trimEnd() : 'the account refused the call';
+}
+
+export type RelayerRefusal = { error: HttpError; decision: 'reverted' | 'relayer_busy' | 'relayer_unfunded' | 'relayer_validation_failed' };
+
+/**
+ * What an RPC error from the relayer's fee estimate or send means to the caller, or null when
+ * it is the node's failure and the route answers `RPC_ERROR` (or its own uncertain-submission
+ * code after a send). A contract refusal keeps the contract's reason as `REVERTED: <reason>`,
+ * which the SDK's `isSessionRefusal` reads. A refused relayer nonce is `RELAYER_BUSY`: the
+ * relayer's nonce was out of step (sendWithRelayerNonce drops the allocator's memory, so it is
+ * re-read on the next send) and the gateway answered before the pool, so the attempt sent
+ * nothing and can be retried at once. A
+ * relayer that cannot pay is `RELAYER_UNFUNDED`: an outage on the operator's side, logged as one.
+ */
+export function relayerRefusal(e: RpcError, kind: 'sponsor' | 'wallet' | 'recovery'): RelayerRefusal | null {
+  if (e.isType('INVALID_TRANSACTION_NONCE')) return { error: new HttpError(503, 'RELAYER_BUSY', 1), decision: 'relayer_busy' };
+  if (e.isType('INSUFFICIENT_ACCOUNT_BALANCE') || e.isType('INSUFFICIENT_RESOURCES_FOR_VALIDATE')) {
+    log('error', 'relayer_unfunded', { kind, rpc_code: e.code });
+    return { error: new HttpError(503, 'RELAYER_UNFUNDED'), decision: 'relayer_unfunded' };
+  }
+  // The relayer is the transaction sender. Its __validate__ runs before the sponsored call.
+  if (e.isType('VALIDATION_FAILURE')) {
+    log('error', 'relayer_validation_failed', { kind, rpc_code: e.code });
+    return { error: new HttpError(503, 'RELAYER_VALIDATION_FAILED'), decision: 'relayer_validation_failed' };
+  }
+  if (e.isType('CONTRACT_ERROR') || e.isType('TRANSACTION_EXECUTION_ERROR')) {
+    return { error: new HttpError(400, `REVERTED: ${revertReason(e)}`), decision: 'reverted' };
+  }
+  return null;
 }
 
 type Bound = { max_amount: bigint | string | number; max_price_per_unit: bigint | string | number };
@@ -142,11 +178,11 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
     try {
       estimate = await ctx.relayer.estimateInvokeFee(call, { skipValidate: false, tip: 0n });
     } catch (e) {
-      if (e instanceof RpcError) {
-        decide('reverted');
-        throw new HttpError(400, `REVERTED: ${revertReason(e)}`);
-      }
-      throw e;
+      // Nothing was debited: a node failure is rethrown and answered as RPC_ERROR.
+      const refusal = e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
+      if (!refusal) throw e;
+      decide(refusal.decision);
+      throw refusal.error;
     }
     if (ctx.funding.durable && !ctx.paymaster) requireSignedFeeBounds(estimate);
     const fee = maxFee(estimate);
@@ -155,9 +191,12 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
       throw new HttpError(402, 'FEE_ABOVE_CEILING');
     }
     let transaction_hash: string;
+    // The attempt's own debit id, so the one refusal that proves nothing was sent can release it.
+    const attempt = '0x' + randomUUID().replaceAll('-', '');
     try {
       // Both local and external sends are debited before the call that may submit.
-      // Even a thrown local RPC answer can conceal acceptance: never release that attempt.
+      // Even a thrown local RPC answer can conceal acceptance: never release that attempt,
+      // except for a relayer nonce the gateway refused at admission (see relayerRefusal).
       const send = async () => {
         await ctx.assertPaidAvailable?.();
         // Under the lock: consecutive nonces let a player's moves overlap instead of waiting a
@@ -167,7 +206,7 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
         const nonce = ctx.paymaster ? undefined : await nextRelayerNonce(ctx.relayer);
         await beforeRelayerSend(ctx.relayer, nonce, async () => {
           try {
-            await ctx.funding.debit({ kind: 'sponsor', account: req.account, appKey, credential, maxFee: fee, external: Boolean(ctx.paymaster) });
+            await ctx.funding.debit({ kind: 'sponsor', account: req.account, appKey, credential, maxFee: fee, external: Boolean(ctx.paymaster), id: attempt });
           } catch (e) {
             if (e instanceof HttpError) {
               if (e.message === 'FUNDING_CAP') decide('refused_budget');
@@ -184,11 +223,17 @@ export async function sponsorOutsideExecution(body: SponsorRequest, appKey: stri
       };
       ({ transaction_hash } = ctx.paymaster ? await send() : await withRelayerLock(ctx.relayer, send));
     } catch (e) {
-      if (e instanceof RpcError) {
-        decide('reverted');
-        throw new HttpError(400, `REVERTED: ${revertReason(e)}`);
+      // A node failure after the debit is rethrown as RPC_ERROR and stays debited: the
+      // transaction may be in the pool.
+      const refusal = e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
+      if (!refusal) throw e;
+      if (refusal.decision === 'relayer_busy' && !ctx.paymaster) {
+        // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
+        try { await ctx.funding.release?.({ kind: 'sponsor', id: attempt }); }
+        catch (releaseError) { log('error', 'funding_release_failed', { kind: 'sponsor', code: errorCode(releaseError) }); }
       }
-      throw e;
+      decide(refusal.decision);
+      throw refusal.error;
     }
     decide('sponsored');
     if (!ctx.paymaster) metrics.relayerTransactions.inc({ kind: 'sponsor' });

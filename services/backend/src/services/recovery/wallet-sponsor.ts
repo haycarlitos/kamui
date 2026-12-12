@@ -2,12 +2,12 @@
 // The account remains authority; this service only limits which signed actions it funds.
 import { RpcError, hash, typedData, type Account, type RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
-import { log } from '../../log';
+import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import type { FundingController } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
-import { maxFee, requireSignedFeeBounds, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
+import { maxFee, relayerRefusal, requireSignedFeeBounds, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
 import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, withRelayerLock } from './transaction';
 import { shortStringFelt } from '../../short-string';
 
@@ -141,7 +141,9 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
   const parsed=parseWalletManagement(body,ctx.chainId,now());
   if (!ctx.funding || ctx.funding.durable === false) throw new HttpError(503,'DURABLE_FUNDING_REQUIRED');
   await ctx.assertPaidAvailable?.();
-  return withRelayerLock(ctx.relayer as Account,async()=>{
+  let debited=false;
+  try {
+  return await withRelayerLock(ctx.relayer as Account,async()=>{
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();
     if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503,'WALLET_CHAIN_MISMATCH');
@@ -156,7 +158,14 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     const nonce=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_outside_execution_nonce',calldata:[parsed.nonce]});
     if(nonce.length!==1 || !/^0x[0-9a-fA-F]+$/.test(nonce[0]!) || BigInt(nonce[0]!)!==1n) throw new HttpError(409,'WALLET_NONCE_USED');
     const call={contractAddress:parsed.request.account,entrypoint:'execute_from_outside_v2',calldata:parsed.request.calldata};
-    const estimate=await ctx.relayer.estimateInvokeFee(call,{skipValidate:false,tip:0n});
+    let estimate:Awaited<ReturnType<typeof ctx.relayer.estimateInvokeFee>>;
+    try {estimate=await ctx.relayer.estimateInvokeFee(call,{skipValidate:false,tip:0n});}
+    catch(error) {
+      // The account's refusal (a key already registered, an owner already gone) keeps its reason,
+      // as /sponsor answers it; nothing is debited yet, so a node failure is plain RPC_ERROR.
+      const refusal=error instanceof RpcError?relayerRefusal(error,'wallet'):null;
+      throw refusal?refusal.error:error;
+    }
     requireSignedFeeBounds(estimate);
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();
@@ -167,6 +176,7 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     await beforeRelayerSend(ctx.relayer,relayerNonce,async()=>{
       assertWindow(parsed.execution,now());
       await ctx.funding!.debit({kind:'wallet',account:parsed.request.account,maxFee:maxFee(estimate),id:parsed.debitId,external:Boolean(ctx.paymaster)});
+      debited=true;
       await ctx.assertPaidAvailable?.();
       assertWindow(parsed.execution,now());
     });
@@ -174,6 +184,20 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     if (ctx.paymaster) return ctx.paymaster.execute(parsed.request.account,parsed.execution);
     return sendWithRelayerNonce(ctx.relayer,relayerNonce,()=>ctx.relayer.execute(call,{resourceBounds:estimate.resourceBounds,tip:0n,...(relayerNonce===undefined?{}:{nonce:relayerNonce})}));
   });
+  } catch(error) {
+    if (!debited || !(error instanceof RpcError)) throw error;
+    // Past the debit only the relayer's send is left. A contract refusal keeps the account's
+    // reason; a relayer nonce the gateway refused sent nothing, so its paid nonce reservation is
+    // released for the retry; any other RPC failure may conceal a paid submission and stays debited.
+    const refusal=relayerRefusal(error,'wallet');
+    if (!refusal) throw new HttpError(502,'WALLET_SUBMISSION_UNCERTAIN');
+    if (refusal.decision==='relayer_busy' && !ctx.paymaster) {
+      // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
+      try {await ctx.funding!.release?.({kind:'wallet',id:parsed.debitId});}
+      catch(releaseError) {log('error','funding_release_failed',{kind:'wallet',code:errorCode(releaseError)});}
+    }
+    throw refusal.error;
+  }
 }
 
 /** Fixed-label telemetry only; no owner signature, calldata, nonce or account is logged. */
@@ -186,7 +210,10 @@ export async function sponsorWalletManagement(body: SponsorRequest, ctx: WalletS
     log('info','wallet_sponsored',{tx:result.transaction_hash});
     return result;
   } catch(error) {
-    metrics.sponsor.inc({budget:'wallet',decision:error instanceof HttpError && error.status<500?'refused':'failed'});
+    const code=error instanceof HttpError?error.message:'';
+    const relayerFailure = code === 'RELAYER_BUSY' || code === 'RELAYER_UNFUNDED' || code === 'RELAYER_VALIDATION_FAILED';
+    const decision = relayerFailure ? code.toLowerCase() : error instanceof HttpError && error.status < 500 ? 'refused' : 'failed';
+    metrics.sponsor.inc({ budget: 'wallet', decision });
     throw error;
   }
 }

@@ -81,7 +81,7 @@ const status = (p: Promise<unknown>) => p.then(() => 'ok', (e: HttpError) => `${
 describe('finding #3: work before authentication', () => {
   test('repeated unsigned tokens cause one issuer fetch, not one each, and nothing else', async () => {
     const { ctx, seen } = context();
-    for (let i = 0; i < 5; i++) expect(await status(prepareDeployment(request(await token({ signed: false })), '203.0.113.1', ctx))).toBe('BAD_SIGNATURE');
+    for (let i = 0; i < 5; i++) expect(await status(prepareDeployment(request(await token({ signed: false })), '203.0.113.1', ctx))).toBe('400 BAD_SIGNATURE');
     expect(seen.issuerFetches).toBe(1);
     expect(seen.rpc).toBe(0);
     expect(seen.sent).toHaveLength(0);
@@ -89,7 +89,7 @@ describe('finding #3: work before authentication', () => {
 
   test('unsigned tokens with made-up kids do not cause a fetch each either', async () => {
     const { ctx, seen } = context();
-    for (let i = 0; i < 5; i++) expect(await status(prepareDeployment(request(await token({ signed: false, kid: `fake-${i}` })), '203.0.113.1', ctx))).toBe('UNKNOWN_KID');
+    for (let i = 0; i < 5; i++) expect(await status(prepareDeployment(request(await token({ signed: false, kid: `fake-${i}` })), '203.0.113.1', ctx))).toBe('400 UNKNOWN_KID');
     expect(seen.issuerFetches).toBe(1);
   });
 
