@@ -301,8 +301,8 @@ test.describe('connection requests', () => {
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.getByText('It calls itself "Example Game"')).toBeVisible();
     await expect(page.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
-    await expect(page.getByText('at most 20 sponsored')).toBeVisible();
-    await expect(page.getByText('none: every transaction must be sponsored')).toBeVisible();
+    await expect(page.getByText('at most 20, all paid by Kamui')).toBeVisible();
+    await expect(page.getByText('none: every transaction is paid by Kamui')).toBeVisible();
     await expect(page.getByText('can also sign messages as your account')).toBeVisible();
     // The request left the address bar as soon as it was read.
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
@@ -337,7 +337,7 @@ test.describe('connection requests', () => {
     await expect(page.getByRole('heading', { name: 'Spending limits' })).toBeVisible();
     // Amounts read in whole units, with the token's name.
     await expect(page.getByRole('cell', { name: '1 STRK', exact: true })).toBeVisible();
-    await expect(page.getByText('1.5 STRK every 60 min')).toBeVisible();
+    await expect(page.getByText('1.5 STRK every hour')).toBeVisible();
     await page.getByRole('button', { name: 'Approve' }).click();
     expect((await answerAt(page, store)).ok).toBe(true);
     expect(world.sponsorRequests[0]!.calls.map((call) => call.selector)).toEqual([
@@ -354,7 +354,7 @@ test.describe('connection requests', () => {
       limits: [{ token: OTHER_TOKEN, maxPerCall: 100n, maxPerWindow: 150n, windowSeconds: 3600 }],
     });
     await expect(page.getByRole('cell', { name: '100 units', exact: true })).toBeVisible();
-    await expect(page.getByText('150 units every 60 min')).toBeVisible();
+    await expect(page.getByText('150 units every hour')).toBeVisible();
     await expect(page.getByText('Kamui could not identify this token')).toBeVisible();
     // It can still be approved: the limit is enforced on chain in raw units either way.
     await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
@@ -388,7 +388,7 @@ test.describe('connection requests', () => {
     await signIn(page);
     // The request names APP as the place to answer, but comes from OTHER_SITE.
     await requestFrom(page, OTHER_SITE);
-    await expect(page.getByText('this request was not sent by the site it names')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This request was not sent by the site it names');
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     // Refused or not, the request does not linger in the address bar.
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
@@ -404,7 +404,7 @@ test.describe('connection requests', () => {
     );
     // Typed or pasted into the address bar: there is no referrer.
     await page.goto(url);
-    await expect(page.getByText('cannot tell which site sent this request')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('cannot tell which site sent this request');
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   });
@@ -438,7 +438,7 @@ test.describe('connection requests', () => {
     await requestFrom(page, APP);
     world.sponsorError = 'SPONSOR_CAP';
     await page.getByRole('button', { name: 'Approve' }).click();
-    await expect(page.getByText('sponsor: SPONSOR_CAP')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
     await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
   });
@@ -578,7 +578,7 @@ test.describe('transaction requests', () => {
     const world = await setup(context);
     await signIn(page);
     await transactionFrom(page, OTHER_SITE);
-    await expect(page.getByText('this request was not sent by the site it names')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This request was not sent by the site it names');
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     expect(page.url()).toBe(`${KEYCHAIN}/execute`);
     expect(world.sponsorRequests).toHaveLength(0);
@@ -726,10 +726,10 @@ test.describe('sessions', () => {
     await expect(session.getByText('It called itself "Example Game".')).toBeVisible();
     await expect(session.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await expect(session.getByRole('cell', { name: 'transfer', exact: true })).toBeVisible();
-    await expect(session.getByText('at most 20 sponsored')).toBeVisible();
-    await expect(session.getByText('none: every transaction must be sponsored')).toBeVisible();
+    await expect(session.getByText('at most 20, all paid by Kamui')).toBeVisible();
+    await expect(session.getByText('none: every transaction is paid by Kamui')).toBeVisible();
     await expect(session.getByRole('cell', { name: '1 STRK', exact: true })).toBeVisible();
-    await expect(session.getByText('1.5 STRK every 60 min')).toBeVisible();
+    await expect(session.getByText('1.5 STRK every hour')).toBeVisible();
     await expect(session.getByRole('button', { name: 'Revoke' })).toBeVisible();
     // Nothing waits on this device once the registry has the record.
     expect(await vaultKeys(page)).not.toContain('unrecorded-sessions');
@@ -744,6 +744,7 @@ test.describe('sessions', () => {
     world.sponsorRequests.length = 0;
 
     await page.locator('.session').filter({ hasText: 'It called itself "Second".' }).getByRole('button', { name: 'Revoke' }).click();
+    await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     await expect(page.getByText('It called itself "Example Game".')).toBeVisible();
 
@@ -770,7 +771,8 @@ test.describe('sessions', () => {
     await connectAndReturn(page);
     world.sponsorError = 'SPONSOR_CAP';
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
-    await expect(page.getByText('sponsor: SPONSOR_CAP')).toBeVisible();
+    await answer(page, true);
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
     await expect(page.getByRole('button', { name: 'Revoke', exact: true })).toBeEnabled();
     expect(world.sessions.size).toBe(1);
     expect(world.registry.size).toBe(1);
@@ -832,6 +834,7 @@ test.describe('sessions', () => {
     await expect(page.locator('.session').getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     world.sponsorRequests.length = 0;
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
     expect(world.sponsorRequests[0]!.calls[0]!.data.map(BigInt)).toEqual([BigInt(SESSION_KEY)]);
     expect(world.registry.size).toBe(0);
@@ -843,6 +846,7 @@ test.describe('sessions', () => {
     world.registryDown = true;
     await connectAndReturn(page);
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
     expect(world.sessions.size).toBe(0);
     expect(await vaultKeys(page)).not.toContain('unrecorded-sessions');
@@ -975,9 +979,9 @@ test.describe('sessions', () => {
     await expect(session.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await expect(session.getByRole('cell', { name: 'end_turn', exact: true })).toHaveCount(0);
     await expect(session.getByText('Your account holds 2 permissions for this session, and Kamui knows 1 of them.')).toBeVisible();
-    await expect(session.getByText('at most 20 sponsored')).toBeVisible();
+    await expect(session.getByText('at most 20, all paid by Kamui')).toBeVisible();
     await expect(session.getByRole('cell', { name: '5 STRK', exact: true })).toBeVisible();
-    await expect(session.getByText('50 STRK every 120 min')).toBeVisible();
+    await expect(session.getByText('50 STRK every 2 hours')).toBeVisible();
   });
 
   test('a session that may spend a token with no limit is flagged', async ({ page, context }) => {
@@ -1120,7 +1124,7 @@ test.describe('sessions', () => {
     await expect(page.getByRole('heading', { name: 'Session renewal' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.getByText('Approving replaces that session with the limits below')).toBeVisible();
-    await expect(page.getByText('at most 500 sponsored')).toBeVisible();
+    await expect(page.getByText('at most 500')).toBeVisible();
     await expect(page.getByText('Kamui could not check which site')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Approve' }).click();
@@ -1146,7 +1150,7 @@ test.describe('sessions', () => {
 
     const store = await renewalFrom(page, OTHER_SITE, SESSION_KEY);
     await expect(page.getByRole('heading', { name: 'Session renewal' })).toBeVisible();
-    await expect(page.getByText(`this session key already belongs to a session approved for ${APP}`)).toBeVisible();
+    await expect(page.getByText(`This session was first approved for ${APP}, so only that site may renew it.`)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Go back' }).click();
     await page.waitForURL(`${OTHER_SITE}/**`);
@@ -1399,7 +1403,8 @@ test.describe('signing in with Apple', () => {
     world.appleError = 'user_cancelled_authorize';
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByText('login: apple answered user_cancelled_authorize')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign-in cancelled' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('You cancelled the sign-in at Apple');
     expect(world.recoverRequests).toHaveLength(0);
     expect(page.url()).toBe(`${KEYCHAIN}/`);
   });
@@ -1424,7 +1429,7 @@ test.describe('signing in with Apple', () => {
       await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
     });
     await page.goto('/');
-    await expect(page.locator('#no-browser-proving')).toContainText('cannot create a new account or add a new device');
+    await expect(page.locator('#no-browser-proving')).toContainText('Accounts cannot be created on this site yet');
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Continue with Apple' })).toHaveCount(0);
     await expect(page.locator('#recovery-file')).toHaveCount(0);
@@ -1570,7 +1575,7 @@ test.describe('message requests', () => {
     const world = await setup(context);
     await signIn(page);
     await messageFrom(page, OTHER_SITE);
-    await expect(page.getByText('this request was not sent by the site it names')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This request was not sent by the site it names');
     await expect(page.getByRole('button', { name: 'Sign', exact: true })).toHaveCount(0);
     expect(page.url()).toBe(`${KEYCHAIN}/sign`);
     expect(world.signatureChecks).toHaveLength(0);

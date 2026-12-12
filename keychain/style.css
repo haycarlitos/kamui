@@ -101,14 +101,25 @@ pre { font: 12px/1.5 var(--k-font-mono); white-space: pre-wrap; word-break: brea
 
 .origin { font: var(--k-weight-display) 20px/1.2 var(--k-font-display); letter-spacing: var(--k-tracking-display); word-break: break-all; }
 .note { color: var(--k-mute); font-size: 14px; }
-.warn, .error, .reviewed, .confirm { padding: 12px 14px; border-radius: var(--k-radius-m); margin: 12px 0; border: 1px solid; }
+.warn, .error, .reviewed, .done, .confirm { padding: 12px 14px; border-radius: var(--k-radius-m); margin: 12px 0; border: 1px solid; }
 .warn { background: var(--k-warn-bg); border-color: var(--k-warn-line); }
 .error { background: var(--k-danger-bg); border-color: var(--k-danger-line); }
-.reviewed { background: var(--k-ok-bg); border-color: var(--k-ok-line); }
+.error details { margin-top: 6px; font-size: 13px; }
+.error summary { cursor: pointer; color: var(--k-mute); }
+.reviewed, .done { background: var(--k-ok-bg); border-color: var(--k-ok-line); }
 .reviewed::before { content: '✓  '; color: var(--k-ok); font-weight: 700; }
 .contract { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
 .contract-name { margin: 0 0 4px; font-weight: 600; }
-#status { color: var(--k-mute); min-height: 1.5em; font-size: 14px; }
+#status {
+  color: var(--k-mute);
+  min-height: 1.5em;
+  font-size: 14px;
+  position: sticky;
+  bottom: 0;
+  background: var(--k-bg);
+  padding: 6px 0;
+  margin: 0;
+}
 ul { padding-left: 20px; }
 label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
 input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }

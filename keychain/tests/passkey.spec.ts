@@ -84,7 +84,7 @@ test.describe('passkeys', () => {
     // A second registration from the same authenticator is excluded: nothing is added twice.
     await page.getByRole('button', { name: 'Add a passkey' }).click();
     await confirm(page, true);
-    await expect(page.locator('p.error')).toBeVisible();
+    await expect(page.getByRole('alert')).toBeVisible();
     expect(world.kindOwners).toHaveLength(1);
 
     // Forget this device: the passkey stays an owner, and signs the user back in without a login.
@@ -137,7 +137,7 @@ test.describe('passkeys', () => {
     await confirm(page, true);
     // Chrome refuses the request itself when `userVerification: 'required'` cannot be met; an
     // authenticator that answered anyway would be refused by the keychain's own flag check.
-    await expect(page.locator('p.error')).toContainText(/did not verify the user|not allowed/);
+    await expect(page.getByRole('alert')).toContainText(/did not confirm it was you|cancelled, or the passkey prompt timed out/);
     expect(world.kindOwners).toHaveLength(0);
     expect(world.sponsorRequests).toHaveLength(0);
     await expect(page.getByRole('button', { name: 'Add a passkey and keep this device key' })).toBeEnabled();
@@ -155,7 +155,7 @@ test.describe('passkeys', () => {
     world.kindOwners = [];
     world.anchor += 1n;
     await page.getByRole('button', { name: 'Use a passkey' }).click();
-    await expect(page.locator('p.error')).toContainText('not an owner of the account it names');
+    await expect(page.getByRole('alert')).toContainText('not an owner of the account it names');
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
   });
@@ -252,7 +252,7 @@ test.describe('passkeys', () => {
     const sent = world.sponsorRequests.length;
     await page.getByRole('button', { name: 'Add a passkey', exact: true }).click();
     await confirm(page, true);
-    await expect(page.locator('p.error')).toContainText(/InvalidState|exclude|already|registered/i);
+    await expect(page.getByRole('alert')).toContainText(/already registered|already an owner/i);
     expect(world.kindOwners).toHaveLength(1);
     expect(world.sponsorRequests).toHaveLength(sent);
 
@@ -282,7 +282,7 @@ test.describe('passkeys', () => {
     await page.getByRole('button', { name: 'Add a passkey and keep this device key' }).click();
     await confirm(page, true);
     await expect(page.getByText('passkey', { exact: true })).toBeVisible();
-    await expect(page.locator('p.error')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
     expect(world.kindOwners).toHaveLength(1);
     expect(world.kindOwners[0]!.pubkey).not.toEqual(first.pubkey);
   });
@@ -367,7 +367,8 @@ test.describe('passkeys', () => {
     world.sponsorError = 'SPONSOR_CAP';
     await page.getByRole('button', { name: 'Replace this device key with a passkey' }).click();
     await confirm(page, true);
-    await expect(page.getByText('sponsor: SPONSOR_CAP')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
+    await expect(page.getByRole('alert')).toContainText('sponsor: SPONSOR_CAP');
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Replace this device key with a passkey' })).toBeEnabled();
     expect(world.owners).toHaveLength(1);

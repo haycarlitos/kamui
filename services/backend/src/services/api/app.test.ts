@@ -18,7 +18,7 @@ const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d1
 const APP_KEY = 'kamui_app_test_0123456789abcdef';
 
 function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { perClient: number; global: number }>> = {}) {
-  const seen = { rpc: 0, issuer: 0, sent: 0, estimateFails: false };
+  const seen = { rpc: 0, issuer: 0, sent: 0, estimateFails: false, sendFails: undefined as Error | undefined };
   const provider: any = {
     getClassHashAt: async () => (seen.rpc++, CLASS),
     callContract: async () => (seen.rpc++, ['0x0']),
@@ -30,7 +30,7 @@ function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { pe
       if (seen.estimateFails) throw new RpcError({ code: 41, message: 'x', data: 'Kamui: invalid owner signature' } as any, 'starknet_estimateFee', {});
       return { overall_fee: 1000n, resourceBounds: {} };
     },
-    execute: async () => (seen.sent++, { transaction_hash: '0xabc' }),
+    execute: async () => { if (seen.sendFails) throw seen.sendFails; return (seen.sent++, { transaction_hash: '0xabc' }); },
   };
   const limiter = new MemoryLimiter();
   const ctx: any = {
@@ -159,6 +159,10 @@ describe('sponsor over HTTP', () => {
       expect(await (await post('/sponsor', BODIES['/sponsor'], headers)).json()).toEqual({ transaction_hash: '0xabc' });
       const spent = await post('/sponsor', BODIES['/sponsor'], headers);
       expect([spent.status, await spent.json()]).toEqual([429, { error: 'FUNDING_CAP' }]);
+      // The budget's window slides: a retry can pass once the one debit in it leaves, about an hour from now.
+      const retryAfter = Number(spent.headers.get('retry-after'));
+      expect(retryAfter).toBeGreaterThan(3500);
+      expect(retryAfter).toBeLessThanOrEqual(3600);
       expect((await post('/sponsor', BODIES['/sponsor'])).status).toBe(200);
       const unknown = await post('/sponsor', BODIES['/sponsor'], { 'x-kamui-app-key': 'kamui_app_nobody_0123456789' });
       expect([unknown.status, await unknown.json()]).toEqual([403, { error: 'UNKNOWN_APP_KEY' }]);
@@ -183,10 +187,27 @@ describe('answers', () => {
     });
   });
 
+  test('a relayer nonce the gateway refused is 503 RELAYER_BUSY with retry-after 1; other 503s keep 60', async () => {
+    const { post, seen } = app();
+    await quietly(async () => {
+      seen.sendFails = new RpcError({ code: 52, message: 'nonce' } as any, 'starknet_addInvokeTransaction', {});
+      const busy = await post('/sponsor', BODIES['/sponsor']);
+      expect([busy.status, (await busy.json()).error, busy.headers.get('retry-after')]).toEqual([503, 'RELAYER_BUSY', '1']);
+      seen.sendFails = new RpcError({ code: 54, message: 'balance' } as any, 'starknet_addInvokeTransaction', {});
+      const unfunded = await post('/sponsor', BODIES['/sponsor']);
+      expect([unfunded.status, (await unfunded.json()).error, unfunded.headers.get('retry-after')]).toEqual([503, 'RELAYER_UNFUNDED', '60']);
+      seen.sendFails = new RpcError({ code: 63, message: 'unexpected' } as any, 'starknet_addInvokeTransaction', {});
+      const node = await post('/sponsor', BODIES['/sponsor']);
+      expect([node.status, (await node.json()).error, node.headers.get('retry-after')]).toEqual([502, 'RPC_ERROR', null]);
+    });
+  });
+
   test('only our own codes reach the client; an RPC or unknown error does not echo its text', () => {
     const rpc = new RpcError({ code: 1, message: 'boom', data: 'calldata 0xdeadbeef' } as any, 'starknet_call', { secret: '0xdeadbeef' });
     expect(describeError(rpc)).toEqual({ status: 502, error: 'RPC_ERROR' });
-    expect(describeError(new Error('WRONG_ACCOUNT'))).toEqual({ status: 400, error: 'WRONG_ACCOUNT' });
+    // One of our names on a plain Error is a broken invariant: the client is told the name, and that it was not its fault.
+    expect(describeError(new Error('FUNDING_DEBIT_INVALID'))).toEqual({ status: 500, error: 'FUNDING_DEBIT_INVALID' });
+    expect(describeError(new HttpError(400, 'WRONG_ACCOUNT'))).toEqual({ status: 400, error: 'WRONG_ACCOUNT' });
     expect(describeError(new SyntaxError('Unexpected token eyJhbGciOi'))).toEqual({ status: 500, error: 'INTERNAL' });
     expect(describeError(new Error('The operation timed out'))).toEqual({ status: 502, error: 'UPSTREAM_UNAVAILABLE' });
   });
