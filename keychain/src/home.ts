@@ -293,6 +293,42 @@ function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: Guar
   return { nodes: [heading, progress, list], refresh };
 }
 
+function recoveryFileSection(record: AccountRecord, refreshChecklist: () => void): Node[] {
+  const heading = el('h2', 'Recovery file');
+  heading.id = 'recovery-file-section';
+  const pepperFile = record.pepperFile;
+  if (!pepperFile) {
+    return [heading, el('p', `You signed in with a passkey, so this device holds no recovery file. The file is made at a ${signInServices()} sign-in; download it from a device that signed in that way.`, 'note')];
+  }
+
+  const nodes: Node[] = [
+    heading,
+    el('p', 'Keep this file outside the browser. Browser storage can be cleared, including by Safari after inactivity. Losing this device’s key requires another sign-in, which ends every session; a lost key may remain in the device list until you remove it.', 'warn'),
+    el('p', 'Keep a copy. Together with your sign-in, it lets you reach your account even if Kamui\'s own account lookup is ever lost: choose the file on the sign-in page. Anyone who has the file can see which account is yours, but cannot use it.', 'note'),
+    button('Download recovery file', () => {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([serializePepperFile(pepperFile)], { type: 'application/json' }));
+      link.download = 'kamui-recovery.json';
+      link.click();
+      return false;
+    }),
+  ];
+  if (!record.recoveryFileConfirmedAt) {
+    const confirmFile = button('I saved a copy outside the browser', async (): Promise<false> => {
+      if (await confirmRecoveryFileSaved(record)) {
+        refreshChecklist();
+        confirmFile.remove();
+        status('Recovery file marked as saved.');
+      } else {
+        status('The account changed in another tab. Reload this page before marking the recovery file as saved.');
+      }
+      return false;
+    });
+    nodes.push(confirmFile);
+  }
+  return nodes;
+}
+
 export async function showHome(signing: Signing, record: AccountRecord, resume: Resume) {
   // The page before this one stays visible while the account is read; the status line says so.
   status('Reading your account…');
@@ -401,39 +437,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
   nodes.push(...(await walletsSection(page, resume)));
   nodes.push(...(await guardiansSection(page, resume, proposed, guardianState)));
   nodes.push(...(await sessionsSection(page, resume)));
-
-  const recoveryHeading = el('h2', 'Recovery file');
-  recoveryHeading.id = 'recovery-file-section';
-  nodes.push(recoveryHeading);
-  if (record.pepperFile) {
-    const pepperFile = record.pepperFile;
-    nodes.push(
-      el('p', 'Keep this file outside the browser. Browser storage can be cleared, including by Safari after inactivity. Losing this device’s key requires another sign-in, which ends every session; a lost key may remain in the device list until you remove it.', 'warn'),
-      el('p', 'Keep a copy. Together with your sign-in, it lets you reach your account even if Kamui\'s own account lookup is ever lost: choose the file on the sign-in page. Anyone who has the file can see which account is yours, but cannot use it.', 'note'),
-      button('Download recovery file', () => {
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(new Blob([serializePepperFile(pepperFile)], { type: 'application/json' }));
-        link.download = 'kamui-recovery.json';
-        link.click();
-        return false;
-      }),
-    );
-    if (!record.recoveryFileConfirmedAt) {
-      const confirmFile = button('I saved a copy outside the browser', async (): Promise<false> => {
-        if (await confirmRecoveryFileSaved(record)) {
-          protect.refresh();
-          confirmFile.remove();
-          status('Recovery file marked as saved.');
-        } else {
-          status('The account changed in another tab. Reload this page before marking the recovery file as saved.');
-        }
-        return false;
-      });
-      nodes.push(confirmFile);
-    }
-  } else {
-    nodes.push(el('p', `You signed in with a passkey, so this device holds no recovery file. The file is made at a ${signInServices()} sign-in; download it from a device that signed in that way.`, 'note'));
-  }
+  nodes.push(...recoveryFileSection(record, protect.refresh));
 
   const passkeyHere = signing.owner.kind === 'WEBAUTHN_P256';
   // Without browser proving (mainnet today) Google and Apple sign-in are not offered, so a lost
