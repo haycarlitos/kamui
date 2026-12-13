@@ -70,21 +70,7 @@ The npm SDK at version 0.2.0 throws a plain error with the sponsor refusal in it
 
 `describeSponsorError(code)` returns `{ title, hint, retry, spent }` for every code below, and a generic answer for one it does not know (your own route can add codes). `retry` is `now` (send again, with a fresh signed call where the old one was the problem), `later` (wait, `retryAfterMs` when given), `never` (fix something first) or `check-chain` (the transaction may have been sent: look the session's nonce up before signing another call).
 
-```ts
-import { KamuiSponsorError, describeSponsorError, sponsor } from '@starknetfoundation/kamui-sdk';
-
-try {
-  await sponsor('/api/kamui/sponsor', prepared.call);
-} catch (error) {
-  if (error instanceof KamuiSponsorError) {
-    const { title, retry } = describeSponsorError(error.code);
-    if (retry === 'now') return send(); // RELAYER_BUSY: nothing was sent
-    if (retry === 'check-chain') return reconcile(); // the transaction may be on chain
-    show(title); // the user sees a sentence, not sponsor: FUNDING_CAP
-  }
-  throw error;
-}
-```
+<<< @/snippets/errors/send-sponsored.ts
 
 The budget column says whether your app's sponsorship budget was debited for the attempt. Preflight refusals never are. A send that may have reached the pool stays debited and is not refunded, whatever the answer; the one exception is `RELAYER_BUSY`, where the gateway refused the relayer's nonce before the pool, so the attempt is released.
 
@@ -133,6 +119,12 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `UPSTREAM_UNAVAILABLE` | 502 | A node or service timed out or refused the connection | As `RPC_ERROR` | no at the estimate; yes after the send |
 | `INTERNAL` | 500 | Anything unclassified, including a broken invariant (its own SCREAMING_CASE name is answered instead of `INTERNAL`) | Retry later; report it if it persists | unknown |
 | `RESTORE_RECONCILIATION_REQUIRED` | 503 | The backend is being restored from a backup and does not pay for work until reconciled | Retry later | no |
+
+### Your own route
+
+| Code | Status | Meaning | What to do | Budget |
+|---|---|---|---|---|
+| `FORBIDDEN` | 403 | Your sponsor route refused the request before it reached Kamui. The [route in Sponsorship](/guide/sponsorship#your-sponsor-route) answers it until you write `isAllowed` | Write `isAllowed` (your login, a rate limit, an allow-list); show the user they cannot be paid for, not an outage | no |
 
 ### The SDK's own
 

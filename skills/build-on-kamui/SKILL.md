@@ -156,21 +156,43 @@ no declares, no `wallet_deploymentData`, no `watchAsset`.
 The sponsor route answers `{ error: CODE }` with an HTTP status. SDK 0.2.0 (on npm) throws a
 plain error whose message is `sponsor: CODE`; the next release throws `KamuiSponsorError` with
 `code`, `status`, `retryAfterMs` and `detail`, and `describeSponsorError(code)` returns
-`{ title, hint, retry, spent }` so the app does not keep its own table:
+`{ title, hint, retry, spent }` so the app does not keep its own table. From
+`docs/snippets/errors/send-sponsored.ts`: it waits `retryAfterMs` before a retry, stops after
+three, and shows the sentence instead of throwing it:
 
 ```ts
+// Send a prepared session call through your sponsor route, and turn a refusal into a sentence.
 import { KamuiSponsorError, describeSponsorError, sponsor } from '@starknetfoundation/kamui-sdk';
+import type { Call } from 'starknet';
 
-try {
-  await sponsor('/api/kamui/sponsor', prepared.call);
-} catch (error) {
-  if (error instanceof KamuiSponsorError) {
-    const { title, retry } = describeSponsorError(error.code);
-    if (retry === 'now') return send(); // RELAYER_BUSY: nothing was sent
-    if (retry === 'check-chain') return reconcile(); // the transaction may be on chain
-    show(title); // a sentence, never the code
+const SPONSOR_ROUTE = '/api/kamui/sponsor';
+const MAX_ATTEMPTS = 3;
+
+declare function show(sentence: string): void; // your app's UI
+declare function reconcile(): Promise<void>; // look the session's nonce up on chain before signing again
+
+/** The transaction hash, or null when the refusal was shown to the user or handed to `reconcile`. */
+export async function send(call: Call): Promise<string | null> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await sponsor(SPONSOR_ROUTE, call);
+    } catch (error) {
+      // Not a sponsor refusal (or SDK 0.2.0, which throws a plain Error): let it surface.
+      if (!(error instanceof KamuiSponsorError)) throw error;
+      const { title, retry } = describeSponsorError(error.code);
+      if (retry === 'now' && attempt < MAX_ATTEMPTS) {
+        // RELAYER_BUSY: nothing was sent or spent. Wait as long as the answer asks, then send the same call.
+        await new Promise((resolve) => setTimeout(resolve, error.retryAfterMs ?? 1000));
+        continue;
+      }
+      if (retry === 'check-chain') {
+        await reconcile(); // the transaction may be on chain: never send the same work again blind
+        return null;
+      }
+      show(title); // a sentence, never the code
+      return null;
+    }
   }
-  throw error;
 }
 ```
 
@@ -178,6 +200,7 @@ What an app does per code, whichever SDK version it has:
 
 | Code | Meaning | Do |
 |---|---|---|
+| `FORBIDDEN` | Your own route refused it: the docs' route answers this until `isAllowed` is written | Write `isAllowed`; nothing reached Kamui |
 | `APP_AUTH_REQUIRED`, `UNKNOWN_APP_KEY` | Credentials missing or wrong | Fix the server's headers and secrets |
 | `CALL_NOT_SPONSORED` | The call is not one the app's preset sponsors | Pay for it, or extend the preset |
 | `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | The app's, the global or this account's budget is spent for the period | Tell the user to wait; ask for a larger budget |

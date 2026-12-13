@@ -46,10 +46,15 @@ describe('skills/build-on-kamui', () => {
     for (const name of cited) expect(exported.has(name), `${name} is cited by SKILL.md but not exported`).toBe(true);
   });
 
-  test('lists sponsor error codes the backend answers', () => {
+  test('lists sponsor error codes the backend or the docs\' route answers', () => {
     const codes = [...skill.matchAll(/`([A-Z][A-Z0-9_]{3,})`/g)].map(([, code]) => code).filter((c) => c !== 'SCREAMING_CASE');
     expect(codes.length).toBeGreaterThan(8);
-    const backend = [...files(join(root, 'services', 'backend', 'src')), ...files(join(root, 'packages', 'shared', 'src'))]
+    // The backend's codes, and the docs' sponsor route's own (FORBIDDEN until isAllowed is written).
+    const backend = [
+      ...files(join(root, 'services', 'backend', 'src')),
+      ...files(join(root, 'packages', 'shared', 'src')),
+      join(root, 'docs', 'snippets', 'server', 'sponsor-route.ts'),
+    ]
       .map((f) => readFileSync(f, 'utf8'))
       .join('\n');
     for (const code of codes) expect(backend.includes(code), `${code} is listed by SKILL.md but the backend never answers it`).toBe(true);
