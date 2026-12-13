@@ -30,7 +30,7 @@ test('a session is recorded only after the account shows the submitted key', asy
     recordedOrigin: async () => null,
     submit: async (_, endpoint) => {
       events.push(endpoint);
-      return '0x7';
+      return { transaction: '0x7', markAnswered: async () => void events.push('answered') };
     },
     recordSession: async (session) => {
       events.push(session.origin);
@@ -44,7 +44,7 @@ test('a session is recorded only after the account shows the submitted key', asy
   const approval = await sessionApproval(connect, record, {}, deps);
   visible = true;
   expect(await approval.approve()).toEqual({ ok: true, ...record });
-  expect(events).toEqual(['read 0x5', '/wallet/sponsor', 'read 0x5', 'https://game.example']);
+  expect(events).toEqual(['read 0x5', '/wallet/sponsor', 'read 0x5', 'https://game.example', 'answered']);
 });
 
 test('a renewal for a different origin cannot be approved', async () => {
@@ -79,10 +79,22 @@ test('a one-off call uses the app endpoint and returns its transaction hash', as
     async (calls, endpoint) => {
       expect(endpoint).toBe('/sponsor');
       expect(calls[0]?.entrypoint).toBe('move');
-      return '0x7';
+      return { transaction: '0x7', markAnswered: async () => {} };
     },
   );
   expect(await approval.approve()).toEqual({ ok: true, transactionHash: '0x7' });
+});
+
+test('a one-off call that landed without a known hash says so and is marked answered', async () => {
+  let answered = false;
+  const approval = await transactionApproval(
+    { ...request, kind: 'execute', calls: [{ to: '0x6', entrypoint: 'move', calldata: [] }] },
+    record.account,
+    lookUpTokens,
+    async () => ({ transaction: null, markAnswered: async () => void (answered = true) }),
+  );
+  expect(await approval.approve()).toEqual({ ok: true, transactionHash: null });
+  expect(answered).toBe(true);
 });
 
 test('a signature is withheld when the account does not accept it', async () => {

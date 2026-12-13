@@ -1,5 +1,6 @@
 // Each controller prepares the request for display and binds the approval action to
 // that same scope. The view decides when to ask for approval and where to redirect.
+import type { Call } from 'starknet';
 import {
   callsFromWire,
   createSessionCalls,
@@ -19,15 +20,25 @@ import {
 } from '../../sdk/src';
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
-import type { Submit } from './owner-submission';
 import type { lookUpTokens } from './tokens';
+
+/**
+ * Sends the calls at most once for this request (submissions.ts). `transaction` is null when it
+ * landed on an attempt whose hash the service never handed over. `markAnswered` records that the
+ * site is being told, so the next screen for this site does not report it as lost.
+ */
+export type SendOnce = (
+  calls: Call[],
+  endpoint: '/wallet/sponsor' | '/sponsor',
+  session?: RegistrySession,
+) => Promise<{ transaction: string | null; markAnswered: () => Promise<void> }>;
 
 type SessionDependencies = {
   lookUpTokens: typeof lookUpTokens;
   readSession(key: string): Promise<{ exists: boolean }>;
   recordedOrigin(key: string): Promise<string | null>;
   recordSession(session: RegistrySession): Promise<void>;
-  submit: Submit;
+  submit: SendOnce;
 };
 
 export async function sessionApproval(
@@ -62,10 +73,12 @@ export async function sessionApproval(
   async function approve() {
     if (problems.length) throw new Error(problems[0]);
     const calls = createSessionCalls(record.account, params, limits);
-    await deps.submit(calls, '/wallet/sponsor');
+    const recorded: RegistrySession = { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) };
+    const { markAnswered } = await deps.submit(calls, '/wallet/sponsor', recorded);
     const stored = await deps.readSession(session.publicKey);
     if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
-    await deps.recordSession({ ...session, origin, ...(request.appName ? { appName: request.appName } : {}) });
+    await deps.recordSession(recorded);
+    await markAnswered();
     // With a preset, the site learns what the session covers: it did not choose it.
     return {
       ok: true as const,
@@ -82,15 +95,18 @@ export async function transactionApproval(
   request: ExecuteRequest,
   account: string,
   tokens: typeof lookUpTokens,
-  submit: Submit,
+  submit: SendOnce,
 ) {
   const problems = executeProblems(account, request.calls);
   const described = request.calls.map(describeCall);
   const tokenOf = await tokens(described.flatMap((what) => (what.kind === 'other' ? [] : [what.token])));
   async function approve() {
     if (problems.length) throw new Error(problems[0]);
-    const transactionHash = await submit(callsFromWire(request.calls), '/sponsor');
-    return { ok: true as const, transactionHash };
+    const { transaction, markAnswered } = await submit(callsFromWire(request.calls), '/sponsor');
+    await markAnswered();
+    // Null when it landed on an attempt whose hash the service never handed over: the view tells
+    // the person, and the site is told it was sent without one.
+    return { ok: true as const, transactionHash: transaction };
   }
   return { problems, described, tokenOf, approve };
 }

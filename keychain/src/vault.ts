@@ -63,6 +63,46 @@ const get = <T>(key: string) => run<T | undefined>('readonly', (store) => store.
 const put = (key: string, value: unknown) => run('readwrite', (store) => store.put(value, key));
 const remove = (key: string) => run('readwrite', (store) => store.delete(key));
 
+type SubmissionEntry = { revision: string; sealed: Sealed };
+
+export async function readSubmission<T>(key: string): Promise<{ revision: string; value: T } | null> {
+  const entry = await get<SubmissionEntry>(key);
+  if (!entry) return null;
+  const value = await unseal<T>(entry.sealed);
+  return value === null ? null : { revision: entry.revision, value };
+}
+
+export async function submissionKeys(prefix: string): Promise<string[]> {
+  const keys = await run('readonly', (store) => store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
+  return keys as string[];
+}
+
+// Encrypt outside the transaction, then compare and write inside one transaction across tabs.
+// Wait for commit before handing any signed authorization to the relayer.
+export async function writeSubmission(key: string, expected: string | null, value: unknown): Promise<boolean> {
+  const entry = value === null ? null : { revision: crypto.randomUUID(), sealed: await seal(value) };
+  const db = await open();
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      const read = store.get(key);
+      let written = false;
+      read.onsuccess = () => {
+        const current = read.result as SubmissionEntry | undefined;
+        if ((current?.revision ?? null) !== expected) return;
+        if (entry) store.put(entry, key);
+        else store.delete(key);
+        written = true;
+      };
+      tx.oncomplete = () => resolve(written);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 /** The non-extractable wrapping key, created on first use. */
 async function wrappingKey(): Promise<CryptoKey> {
   const existing = await get<CryptoKey>('wrapping-key');
@@ -204,10 +244,11 @@ async function updateUploads<T>(edit: (entries: SessionUpload[]) => T): Promise<
 
 export const pendingUploads = () => updateUploads((entries) => entries);
 
-export function queueSession(session: RegistrySession): Promise<SessionUpload> {
+export function queueSession(session: RegistrySession, preserveExisting = false): Promise<SessionUpload> {
   return updateUploads((entries) => {
-    const next = queued(session);
     const index = entries.findIndex((entry) => BigInt(entry.session.publicKey) === BigInt(session.publicKey));
+    if (preserveExisting && index >= 0) return entries[index]!;
+    const next = queued(session);
     if (index < 0) entries.push(next);
     else entries[index] = next;
     return next;
