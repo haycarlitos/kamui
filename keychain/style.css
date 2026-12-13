@@ -172,9 +172,9 @@ input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 .checklist { list-style: none; padding: 0; margin: 8px 0 4px; }
 .checklist li { position: relative; padding: 7px 0 7px 28px; border-bottom: 1px solid var(--k-line); }
 .checklist li::before { content: ''; position: absolute; left: 0; top: 11px; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--k-line-strong); box-sizing: border-box; }
-.checklist li.done::before { background: var(--k-ok); border-color: var(--k-ok); }
-.checklist li.done::after { content: ''; position: absolute; left: 5.5px; top: 13px; width: 4px; height: 8px; border: solid var(--k-bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.checklist li.done { color: var(--k-mute); }
+.checklist li.checked::before { background: var(--k-ok); border-color: var(--k-ok); }
+.checklist li.checked::after { content: ''; position: absolute; left: 5.5px; top: 13px; width: 4px; height: 8px; border: solid var(--k-bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.checklist li.checked { color: var(--k-mute); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* A link drawn as a secondary button: "Back to the account", "Open the app". */

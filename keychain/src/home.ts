@@ -260,7 +260,7 @@ function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: Guar
   const progress = el('p', '', 'note');
   const list = el('ul', '', 'checklist');
   const row = (done: boolean, text: string, link?: { label: string; href: string }) => {
-    const item = el('li', '', done ? 'done' : 'todo');
+    const item = el('li', '', done ? 'checked' : 'todo');
     if (done) item.append(el('span', 'Done: ', 'visually-hidden'));
     item.append(text);
     if (!done && link) {
@@ -285,7 +285,7 @@ function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: Guar
           : row(false, 'Download the recovery file and keep it outside the browser.', { label: 'Download recovery file', href: '#recovery-file-section' })]
         : []),
     ];
-    const done = rows.filter((item) => item.classList.contains('done')).length;
+    const done = rows.filter((item) => item.classList.contains('checked')).length;
     progress.textContent = done === rows.length ? 'All done.' : `${done} of ${rows.length} done.`;
     list.replaceChildren(...rows);
   };
