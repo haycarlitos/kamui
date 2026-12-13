@@ -1,7 +1,7 @@
 // Durable owner approvals, kept in this device's vault (IndexedDB, sealed). A request can only
 // change its outside nonce after an accepted block shows that the old nonce is unused and its
 // execution window is closed. An answered record is kept a day, so a replayed request id is not
-// sent twice, then dropped; one that landed for a site that never came back is dropped after 30.
+// sent twice, then dropped. An unannounced session is kept while its on-chain grant is live.
 import type { Call } from 'starknet';
 import { type KamuiReader, type RegistrySession, sponsor } from '../../sdk/src';
 import { provider } from './context';
@@ -13,7 +13,7 @@ import { type AccountRecord, queueSession, readSubmission, submissionKeys, write
 const WINDOW_SECONDS = 600;
 /** How long an answered submission is kept, so a replay of the same request id is not sent again. */
 const KEEP_ANSWERED_SECONDS = 24 * 60 * 60;
-/** How long a landed submission waits for its site to come back before it is dropped unannounced. */
+/** How long an unannounced non-session submission is kept. */
 const KEEP_UNANNOUNCED_SECONDS = 30 * 24 * 60 * 60;
 
 /** What the site is told when the user denies a request that had already gone out. */
@@ -39,7 +39,16 @@ type Submission = {
   queued?: boolean;
   settlement?: { transaction: string | null; reported: boolean };
 };
-type Entry = { revision: string; value: Submission };
+type PendingDecision =
+  | { phase: 'signing'; at: number; intent: string; token: string; until: number }
+  | { phase: 'denied'; at: number };
+type ApprovalRecord = Submission | PendingDecision;
+type Entry = { revision: string; value: ApprovalRecord };
+const SIGNING_LEASE_SECONDS = 600;
+
+function isSubmission(value: ApprovalRecord): value is Submission {
+  return !('phase' in value);
+}
 
 function prefix(record: AccountRecord): string {
   return `submission:${BigInt(record.chainId)}:${BigInt(record.account)}:`;
@@ -90,8 +99,8 @@ function settled(submission: Submission, transaction: string | null): Submission
 
 async function update(key: string, nonce: string, apply: (submission: Submission) => Submission): Promise<Submission> {
   while (true) {
-    const current = await readSubmission<Submission>(key);
-    if (!current || current.value.nonce !== nonce)
+    const current = await readSubmission<ApprovalRecord>(key);
+    if (!current || !isSubmission(current.value) || current.value.nonce !== nonce)
       throw new Error('This approval changed in another window. Try again.');
     const next = apply(current.value);
     if (next === current.value || (await writeSubmission(key, current.revision, next))) return next;
@@ -129,6 +138,73 @@ async function resume(
   return block.timestamp < attempt.executeBefore ? attempt : block.timestamp;
 }
 
+async function signingTime(
+  key: string,
+  previous: Entry | null,
+  intent: string,
+  reader: KamuiReader,
+): Promise<number | Submission> {
+  const now = Math.floor(Date.now() / 1000);
+  if (!previous) return now;
+  const value = previous.value;
+  if (!isSubmission(value)) {
+    if (value.phase === 'denied')
+      throw new Error('This request was already denied. Return to the site for a new request.');
+    if (value.intent !== intent)
+      throw new Error('This request changed in another window. Return to the site for a new request.');
+    if (value.until > now)
+      throw new Error('This approval is being signed in another window. Try again after it finishes.');
+    return now;
+  }
+  const resumed = await resume(key, value, intent, reader);
+  return typeof resumed === 'number' ? Math.max(now, resumed) : resumed;
+}
+
+async function signAndStore(
+  key: string,
+  marker: Extract<PendingDecision, { phase: 'signing' }>,
+  request: RequestIdentity,
+  signing: Signing,
+  calls: Call[],
+  session?: RegistrySession,
+): Promise<Submission> {
+  let call: Call;
+  try {
+    call = await signing.outside(calls, marker.at + WINDOW_SECONDS);
+  } catch (error) {
+    const current = await readSubmission<ApprovalRecord>(key);
+    if (
+      current &&
+      !isSubmission(current.value) &&
+      current.value.phase === 'signing' &&
+      current.value.token === marker.token
+    )
+      await writeSubmission(key, current.revision, null);
+    throw error;
+  }
+  const calldata = call.calldata as string[];
+  const next: Submission = {
+    origin: new URL(request.redirectUri).origin,
+    at: marker.at,
+    intent: marker.intent,
+    session,
+    call,
+    nonce: calldata[1]!,
+    executeBefore: Number(BigInt(calldata[3]!)),
+    hashes: [],
+  };
+  const current = await readSubmission<ApprovalRecord>(key);
+  if (
+    !current ||
+    isSubmission(current.value) ||
+    current.value.phase !== 'signing' ||
+    current.value.token !== marker.token
+  )
+    throw new Error('This approval changed in another window. Return to the site for a new request.');
+  if (await writeSubmission(key, current.revision, next)) return next;
+  throw new Error('This approval changed in another window. Return to the site for a new request.');
+}
+
 async function prepare(
   key: string,
   request: RequestIdentity,
@@ -141,28 +217,20 @@ async function prepare(
   const intentBytes = new TextEncoder().encode(JSON.stringify([request.redirectUri, calls]));
   const intent = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', intentBytes))).join(',');
   while (true) {
-    const previous = await readSubmission<Submission>(key);
-    let now = Math.floor(Date.now() / 1000);
-    if (previous) {
-      const resumed = await resume(key, previous.value, intent, reader);
-      if (typeof resumed !== 'number') return resumed;
-      now = Math.max(now, resumed);
-    }
+    const previous = await readSubmission<ApprovalRecord>(key);
+    const time = await signingTime(key, previous, intent, reader);
+    if (typeof time !== 'number') return time;
 
     status(saying);
-    const call = await signing.outside(calls, now + WINDOW_SECONDS);
-    const calldata = call.calldata as string[];
-    const next: Submission = {
-      origin: new URL(request.redirectUri).origin,
-      at: now,
+    const marker: PendingDecision = {
+      phase: 'signing',
+      at: time,
       intent,
-      session,
-      call,
-      nonce: calldata[1]!,
-      executeBefore: Number(BigInt(calldata[3]!)),
-      hashes: [],
+      token: crypto.randomUUID(),
+      until: time + SIGNING_LEASE_SECONDS,
     };
-    if (await writeSubmission(key, previous?.revision ?? null, next)) return next;
+    if (!(await writeSubmission(key, previous?.revision ?? null, marker))) continue;
+    return signAndStore(key, marker, request, signing, calls, session);
   }
 }
 
@@ -255,21 +323,32 @@ export async function sendOnce(
  * whether it already took the call. The record stays, so the site's next request names a grant
  * that landed and the account page lists it.
  */
+async function sentDenial(value: Submission, reader: KamuiReader): Promise<string | null> {
+  if (value.settlement) return DENIED_AFTER_SENT;
+  if (!value.handedOver && !value.activeSends?.length) return null;
+  const block = await acceptedBlock();
+  return (await reader.isOutsideNonceAvailable(value.nonce, block.block_hash)) ? DENIED_MAY_LAND : DENIED_AFTER_SENT;
+}
+
 export async function denialFor(record: AccountRecord, request: RequestIdentity, reader: KamuiReader): Promise<string> {
   const key = submissionKey(record, request);
   try {
     while (true) {
-      const current = await readSubmission<Submission>(key);
-      if (!current) return 'denied by the user';
-      const value = current.value;
-      if (value.settlement) return DENIED_AFTER_SENT;
-      if (value.handedOver || value.activeSends?.length) {
-        const block = await acceptedBlock();
-        return (await reader.isOutsideNonceAvailable(value.nonce, block.block_hash))
-          ? DENIED_MAY_LAND
-          : DENIED_AFTER_SENT;
+      const current = await readSubmission<ApprovalRecord>(key);
+      const denied: PendingDecision = { phase: 'denied', at: Math.floor(Date.now() / 1000) };
+      if (!current) {
+        if (await writeSubmission(key, null, denied)) return 'denied by the user';
+        continue;
       }
-      if (await writeSubmission(key, current.revision, null)) return 'denied by the user';
+      const value = current.value;
+      if (!isSubmission(value)) {
+        if (value.phase === 'denied') return 'denied by the user';
+        if (await writeSubmission(key, current.revision, denied)) return 'denied by the user';
+        continue;
+      }
+      const sent = await sentDenial(value, reader);
+      if (sent) return sent;
+      if (await writeSubmission(key, current.revision, denied)) return 'denied by the user';
     }
   } catch {
     return DENIED_MAY_LAND;
@@ -280,13 +359,23 @@ type Notice = { at: number; session?: RegistrySession; liveUntil?: number };
 type Reconciling = { reader: KamuiReader; origin?: string; block: () => ReturnType<typeof acceptedBlock> };
 
 /**
- * Drops an answered record after a day, and a landed one whose site never came back after 30.
- * True when there is nothing left to say about the record.
+ * Drops answered records and obsolete signing or denial markers. A session whose site did not
+ * return remains until reconciliation checks whether the grant is still live.
  */
 async function pruned(key: string, current: Entry): Promise<boolean> {
-  const { settlement, at } = current.value;
+  const value = current.value;
+  if (!isSubmission(value)) {
+    const expired =
+      value.phase === 'denied'
+        ? Math.floor(Date.now() / 1000) - value.at > KEEP_ANSWERED_SECONDS
+        : Math.floor(Date.now() / 1000) > value.until;
+    if (expired) await writeSubmission(key, current.revision, null);
+    return true;
+  }
+  const { settlement, at } = value;
   if (!settlement) return false;
   const age = Math.floor(Date.now() / 1000) - at;
+  if (!settlement.reported && value.session) return false;
   if (!settlement.reported && age <= KEEP_UNANNOUNCED_SECONDS) return false;
   if (age > (settlement.reported ? KEEP_ANSWERED_SECONDS : KEEP_UNANNOUNCED_SECONDS))
     await writeSubmission(key, current.revision, null);
@@ -299,6 +388,7 @@ async function pruned(key: string, current: Entry): Promise<boolean> {
  */
 async function landed(key: string, current: Entry, context: Reconciling): Promise<Submission | null> {
   const value = current.value;
+  if (!isSubmission(value)) return null;
   if (value.settlement) return value;
   const snapshot = await context.block();
   if (!(await context.reader.isOutsideNonceAvailable(value.nonce, snapshot.block_hash)))
@@ -325,12 +415,17 @@ async function liveSession(
 }
 
 async function reconcileOne(key: string, context: Reconciling): Promise<Notice | null> {
-  const current: Entry | null = await readSubmission<Submission>(key);
+  const current = await readSubmission<ApprovalRecord>(key);
   if (!current || (await pruned(key, current))) return null;
   const value = current.value;
+  if (!isSubmission(value)) return null;
   const outcome = await landed(key, current, context);
   if (!outcome) return null;
   const { liveUntil, next } = await liveSession(value, outcome, context.reader);
+  if (value.session && liveUntil === undefined && Math.floor(Date.now() / 1000) - value.at > KEEP_UNANNOUNCED_SECONDS) {
+    await writeSubmission(key, current.revision, null);
+    return null;
+  }
   if (value.origin !== context.origin) {
     if (next !== value) await writeSubmission(key, current.revision, next);
     return null;

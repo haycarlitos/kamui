@@ -724,6 +724,22 @@ test.describe('transaction requests', () => {
     expect(world.sponsorRequests).toHaveLength(0);
   });
 
+  test('denying in another tab prevents a later approval of the same request', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP);
+    const opened = context.waitForEvent('page');
+    await page.evaluate(() => window.open('/execute', '_blank'));
+    const twin = await opened;
+    await expect(twin.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+
+    await twin.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(twin, store)).toEqual({ ok: false, error: 'keychain: denied by the user' });
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('already denied');
+    expect(world.sponsorRequests).toHaveLength(0);
+  });
+
   test('a site cannot ask for a new device key, or any call to the account itself', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
@@ -1404,6 +1420,24 @@ test.describe('sessions', () => {
     await expect(accountPage.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     await expect(accountPage.locator('.session .origin')).toHaveText(APP);
     await expect.poll(() => requestsOf(world, 'put').length).toBe(1);
+  });
+
+  test('an unannounced grant is still listed after 30 days while the session is live', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP, { validUntil: Math.floor(Date.now() / 1000) + 60 * 86400 });
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await page.close();
+    await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
+
+    const accountPage = await context.newPage();
+    await accountPage.clock.install({ time: new Date(Date.now() + 31 * 86400_000) });
+    await accountPage.goto(KEYCHAIN);
+    await expect(accountPage.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await expect(accountPage.locator('.session .origin')).toHaveText(APP);
+    await expect.poll(() => vaultKeys(accountPage)).toContain('unrecorded-sessions');
   });
 
   test('a site cannot renew a session that was approved for another site', async ({ page, context }) => {
