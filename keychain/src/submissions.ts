@@ -31,8 +31,10 @@ type Submission = {
   executeBefore: number;
   call?: Call;
   hashes: string[];
-  /** The signed call may be with the relayer or the network: it was handed over and not refused. */
+  /** Older records used this as a conservative marker for a submission with an unknown outcome. */
   handedOver?: boolean;
+  /** Senders whose outcome is not yet known, including senders interrupted by a closed tab. */
+  activeSends?: string[];
   /** A landed session was put in this device's upload queue; it is not queued a second time. */
   queued?: boolean;
   settlement?: { transaction: string | null; reported: boolean };
@@ -71,7 +73,7 @@ async function verifiedHash(hashes: string[]): Promise<string | null> {
 
 function settled(submission: Submission, transaction: string | null): Submission {
   return {
-    ...submission, call: undefined, hashes: transaction === null ? submission.hashes : [],
+    ...submission, call: undefined, hashes: transaction === null ? submission.hashes : [], activeSends: [],
     settlement: { transaction, reported: submission.settlement?.reported ?? false },
   };
 }
@@ -142,20 +144,28 @@ export async function sendOnce(
   try {
     const call = attempt.call;
     if (!call) throw new Error('The saved approval is missing its signed transaction.');
-    // An earlier press may have put this same call on its way. Then a refusal of this press
-    // (the relayer's preflight seeing the nonce taken, or the network reverting this copy for
-    // the same reason) says nothing about the first: it may still land.
-    const wasOut = attempt.handedOver === true;
-    const setHandedOver = (value: boolean) => update(key, attempt.nonce, (current) => current.handedOver === value || current.settlement ? current : { ...current, handedOver: value });
-    const uncertain = (error: unknown) => mayHaveBeenSent(error) || (wasOut && /REVERTED/.test(error instanceof Error ? error.message : String(error)));
-    if (!wasOut) await setHandedOver(true);
+    // Keep each sender separate. One tab's definite refusal cannot erase another tab's
+    // in-flight send or an earlier uncertain outcome.
+    const sender = crypto.randomUUID();
+    const active = await update(key, attempt.nonce, (current) => current.settlement
+      ? current
+      : { ...current, activeSends: [...(current.activeSends ?? []), sender] });
+    if (active.settlement) return { transaction: active.settlement.transaction, markAnswered };
+    const finishSend = async (uncertain: boolean): Promise<boolean> => {
+      const current = await update(key, attempt.nonce, (value) => value.settlement
+        ? value
+        : {
+            ...value,
+            activeSends: (value.activeSends ?? []).filter((id) => id !== sender),
+            handedOver: value.handedOver || uncertain,
+          });
+      return !!(current.settlement || current.handedOver || current.activeSends?.length);
+    };
     let transaction: string;
     try {
       transaction = await sponsor(url, call);
     } catch (error) {
-      if (uncertain(error)) throw new Error(`Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`, { cause: error });
-      // Refused before sending: nothing of this press is out, and only an earlier one can be.
-      if (!wasOut) await setHandedOver(false).catch(() => {});
+      if (await finishSend(mayHaveBeenSent(error))) throw new Error(`Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`, { cause: error });
       throw error;
     }
     await update(key, attempt.nonce, (current) => current.settlement?.transaction || current.hashes.includes(transaction)
@@ -166,9 +176,7 @@ export async function sendOnce(
       const receipt = await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
       if (!succeeded(receipt)) throw new Error('The receipt does not yet show a successful accepted transaction.');
     } catch (error) {
-      if (uncertain(error)) throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, { cause: error });
-      // The network ran this copy and reverted it: final, and the nonce is still unused.
-      if (!wasOut) await setHandedOver(false).catch(() => {});
+      if (await finishSend(mayHaveBeenSent(error))) throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, { cause: error });
       throw error;
     }
     await update(key, attempt.nonce, (current) => settled(current, transaction));
@@ -188,16 +196,17 @@ export async function sendOnce(
 export async function denialFor(record: AccountRecord, request: RequestIdentity, reader: KamuiReader): Promise<string> {
   const key = submissionKey(record, request);
   try {
-    const current = await readSubmission<Submission>(key);
-    if (!current) return 'denied by the user';
-    const value = current.value;
-    if (value.settlement) return DENIED_AFTER_SENT;
-    if (!value.handedOver) {
-      await writeSubmission(key, current.revision, null);
-      return 'denied by the user';
+    while (true) {
+      const current = await readSubmission<Submission>(key);
+      if (!current) return 'denied by the user';
+      const value = current.value;
+      if (value.settlement) return DENIED_AFTER_SENT;
+      if (value.handedOver || value.activeSends?.length) {
+        const block = await acceptedBlock();
+        return (await reader.isOutsideNonceAvailable(value.nonce, block.block_hash)) ? DENIED_MAY_LAND : DENIED_AFTER_SENT;
+      }
+      if (await writeSubmission(key, current.revision, null)) return 'denied by the user';
     }
-    const block = await acceptedBlock();
-    return (await reader.isOutsideNonceAvailable(value.nonce, block.block_hash)) ? DENIED_MAY_LAND : DENIED_AFTER_SENT;
   } catch {
     return DENIED_MAY_LAND;
   }

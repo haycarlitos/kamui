@@ -679,6 +679,42 @@ test.describe('transaction requests', () => {
     expect(world.sponsorRequests).toHaveLength(1);
   });
 
+  test('denying in another tab preserves an approval already with the relayer', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    const opened = context.waitForEvent('page');
+    await page.evaluate(() => window.open('/execute', '_blank'));
+    const twin = await opened;
+    await expect(twin.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await twin.route('**/api/sponsor', (route) => route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'REVERTED: Kamui: duplicated nonce' }),
+    }));
+    await twin.getByRole('button', { name: 'Approve' }).click();
+    await expect(twin.getByRole('alert')).toContainText('may or may not have gone through');
+    await twin.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(twin, store)).toEqual({ ok: false, error: 'keychain: denied by the user, but the request may still go through' });
+    await expect.poll(() => world.usedNonces.size).toBe(1);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('denying after a definite relayer refusal reports a plain denial', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP);
+    world.sponsorError = 'SPONSOR_CAP';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions');
+    await page.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: denied by the user' });
+  });
+
   test('a denied transaction tells the app and sends nothing', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
