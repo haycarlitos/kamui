@@ -405,4 +405,30 @@ test.describe('passkeys', () => {
     expect(await vaultKeys(page)).toContain('device');
     expect(await vaultKeys(page)).not.toContain('owner');
   });
+
+  test('passkey sign-in preserves a pending device while the other tab submits', async ({ page, context }) => {
+    const world = await setup(page);
+    await signInWithGoogle(page);
+    await page.getByRole('button', { name: 'Add a passkey and keep this device\'s key' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await confirm(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    const before = world.recoverRequests.length;
+    await context.route(`${KEYCHAIN}/api/recover/status`, route => route.fulfill({
+      json: world.recoverRequests.length > before ? {status: 'running'} : {status: 'succeeded', result: { transaction_hash: '0xaaa' } },
+    }));
+    const oauth = await context.newPage();
+    await oauth.goto('/');
+    await oauth.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(oauth.locator('#status')).toHaveText(/Submitting your proof/);
+    await expect.poll(() => world.recoverRequests.length).toBe(before + 1);
+    expect(await vaultKeys(page)).toEqual(expect.arrayContaining(['pending-device', 'pending-account']));
+
+    await page.getByRole('button', { name: 'Use a passkey' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' }).or(page.getByRole('alert'))).toBeVisible();
+    expect(await vaultKeys(page)).toEqual(expect.arrayContaining(['pending-device', 'pending-account']));
+  });
 });

@@ -1,20 +1,9 @@
 // The three requests a site can make: a session (connect), one transaction (execute) and one
 // signed message (sign).
-import type { Call } from 'starknet';
 import { shortStringText } from '../../sdk/src/utils';
 import {
   KamuiReader,
-  callsFromWire,
-  createSessionCalls,
   describeAmount,
-  describeCall,
-  executeProblems,
-  presetScope,
-  resolvePreset,
-  sessionFromWire,
-  sessionProblems,
-  signMessageProblems,
-  sponsor,
   typedDataFields,
   typedDataHash,
   verifyMessageSignature,
@@ -22,18 +11,19 @@ import {
   type ExecuteRequest,
   type ScopedCall,
   type SignMessageRequest,
-  type WireSession,
 } from '../../sdk/src';
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
+import { messageApproval, sessionApproval, transactionApproval, type SendOnce } from './approval-controller';
 import { config, presets, provider } from './context';
 import { scopeNodes } from './presets';
-import { answer, forgetCommitted, noteCommitted, refusalLink } from './request';
-import { recordSession, recordedOrigin, recordedSessionsFor, settleCommitted, type RecordedLiveSession } from './sessions';
+import { answer, refusalLink } from './request';
+import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSession } from './sessions';
+import { denialFor, reconcileSubmissions, sendOnce, type RequestIdentity } from './submissions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { localTime, localTimeWithZone, plural, relative } from './time';
-import { addressCode, button, code, el, guardLeaving, networkName, sameFelt, short, show, status, table } from './ui';
-import { explainProblem, mayHaveBeenSent } from './explain';
+import { addressCode, button, code, el, networkName, sameFelt, show, status, table } from './ui';
+import { explainProblem } from './explain';
 
 //
 // What every request screen starts with, and how a refused one is shown
@@ -76,106 +66,23 @@ function showRefused(nodes: Node[], heading: string, items: string[], request: {
   );
 }
 
-//
-// Sending, at most once
-//
-
-/** How long a signed call stays valid, in seconds. */
-const WINDOW_SECONDS = 600;
-/**
- * How long after its window a signed call is still treated as able to land, in seconds: block
- * time can trail the clock of this device, and a fresh signature made in that margin could land
- * next to the old one.
- */
-const WINDOW_MARGIN_SECONDS = 60;
-
-/** One signed `execute_from_outside_v2` call, kept between presses of Approve, with what came of it so far. */
-type Attempt = { call: Call; nonce: string; executeBefore: number; transaction?: string };
-type Kept = { attempt?: Attempt };
-
-function attemptOf(call: Call): Attempt {
-  // outsideExecutionCall (sdk/src/outside.ts): caller, nonce, execute_after, execute_before, ...
-  const calldata = call.calldata as string[];
-  return { call, nonce: calldata[1]!, executeBefore: Number(BigInt(calldata[3]!)) };
-}
-
-/**
- * Sends `calls` from the account, signed by this owner and paid by Kamui, and waits for the
- * network: on chain at most once, however many times Approve is pressed. The signed call is
- * kept in `kept` between presses. When the service does not answer, or the network does not
- * confirm, it is not known whether the attempt landed, and the next press asks the account
- * whether the call's nonce was used before anything is sent. A used nonce means it landed, and
- * nothing is sent again; an unused one means it did not, and the same signed call goes again.
- * The account takes a nonce once, so two attempts can never both take effect, and a passkey
- * owner is not asked to sign again. A fresh signature is made only once the kept call's window
- * has closed and it can no longer land.
- *
- * `what` names the thing sent in the sentences shown ("the session", "the transaction"). Returns
- * the transaction's hash, or null when an earlier attempt landed without the service ever handing
- * its hash over.
- */
-async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls: Call[], url: string, saying: string, what: string, onSigned: (attempt: Attempt) => void): Promise<string | null> {
-  const now = Math.floor(Date.now() / 1000);
-  let attempt = kept.attempt;
-  if (attempt) {
-    // Asked however old the kept call is: it may have landed inside its window, after the last
-    // press, and signing afresh then would send it twice.
-    status('Checking whether the earlier attempt went through…');
-    if (!(await reader.isOutsideNonceAvailable(attempt.nonce))) return attempt.transaction ?? null;
-    // Unused, and its window has closed: it can no longer land, so a fresh signature is safe.
-    if (now > attempt.executeBefore + WINDOW_MARGIN_SECONDS) attempt = undefined;
-  }
-  status(saying);
-  if (!attempt) {
-    attempt = attemptOf(await signing.outside(calls, now + WINDOW_SECONDS));
-    kept.attempt = attempt;
-    // Noted before it goes out: if this tab is closed before the site gets its answer, the next
-    // request from the site finds the note (request.ts).
-    onSigned(attempt);
-  }
-  const again = 'When you are ready, press Approve again: Kamui first checks whether it went through, and never sends it twice.';
-  const unguard = guardLeaving();
-  try {
-    try {
-      attempt.transaction = await sponsor(url, attempt.call);
-    } catch (error) {
-      if (mayHaveBeenSent(error)) throw new Error(`Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`, { cause: error });
-      throw error;
+/** Show earlier approvals whose site may have missed the answer. */
+async function earlierNotes(record: AccountRecord, reader: KamuiReader, request: RequestIdentity, renewal = false): Promise<{ notes: Node[]; sessionKeys: string[] }> {
+  const earlier = await reconcileSubmissions(record, reader, request);
+  const lost = "went through, but the site may never have received Kamui's answer: the window was closed before it could be sent back.";
+  const notes = earlier.map((notice) => {
+    const { at, session, pendingUntil } = notice;
+    if (pendingUntil !== undefined) {
+      const thing = session ? 'session approval' : 'transaction';
+      return el('p', `Your earlier ${thing} for this site (${localTime(at)}) was sent, but the window was closed before Starknet confirmed it, and it may still go through until ${localTimeWithZone(pendingUntil)}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`, 'warn');
     }
-    status('Waiting for Starknet…');
-    try {
-      await provider.waitForTransaction(attempt.transaction, { errorStates: ['REVERTED'] });
-    } catch (error) {
-      if (mayHaveBeenSent(error)) throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, { cause: error });
-      throw error;
-    }
-  } finally {
-    unguard();
-  }
-  return attempt.transaction;
-}
-
-/**
- * What this keychain sent for `origin` earlier and could not answer, because the tab or popup
- * was closed first (request.ts, sessions.ts): one line per call that landed, said once, and one
- * per call that may still land. Returns the lines and the keys of the sessions that landed, so
- * the page does not name them twice.
- */
-async function earlierNotes(reader: KamuiReader, origin: string, screen: 'connect' | 'other'): Promise<{ notes: Node[]; sessionKeys: string[] }> {
-  const { landed, inFlight } = await settleCommitted(reader, origin);
-  const lost = 'went through, but the site may never have received Kamui\'s answer: the window was closed before it could be sent back.';
-  const notes = landed.map((record) =>
-    record.kind === 'connect'
-      ? el('p', `Your earlier approval for this site (${localTime(record.at)}) ${lost} That session is on your account until ${localTimeWithZone(record.session.validUntil)}; it is listed on your account page, where you can revoke it.${screen === 'connect' ? ' Approving this request creates a second one.' : ''}`, 'warn')
-      : el('p', `Your earlier transaction for this site (${localTime(record.at)}) ${lost} What it did is visible from the site.`, 'warn'),
-  );
-  // Sent, the window closed before an answer, and not on Starknet yet: it can still land until its
-  // signature expires, and approving here signs a second one that would land next to it.
-  for (const record of inFlight) {
-    const thing = record.kind === 'connect' ? 'session approval' : 'transaction';
-    notes.push(el('p', `Your earlier ${thing} for this site (${localTime(record.at)}) was sent, but the window was closed before Starknet confirmed it, and it may still go through until ${localTimeWithZone(record.executeBefore)}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`, 'warn'));
-  }
-  return { notes, sessionKeys: landed.flatMap((record) => (record.kind === 'connect' ? [record.session.publicKey] : [])) };
+    const { liveUntil } = notice;
+    if (!session) return el('p', `Your earlier transaction for this site (${localTime(at)}) ${lost} What it did is visible from the site.`, 'warn');
+    const active = liveUntil === undefined ? '' : ` That session is on your account until ${localTimeWithZone(liveUntil)}; it is listed on your account page, where you can revoke it.`;
+    const extra = active && request.kind === 'connect' && !renewal ? ' Approving this request creates a second one.' : '';
+    return el('p', `Your earlier approval for this site (${localTime(at)}) ${lost}${active}${extra}`, 'warn');
+  });
+  return { notes, sessionKeys: earlier.flatMap((notice) => notice.pendingUntil === undefined && notice.session && notice.liveUntil !== undefined ? [notice.session.publicKey] : []) };
 }
 
 //
@@ -201,32 +108,19 @@ async function existingSessionNote(reader: KamuiReader, existing: RecordedLiveSe
 
 export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord) {
   status('Reading the request…');
-  const origin = new URL(request.redirectUri).origin;
-  // A reviewed preset (presets/README.md). When the request names one that this keychain has,
-  // for this origin and this network, its scope and spending limits replace the request's and
-  // the screen shows its names. A preset the keychain does not have, or that is not for this
-  // origin, refuses the request: the site asked for something the keychain cannot vouch for.
-  const resolution = request.preset ? resolvePreset(presets, request.preset, origin, record.chainId) : null;
-  const reviewed = resolution?.status === 'ok' && !request.override ? resolution : null;
-  const session: WireSession = reviewed ? { ...request.session, ...presetScope(reviewed.chain) } : request.session;
-  const problems = sessionProblems(record.account, session);
-  if (resolution?.status === 'unknown') problems.unshift(`the keychain has no preset named "${request.preset}"`);
-  if (resolution?.status === 'origin') problems.unshift(`the preset "${request.preset}" is not for ${origin}`);
-  const { params, limits } = sessionFromWire(session);
-  const tokenOf = await lookUpTokens(limits.map((limit) => limit.token));
   const reader = new KamuiReader(provider, record.account);
-
-  // A request for a key the account already has a session for is a renewal: approving it
-  // replaces that session. Only the site the session was approved for may ask for that; the
-  // flag is read from the account, not from the request.
-  const renewal = (await reader.session(session.publicKey)).exists;
-  const approvedFor = renewal ? await recordedOrigin(signing, record, session.publicKey) : null;
-  if (approvedFor !== null && approvedFor !== origin) {
-    problems.push(`this session key already belongs to a session approved for ${approvedFor}`);
-  }
+  const submissionRequest = { ...request, kind: 'connect' as const };
+  const { origin, resolution, reviewed, session, problems, limits, tokenOf, renewal, approvedFor, approve: submit } =
+    await sessionApproval(request, record, presets, {
+      lookUpTokens,
+      readSession: (key) => reader.session(key),
+      recordedOrigin: (key) => recordedOrigin(signing, record, key),
+      recordSession: (session) => recordSession(signing, record, session),
+      submit: (calls, endpoint, recorded) => sendOnce(record, submissionRequest, signing, reader, calls, `${config.apiUrl}${endpoint}`, 'Approving the session…', 'the session', recorded),
+    });
   // What was sent for this site earlier and never answered, then (B16) a first connection from a
   // site that already has a session here: the site may have lost its key, or be asking twice.
-  const earlier = await earlierNotes(reader, origin, 'connect');
+  const earlier = await earlierNotes(record, reader, submissionRequest, renewal);
   const existing = renewal
     ? null
     : await existingSessionNote(
@@ -250,7 +144,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     ...(existing ? [existing] : []),
     el('h2', 'What it may call'),
     ...(reviewed
-      ? [el('p', `Reviewed by Kamui: its maintainers checked what "${reviewed.preset.name}" may call. The names below come from that review; the addresses are shown with them.`, 'reviewed')]
+      ? [el('p', `Reviewed by Kamui for "${reviewed.preset.name}". The names below come from that review, alongside the addresses.`, 'reviewed')]
       : resolution?.status === 'chain'
         ? [el('p', `Kamui's review of "${request.preset}" does not cover this Starknet network. What follows is the site's own request.`, 'warn')]
         : resolution?.status === 'ok'
@@ -277,20 +171,10 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
 
   if (problems.length) return showRefused(nodes, 'Kamui will not approve this request:', problems.map(explainProblem), request, problems);
 
-  const kept: Kept = {};
   const approve = button('Approve', async () => {
-    const calls = createSessionCalls(record.account, params, limits);
-    const recorded = { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) };
-    await sendOnce(signing, reader, kept, calls, `${config.apiUrl}/wallet/sponsor`, 'Approving the session…', 'the session', (attempt) =>
-      noteCommitted({ kind: 'connect', origin, nonce: attempt.nonce, executeBefore: attempt.executeBefore, at: Math.floor(Date.now() / 1000), session: recorded }));
-    const stored = await reader.session(session.publicKey);
-    if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
-    await recordSession(signing, record, recorded);
-    forgetCommitted(kept.attempt!.nonce);
-    // With a preset, the site learns what the session covers: it did not choose it.
-    answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash, ...(reviewed ? { calls: session.calls } : {}) });
+    answer(request, await submit());
   }, true);
-  nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
+  nodes.push(approve, button('Deny', async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) })));
   show(...nodes);
 }
 
@@ -301,11 +185,10 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
 export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord) {
   status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
-  const problems = executeProblems(record.account, request.calls);
-  const described = request.calls.map(describeCall);
-  const tokenOf = await lookUpTokens(described.flatMap((what) => (what.kind === 'other' ? [] : [what.token])));
   const reader = new KamuiReader(provider, record.account);
-  const earlier = await earlierNotes(reader, origin, 'other');
+  const send: SendOnce = (calls, endpoint) => sendOnce(record, request, signing, reader, calls, `${config.apiUrl}${endpoint}`, 'Sending the transaction…', 'the transaction');
+  const { problems, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send);
+  const earlier = await earlierNotes(record, reader, request);
 
   const nodes: Node[] = [
     ...requestHead('Transaction request', origin, request, record),
@@ -346,11 +229,8 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
 
   if (problems.length) return showRefused(nodes, 'Kamui will not approve this request. Device keys, sessions and limits can only be changed here in Kamui, never by a site.', problems, request, problems);
 
-  const kept: Kept = {};
   const approve = button('Approve', async () => {
-    const transactionHash = await sendOnce(signing, reader, kept, callsFromWire(request.calls), `${config.apiUrl}/sponsor`, 'Sending the transaction…', 'the transaction', (attempt) =>
-      noteCommitted({ kind: 'execute', origin, nonce: attempt.nonce, executeBefore: attempt.executeBefore, at: Math.floor(Date.now() / 1000) }));
-    forgetCommitted(kept.attempt!.nonce);
+    const { transactionHash } = await submit();
     if (transactionHash === null) {
       // It landed on an attempt whose hash the service never handed over, so there is none to give
       // the site. The site is told it was sent; what it did is visible from the site itself.
@@ -363,7 +243,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     }
     answer(request, { ok: true, transactionHash });
   }, true);
-  nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
+  nodes.push(approve, button('Deny', async () => answer(request, { ok: false, error: await denialFor(record, request, reader) })));
   show(...nodes);
 }
 
@@ -388,9 +268,10 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
   const data = request.typedData;
-  const problems = signMessageProblems(record.chainId, data);
+  const { problems, approve } = messageApproval(request, record, signing,
+    (signature) => verifyMessageSignature(provider, record.account, data, signature));
   const domain = data.domain as Record<string, unknown>;
-  const earlier = await earlierNotes(new KamuiReader(provider, record.account), origin, 'other');
+  const earlier = await earlierNotes(record, new KamuiReader(provider, record.account), request);
 
   const nodes: Node[] = [
     ...requestHead('Signature request', origin, request, record),
@@ -415,13 +296,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
 
   const sign = button('Sign', async () => {
     status('Signing…');
-    const signature = await signing.typedData(data);
-    // What the site's verifier will ask the account. If it says no, do not hand the site a
-    // signature that will not verify.
-    if (!(await verifyMessageSignature(provider, record.account, data, signature))) {
-      throw new Error('Your account does not accept this device\'s signature. Sign in again and retry.');
-    }
-    answer(request, { ok: true, account: record.account, chainId: record.chainId, signature });
+    answer(request, await approve());
   }, true);
   nodes.push(sign, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
   show(...nodes);

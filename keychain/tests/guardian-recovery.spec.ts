@@ -367,4 +367,49 @@ test.describe('guardian recovery', () => {
     await expect(page.getByRole('button', { name: 'Find the guardians' })).toBeVisible();
     expect(world.guardianRecoveryRequests.map((r) => r.action)).toEqual(['initiate', 'clear', 'clear']);
   });
+
+  test('dismissing the recovery notice in a stale tab preserves sign-out', async ({ page, context }) => {
+    const world = await setup(page);
+    world.recoveryDelayElapsed = true;
+    await moreWaysToSignIn(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await page.getByRole('button', { name: 'Complete the recovery' }).click();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByText('This device got into your account through a guardian recovery', { exact: false })).toBeVisible();
+    const other = await context.newPage();
+    await other.goto('/');
+    await other.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await other.getByRole('button', { name: 'Yes, sign out' }).click();
+    await expect(other.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Dismiss, I still hold them' }).click();
+    await expect(page.getByRole('button', { name: 'Dismiss, I still hold them' })).toHaveCount(0);
+    await other.reload();
+    await expect(other.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible({ timeout: 1500 });
+  });
+
+  test('keeps the readiness time observed after a delayed initiation', async ({ page }) => {
+    const world = await setup(page);
+    world.initiationHeld = true;
+    await moreWaysToSignIn(page);
+    await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+    await page.getByLabel('Account address').fill(ACCOUNT);
+    await page.getByRole('button', { name: 'Find the guardians' }).click();
+    await page.getByRole('button', { name: 'Approve and start the recovery' }).click();
+    await expect(page.getByRole('alert')).toContainText('The recovery request may still be on its way');
+    // Nothing on chain yet, but the initiation may still land: no "Start over", only checking again.
+    await expect(page.getByText('The account does not show this recovery yet', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start over' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Check again' })).toBeVisible();
+    landHeldInitiation(world);
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('The guardians approved.', { exact: false })).toBeVisible();
+
+    await page.context().route(`${RPC}/**`, route => route.fulfill({ status: 503, json: { error: 'down' } }));
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await expect(page.getByText('once Starknet can be read again', { exact: false })).toBeVisible({ timeout: 1500 });
+  });
 });

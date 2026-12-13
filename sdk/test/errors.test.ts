@@ -1,20 +1,58 @@
-// The typed sponsor error, its table of meanings, and the guard that keeps the table complete:
+// Structured service errors, the sponsor error, its table of meanings, and the guard that keeps the table complete:
 // every code the backend's source can answer on /sponsor has an entry, so an app never has to
 // switch on strings the SDK does not know about.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { KamuiSponsorError, SPONSOR_ERRORS, describeSponsorError, parseRetryAfter, sponsor } from '../src';
+import { beginLogin, fetchPepper, httpRecoverBackend, KamuiServiceError, newKeyPair, registryClient, KamuiSponsorError, SPONSOR_ERRORS, describeSponsorError, parseRetryAfter, sponsor } from '../src';
 
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const call = { contractAddress: ACCOUNT, entrypoint: 'execute_from_outside_v2', calldata: ['0x1', '0x2'] };
 const failing = (status: number, body: unknown, headers: Record<string, string> = {}) => async () => Response.json(body, { status, headers });
-const caught = (p: Promise<unknown>) => p.then(() => { throw new Error('resolved'); }, (e: unknown) => e as KamuiSponsorError);
+const caught = (p: Promise<unknown>) => p.then(() => { throw new Error('resolved'); }, (e: unknown) => e as KamuiServiceError);
+
+describe('KamuiServiceError', () => {
+  test('pepper refusals carry retry timing and malformed replies carry no response data', async () => {
+    const device = newKeyPair();
+    const args = { device, attempt: beginLogin('google', device.publicKey), idToken: 'token', serviceUrl: 'u' };
+    const limited = await caught(fetchPepper({ ...args, fetch: failing(429, { error: 'RATE_LIMITED' }, { 'retry-after': '5' }) }));
+    expect(limited).toBeInstanceOf(KamuiServiceError);
+    expect(limited).toMatchObject({ service: 'pepper', code: 'RATE_LIMITED', status: 429, retryAfterMs: 5000, message: 'pepper service: RATE_LIMITED' });
+    const malformed = await caught(fetchPepper({ ...args, fetch: failing(200, { pepper: '0x1234' }) }));
+    expect(malformed).toMatchObject({ code: 'MISSING_KEY_VERSION', status: 200, message: 'pepper service: no key version in the answer' });
+    expect(JSON.stringify(malformed)).not.toContain('0x1234');
+  });
+
+  test('recovery separates the service detail and uses the job status for a failed job', async () => {
+    const refused = httpRecoverBackend<Record<string, never>>('u', failing(400, { error: 'PEPPER_SERVICE: BAD_JWT' }));
+    expect(await caught(refused.recover({}))).toMatchObject({
+      service: 'recovery', code: 'PEPPER_SERVICE', detail: 'BAD_JWT', status: 400, message: 'recover API: PEPPER_SERVICE: BAD_JWT',
+    });
+    const failed = httpRecoverBackend<Record<string, never>>('u', async (url, init) => url.endsWith('/status')
+      ? Response.json({ status: 'failed', httpStatus: 409, error: 'RECOVERY_INTERRUPTED' })
+      : Response.json({ jobId: JSON.parse(init.body).jobId }, { status: 202 }));
+    expect(await caught(failed.recover({}))).toMatchObject({
+      service: 'recovery', status: 409, code: 'RECOVERY_INTERRUPTED',
+      message: 'recover API: RECOVERY_INTERRUPTED; recovery was interrupted. Start a fresh sign-in to continue',
+    });
+  });
+
+  test('registry clients distinguish a refusal, a missing code and a malformed listing', async () => {
+    const list = (status: number, body: unknown) => registryClient({
+      apiUrl: 'u', chainId: '0x1', account: ACCOUNT, sign: async () => [], fetch: failing(status, body),
+    }).list();
+    expect(await caught(list(409, { error: 'REGISTRY_FULL' }))).toMatchObject({ service: 'registry', code: 'REGISTRY_FULL', status: 409 });
+    expect(await caught(list(502, null))).toMatchObject({ code: 'HTTP_ERROR', status: 502, message: 'registry: 502' });
+    expect(await caught(list(200, {}))).toMatchObject({ code: 'MALFORMED_SESSION_LIST', status: 200 });
+  });
+});
 
 describe('KamuiSponsorError', () => {
   test('a refusal carries the code, the status and the message apps matched on before', async () => {
     const error = await caught(sponsor('u', call, failing(429, { error: 'RATE_LIMITED' }, { 'retry-after': '60' })));
     expect(error).toBeInstanceOf(KamuiSponsorError);
+    expect(error).toBeInstanceOf(KamuiServiceError);
+    expect(error.service).toBe('sponsor');
     expect(error).toBeInstanceOf(Error);
     expect(error.name).toBe('KamuiSponsorError');
     expect(error.message).toBe('sponsor: RATE_LIMITED');
@@ -99,10 +137,10 @@ describe('describeSponsorError', () => {
   });
 
   test('has an entry for every code the backend source can answer on /sponsor', () => {
-    // The files on the /sponsor path: the handler, the funding controller and the paymaster it
+    // The files on the /sponsor path: the handler, the fee checks, the funding controller and the paymaster it
     // calls, the restore fence the route wrapper checks, and the wrapper's own answers.
     const backend = join(import.meta.dir, '../../services/backend/src');
-    const files = ['services/recovery/sponsor.ts', 'services/sponsor/funding.ts', 'services/sponsor/paymaster.ts', 'storage/restore-fence.ts'];
+    const files = ['services/recovery/sponsor.ts', 'services/recovery/fees.ts', 'services/sponsor/funding.ts', 'services/sponsor/paymaster.ts', 'storage/restore-fence.ts'];
     const codes = new Set<string>();
     for (const file of files) {
       const source = readFileSync(join(backend, file), 'utf8');
@@ -112,7 +150,7 @@ describe('describeSponsorError', () => {
     const app = readFileSync(join(backend, 'services/api/app.ts'), 'utf8');
     for (const match of app.matchAll(/error: '([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1]!);
     expect(codes.size).toBeGreaterThan(25);
-    for (const expected of ['REVERTED', 'RELAYER_BUSY', 'RELAYER_UNFUNDED', 'RELAYER_VALIDATION_FAILED', 'RATE_LIMITED', 'RPC_ERROR', 'UPSTREAM_UNAVAILABLE', 'FUNDING_CAP', 'PAYMASTER_SUBMISSION_UNCERTAIN']) expect(codes.has(expected)).toBe(true);
+    for (const expected of ['REVERTED', 'SIGNED_FEE_BOUNDS_REQUIRED', 'RELAYER_BUSY', 'RELAYER_UNFUNDED', 'RELAYER_VALIDATION_FAILED', 'RATE_LIMITED', 'RPC_ERROR', 'UPSTREAM_UNAVAILABLE', 'FUNDING_CAP', 'PAYMASTER_SUBMISSION_UNCERTAIN']) expect(codes.has(expected)).toBe(true);
     const missing = [...codes].filter((code) => !(code in SPONSOR_ERRORS));
     expect(missing).toEqual([]);
   });

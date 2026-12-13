@@ -102,9 +102,6 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
   // submission landed after the page was left, the account already lists it and no proof is
   // needed; if it did not, nothing is lost. A fresh key each time would leave the old one an
   // owner nobody holds.
-  // Another tab may be proving with that key now: clearing its account below would lose what
-  // lets a later visit finish its submission if that tab is closed.
-  if (await signInRunningElsewhere()) throw new Error(RUNNING_ELSEWHERE);
   const device = (await loadPendingDevice()) ?? newKeyPair();
   await savePendingDevice(device);
   await savePendingAccount(null);
@@ -145,13 +142,22 @@ async function signInWithPasskey(resume: Resume) {
       `This passkey is not an owner of the account it names. It may have been removed; ${browserProving() ? `sign in with ${signInServices()} to add a key for this device instead` : 'use another passkey added to your account, or recover with your guardians'}.`,
     );
   }
-  // This page may be stale: the user may have signed in from another tab since it was drawn.
-  // Storing the passkey would forget that tab's device key here while it stays an owner on
-  // chain, so look again first, as `startLogin` does.
+  // Acquire the lock after the gesture-sensitive authenticator ceremony, but before reading
+  // or writing the vault so an OAuth callback can't commit between the two.
+  const account = { account: found.account, chainId, classHash };
+  if (await withSignInLock(() => storePasskey(found, match, account))) await askToKeepStorage();
+  await resume();
+}
+
+async function storePasskey(
+  found: Awaited<ReturnType<typeof discoverPasskey>>,
+  match: NonNullable<Awaited<ReturnType<typeof findPasskeyOwner>>>,
+  account: AccountRecord,
+): Promise<boolean> {
   const existing = await loadLogin();
   if (existing && (await signingFor(existing.owner, existing.account).isOwner())) {
     noteDone('This device was already signed in from another tab. Nothing was changed.');
-    return resume();
+    return false;
   }
   await saveLogin(
     {
@@ -160,11 +166,10 @@ async function signInWithPasskey(resume: Resume) {
       publicKey: { x: bytesToHex(match.publicKey.x), y: bytesToHex(match.publicKey.y) },
       signCount: parseAuthenticatorData(found.assertion.authenticatorData).signCount,
     },
-    { account: found.account, chainId, classHash },
+    account,
   );
   noteDone('Signed in with your passkey. No session was ended.');
-  await askToKeepStorage();
-  await resume();
+  return true;
 }
 
 /**
@@ -176,16 +181,19 @@ async function signInWithPasskey(resume: Resume) {
  * 'signed-in', the sentence for the sign-in page, or null when nothing was interrupted.
  */
 export async function resumeInterruptedLogin(): Promise<'signed-in' | string | null> {
+  return withSignInLock(resumeInterruptedLoginHeld, () => RUNNING_ELSEWHERE);
+}
+
+async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null> {
+  if (await loadLogin()) return 'signed-in';
   const [device, account] = await Promise.all([loadPendingDevice(), loadPendingAccount()]);
   if (!device || !account) return null;
-  // Not interrupted: another tab is still working on it.
-  if (await signInRunningElsewhere()) return RUNNING_ELSEWHERE;
   let listed = false;
   try {
     listed = await new KamuiReader(provider, account.account).isOwner(device.publicKey);
   } catch { /* the chain could not be read: the sign-in page says the sign-in was interrupted */ }
   if (listed) {
-    await saveLogin(storedStarkOwner(device), account);
+    await saveLogin(storedStarkOwner(device), account, { consumePending: true });
     noteDone('An earlier sign-in on this device had finished after all: this device is signed in. Every session on your account ended when it was added.');
     await askToKeepStorage();
     return 'signed-in';
@@ -235,7 +243,7 @@ export function showSignIn(resume: Resume, reason = '') {
   };
   const signIn = (via: LoginProvider) => async () => {
     await reading;
-    await startLogin(via, file, resume);
+    await withSignInLock(() => startLogin(via, file, resume));
   };
 
   // One primary action. A first-time user reads one sentence and presses one button; what the
@@ -383,23 +391,20 @@ function signInProgress(): { nodes: Node[]; note: (text: string) => void; stop: 
 
 /**
  * Held by the tab that is finishing a sign-in, from the issuer's answer until the key is stored.
- * Another tab reads it so that it neither calls that sign-in interrupted nor clears what it keeps
- * for a submission cut short (`resumeInterruptedLogin`, `startLogin`).
+ * Other tabs acquire it before starting, resuming, or saving another sign-in.
  */
 const SIGN_IN_LOCK = 'kamui.keychain.sign-in';
 
-/** Whether another tab of this browser is finishing a sign-in right now. False without Web Locks. */
-async function signInRunningElsewhere(): Promise<boolean> {
-  try {
-    if (!navigator.locks) return false;
-    const { held } = await navigator.locks.query();
-    return (held ?? []).some((lock) => lock.name === SIGN_IN_LOCK);
-  } catch {
-    return false;
-  }
+const RUNNING_ELSEWHERE = 'A sign-in is running in another tab of this browser. Let it finish there, then reload this page.';
+
+function signInBusy(): never {
+  throw new Error(RUNNING_ELSEWHERE);
 }
 
-const RUNNING_ELSEWHERE = 'A sign-in is running in another tab of this browser. Let it finish there, then reload this page.';
+async function withSignInLock<T>(work: () => Promise<T>, busy: () => T = signInBusy): Promise<T> {
+  if (!navigator.locks) return work();
+  return navigator.locks.request(SIGN_IN_LOCK, { ifAvailable: true }, (lock) => lock ? work() : busy());
+}
 
 export async function finishLogin() {
   if (navigator.locks) return navigator.locks.request(SIGN_IN_LOCK, () => finishLoginHeld());
@@ -490,7 +495,7 @@ async function finishLoginHeld() {
     progress.stop();
   }
 
-  await saveLogin(storedStarkOwner(device), { ...record, account: login.account });
+  await saveLogin(storedStarkOwner(device), { ...record, account: login.account }, { consumePending: true });
   const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
   noteDone(
     login.existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.',

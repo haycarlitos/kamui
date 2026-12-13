@@ -19,7 +19,7 @@ import {
   type ConnectOptions,
   type KeyValueStore,
 } from '../../sdk/src';
-import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, newWorld, selectorOf, signedBy, type World } from './fakes';
+import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, landPending, newWorld, selectorOf, signedBy, type World } from './fakes';
 
 const APP = 'http://localhost:5199';
 const OTHER_SITE = 'http://localhost:5198';
@@ -611,6 +611,32 @@ test.describe('connection requests', () => {
     expect(second!.signature).toEqual(first!.signature);
     expect(world.sessions.size).toBe(1);
   });
+
+  test('a second press while the first copy is still on its way is told it may have gone through, not refused', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await requestFrom(page, APP);
+    // The relayer took it but the network has not: the nonce is spoken for, not yet used.
+    world.sponsorUncertain = 'pending';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+
+    // The second copy is refused at preflight for the nonce the first one holds: that is no refusal of the first.
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(2);
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('did not confirm that the session was sent, so it may or may not have gone through');
+    await alert.getByText('Details').click();
+    await expect(alert.locator('code')).toContainText('duplicated nonce');
+    await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
+
+    // The first copy lands; the next press finds it and sends nothing.
+    landPending(world);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await answerAt(page, store)).ok).toBe(true);
+    expect(world.sponsorRequests).toHaveLength(2);
+    expect(world.sessions.size).toBe(1);
+  });
 });
 
 test.describe('transaction requests', () => {
@@ -726,12 +752,102 @@ test.describe('transaction requests', () => {
     expect(world.sponsorRequests).toHaveLength(1);
   });
 
+  test('a lost relayer answer survives reload without sending a second transaction', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    world.sponsorUncertain = 'applied';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+    await page.reload();
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('heading', { name: 'Transaction sent' })).toBeVisible();
+    await page.getByRole('link', { name: /^Back to / }).click();
+    expect((await transactionAnswer(page, store)).ok).toBe(false);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('denying after an uncertain answer tells the site the transaction may still go through', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    world.sponsorUncertain = 'dropped';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+    await page.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: denied by the user, but the request may still go through' });
+  });
+
+  test('denying after a lost answer for a transaction that landed tells the site it was sent', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    world.sponsorUncertain = 'applied';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
+    await page.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: denied by the user, but the request had already been sent' });
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('denying in another tab preserves an approval already with the relayer', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP, [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }]);
+    const opened = context.waitForEvent('page');
+    await page.evaluate(() => window.open('/execute', '_blank'));
+    const twin = await opened;
+    await expect(twin.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await twin.route('**/api/sponsor', (route) => route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'REVERTED: Kamui: duplicated nonce' }),
+    }));
+    await twin.getByRole('button', { name: 'Approve' }).click();
+    await expect(twin.getByRole('alert')).toContainText('may or may not have gone through');
+    await twin.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(twin, store)).toEqual({ ok: false, error: 'keychain: denied by the user, but the request may still go through' });
+    await expect.poll(() => world.usedNonces.size).toBe(1);
+    expect(world.sponsorRequests).toHaveLength(1);
+  });
+
+  test('denying after a definite relayer refusal reports a plain denial', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP);
+    world.sponsorError = 'SPONSOR_CAP';
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions');
+    await page.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: denied by the user' });
+  });
+
   test('a denied transaction tells the app and sends nothing', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
     const store = await transactionFrom(page, APP);
     await page.getByRole('button', { name: 'Deny' }).click();
     expect(await transactionAnswer(page, store)).toEqual({ ok: false, error: 'keychain: denied by the user' });
+    expect(world.sponsorRequests).toHaveLength(0);
+  });
+
+  test('denying in another tab prevents a later approval of the same request', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    const store = await transactionFrom(page, APP);
+    const opened = context.waitForEvent('page');
+    await page.evaluate(() => window.open('/execute', '_blank'));
+    const twin = await opened;
+    await expect(twin.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+
+    await twin.getByRole('button', { name: 'Deny' }).click();
+    expect(await transactionAnswer(twin, store)).toEqual({ ok: false, error: 'keychain: denied by the user' });
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.getByRole('alert')).toContainText('already denied');
     expect(world.sponsorRequests).toHaveLength(0);
   });
 
@@ -1370,8 +1486,9 @@ test.describe('sessions', () => {
     // The relayer is slow; the user closes the window while Kamui waits for it. The grant lands all the same.
     world.sponsorDelayMs = 1500;
     await page.getByRole('button', { name: 'Approve' }).click();
-    await expect.poll(() => world.sponsorRequests.length).toBe(0);
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
     await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
     await page.close();
     await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
     expect(world.registry.size).toBe(0);
@@ -1403,10 +1520,10 @@ test.describe('sessions', () => {
     const world = await setup(context);
     await signIn(page);
     await requestFrom(page, APP);
-    // The relayer holds the grant longer than the user waits: it has not landed when the site asks again.
-    world.sponsorDelayMs = 6000;
+    // The relayer accepted the grant, but the chain still has not applied it.
+    world.sponsorUncertain = 'pending';
     await page.getByRole('button', { name: 'Approve' }).click();
-    await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await expect(page.getByRole('alert')).toContainText('may or may not have gone through');
     await page.close();
 
     const again = await context.newPage();
@@ -1416,6 +1533,41 @@ test.describe('sessions', () => {
     await expect(again.getByText(/^Your earlier session approval for this site \(.*\) was sent, but the window was closed before Starknet confirmed it, and it may still go through until /)).toContainText('approving now could do it twice');
     await again.getByRole('button', { name: 'Deny' }).click();
     expect((await answerAt(again, store)).ok).toBe(false);
+  });
+
+  test('a grant interrupted by closing the page appears when the account page opens directly', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP);
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await page.close();
+    await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
+    const accountPage = await context.newPage();
+    await accountPage.goto(KEYCHAIN);
+    await expect(accountPage.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await expect(accountPage.locator('.session .origin')).toHaveText(APP);
+    await expect.poll(() => requestsOf(world, 'put').length).toBe(1);
+  });
+
+  test('an unannounced grant is still listed after 30 days while the session is live', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP, { validUntil: Math.floor(Date.now() / 1000) + 60 * 86400 });
+    world.sponsorDelayMs = 1500;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => world.sponsorRequests.length).toBe(1);
+    await page.close();
+    await expect.poll(() => world.sessions.size, { timeout: 10_000 }).toBe(1);
+
+    const accountPage = await context.newPage();
+    await accountPage.clock.install({ time: new Date(Date.now() + 31 * 86400_000) });
+    await accountPage.goto(KEYCHAIN);
+    await expect(accountPage.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await expect(accountPage.locator('.session .origin')).toHaveText(APP);
+    await expect.poll(() => vaultKeys(accountPage)).toContain('unrecorded-sessions');
   });
 
   test('a site cannot renew a session that was approved for another site', async ({ page, context }) => {

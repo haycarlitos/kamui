@@ -4,7 +4,7 @@ import { installProverFake } from './prover-fake';
 // interception: a chain with one account, the backend's /recover and /sponsor, the session
 // registry, the pepper service, and the Google and Apple sign-in pages. The keychain's own server, page, storage and content
 // security policy are the real ones.
-import type { BrowserContext, Page, Route } from '@playwright/test';
+import type { BrowserContext, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
 import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
@@ -68,7 +68,12 @@ export type World = {
    * The next /sponsor answers 502 WALLET_SUBMISSION_UNCERTAIN: after sending the transaction all
    * the same (`applied`), or without having sent it (`dropped`).
    */
-  sponsorUncertain?: 'applied' | 'dropped';
+  sponsorUncertain?: 'applied' | 'dropped' | 'pending';
+  /**
+   * With `pending`, the transaction the relayer took but the network has not taken yet: its nonce
+   * is spoken for, so another copy is refused at preflight, and `landPending` puts it on chain.
+   */
+  pendingSponsored?: { nonce: string; calls: { to: string; selector: bigint; data: string[] }[] };
   /** Every /sponsor waits this long before doing anything, so a page can be closed meanwhile. */
   sponsorDelayMs?: number;
   /** Apple answers with this error instead of a token. */
@@ -100,9 +105,8 @@ export type World = {
   guardians: ({ kind: string; pubkey: string[]; weight: number } | undefined)[];
   guardianThreshold: number;
   recoveryNonce: number;
-  pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
-  /** When a recovery was last started (`Guardians_last_initiated_at`), read as storage; 0 when never. */
   lastInitiatedAt: number;
+  pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
   /** Every request to /api/recovery/guardian, accepted or not. */
   guardianRecoveryRequests: any[];
   /** A recovery started while this is set is finalizable at once, as if seven days had passed. */
@@ -224,6 +228,11 @@ function envelopeSigned(world: World, messageHash: string, signature: string[]):
   return false;
 }
 
+/** `is_valid_outside_execution_nonce`: true until an outside execution has used the nonce. */
+function nonceAvailable(world: World, nonce: string): string {
+  return world.usedNonces.has(hex(BigInt(nonce))) ? '0x0' : '0x1';
+}
+
 function contractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
   if (!isAccount(contract)) {
     const walletKey = world.walletContracts.get(BigInt(contract));
@@ -295,7 +304,7 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
       return session ? [hex(session.validUntil), hex(session.maxCalls), hex(session.maxFee), hex(session.scope.length)] : ['0x0', '0x0', '0x0', '0x0'];
     }
     case selector('is_valid_outside_execution_nonce'):
-      return [world.usedNonces.has(hex(BigInt(calldata[0]!))) ? '0x0' : '0x1'];
+      return [nonceAvailable(world, calldata[0]!)];
     case selector('is_session_call_allowed'): {
       const session = world.sessions.get(hex(BigInt(calldata[0]!)));
       const allowed = session?.scope.some((entry) => entry.to === BigInt(calldata[1]!) && entry.selector === BigInt(calldata[2]!));
@@ -379,6 +388,15 @@ function outsideSignature(calldata: string[]): string[] {
   let at = 5;
   for (let i = 0; i < Number(BigInt(calldata[4]!)); i++) at += 3 + Number(BigInt(calldata[at + 2]!));
   return calldata.slice(at + 1, at + 1 + Number(BigInt(calldata[at]!)));
+}
+
+/** The network takes the transaction the relayer left pending (`sponsorUncertain: 'pending'`). */
+export function landPending(world: World) {
+  const pending = world.pendingSponsored;
+  if (!pending) throw new Error('nothing pending');
+  world.pendingSponsored = undefined;
+  applySponsored(world, pending.calls);
+  world.usedNonces.add(pending.nonce);
 }
 
 function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
@@ -553,8 +571,7 @@ export async function installFakes(context: BrowserContext, world: World) {
 
   await context.route(new RegExp(`^${KEYCHAIN}/api/(wallet/)?sponsor$`), async (route) => {
     const request = route.request().postDataJSON();
-    if (world.sponsorDelayMs) await new Promise((resolve) => setTimeout(resolve, world.sponsorDelayMs));
-    // The page that asked may have been closed during the delay: the chain moves on all the same.
+    // The page that asked may close after the request reaches the relayer.
     const reply = (body: unknown, status = 200) => json(route, body, status).catch(() => {});
     if (world.sponsorError) {
       const error = world.sponsorError;
@@ -566,7 +583,13 @@ export async function installFakes(context: BrowserContext, world: World) {
     const nonce = hex(BigInt(request.calldata[1]));
     const calls = outsideCalls(request.calldata);
     world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, nonce, calls, signature: outsideSignature(request.calldata) });
+    if (world.sponsorDelayMs) await new Promise((resolve) => setTimeout(resolve, world.sponsorDelayMs));
     if (uncertain === 'dropped') return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
+    if (uncertain === 'pending') {
+      world.pendingSponsored = { nonce, calls };
+      return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
+    }
+    if (world.pendingSponsored?.nonce === nonce) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
     // The account takes a nonce once; the relayer's preflight sees the second use revert, as the chain would.
     if (world.usedNonces.has(nonce)) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
     applySponsored(world, calls);
@@ -674,10 +697,3 @@ export async function installApp(context: BrowserContext, origin: string) {
 }
 
 export const selectorOf = selector;
-
-
-/** Opens "More ways to sign in" on the sign-in page, where guardian recovery and the recovery file live. Idempotent. */
-export async function moreWaysToSignIn(page: Page): Promise<void> {
-  const details = page.locator('details.more');
-  if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open))) await details.locator('summary').click();
-}

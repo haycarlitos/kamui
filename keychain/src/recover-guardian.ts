@@ -25,7 +25,7 @@ import { hash, num, type TypedData } from 'starknet';
 import { config, provider, signInServices } from './context';
 import { storedStarkOwner } from './owner';
 import { ask, button, code, el, errorNode, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
-import { askToKeepStorage, clearPendingGuardianRecovery, loadPendingGuardianRecovery, saveLogin, savePendingGuardianRecovery } from './vault';
+import { askToKeepStorage, clearPendingGuardianRecovery, loadPendingGuardianRecovery, observePendingGuardianRecovery, saveLogin, savePendingGuardianRecovery } from './vault';
 import { matchesRecovery, recoveryStatus, type PendingGuardianRecoveryRecord, type RecoveryStatus } from './guardian-recovery-state';
 import { relative } from './time';
 import { ethereumProvider, inWords, starknetWallets } from './wallets';
@@ -197,7 +197,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
             throw error;
           }
           status('');
-          await showRecoveryStatus(saved, resume, true);
+          await showRecoveryStatus(saved, resume);
         }, true),
       );
       return false;
@@ -217,15 +217,15 @@ async function clearExpired(account: string): Promise<void> {
 
 // A later nonce or timestamp paired with an earlier empty pending slot can
 // incorrectly offer to discard the key for an initiation that just landed.
-async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiReader, rememberObservation: boolean): Promise<RecoveryStatus> {
+async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiReader): Promise<RecoveryStatus> {
   const block = await provider.getBlock('latest');
   if (!('block_hash' in block) || !block.block_hash) throw new Error('Cannot check the recovery at an accepted block. Try again.');
   const [pending, alreadyOwner] = await Promise.all([
     reader.pendingGuardianRecovery(block.block_hash),
     reader.isOwner(record.device.publicKey, block.block_hash),
   ]);
-  if (rememberObservation && matchesRecovery(record, pending)) {
-    await savePendingGuardianRecovery({ ...record, phase: 'observed', readyAt: pending.readyAt });
+  if (matchesRecovery(record, pending)) {
+    await observePendingGuardianRecovery(record.device, pending.readyAt);
   }
   const now = Math.floor(Date.now() / 1000);
   const initial = recoveryStatus(record, pending, alreadyOwner, now);
@@ -245,13 +245,16 @@ async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiRe
 }
 
 /** Where a recovery this device started stands, and the button that completes it. */
-async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume: Resume, rememberObservation = false): Promise<void> {
+async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume: Resume): Promise<void> {
   const reader = new KamuiReader(provider, record.account);
   const nodes: Node[] = [el('h2', 'Recovery in progress'), el('p', `Account ${short(record.account)}, new key for this device ${short(record.device.publicKey)}.`, 'note')];
-  const check = button('Check again', () => showRecoveryStatus(record, resume));
+  const check = button('Check again', async () => {
+    const current = await loadPendingGuardianRecovery();
+    return current ? showRecoveryStatus(current, resume) : resume();
+  });
   let state: RecoveryStatus;
   try {
-    state = await readStatus(record, reader, rememberObservation);
+    state = await readStatus(record, reader);
   } catch (error) {
     // Starknet could not be read. What this device knows on its own still stands: the key is
     // kept, and the waiting time it saw when the recovery started is shown from here.
