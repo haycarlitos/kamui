@@ -24,11 +24,15 @@ export type AccountRecord = {
   account: string;
   chainId: string;
   classHash: string;
+  /** Identifies this local login even when the same account signs in again. */
+  loginId?: string;
   /** The pepper and the recovery file come from a login. A device signed in with a passkey has neither. */
   pepper?: string;
   keyVersion?: number;
   /** Built at login, when the token's claims were at hand. Holds no user id. */
   pepperFile?: PepperFile;
+  /** Unix seconds when the user confirmed keeping a copy outside the browser. */
+  recoveryFileConfirmedAt?: number;
   /**
    * When this device got in through a guardian recovery, if it did. The account page then points
    * at the owners from before, which the recovery left listed, until they are removed or the
@@ -152,6 +156,13 @@ function replaceSealed(key: string, previous: Sealed, replacement: Sealed): Prom
   return compareAndWrite<Sealed>(key, (current) => previous.iv.every((byte, index) => byte === current?.iv[index]), replacement);
 }
 
+async function unsealAccount(sealed: Sealed): Promise<AccountRecord | null> {
+  const account = await unseal<AccountRecord>(sealed);
+  // Give existing logins a stable identity from their seal until the first account update stores it.
+  if (account) account.loginId ??= sealed.iv.join('.');
+  return account;
+}
+
 export async function savePendingGuardianRecovery(record: PendingGuardianRecoveryRecord): Promise<void> {
   await put('pending-guardian-recovery', await seal(storedRecovery(record)));
 }
@@ -211,7 +222,7 @@ export async function saveLogin(owner: StoredOwner, account: AccountRecord, { co
     await put('owner', await seal(owner));
     await remove('device');
   }
-  await put('account', await seal(account));
+  await put('account', await seal({ ...account, loginId: crypto.randomUUID() }));
   // Only the OAuth sign-in that keeps the pending key as its owner can consume it.
   if (consumePending) {
     await remove('pending-device');
@@ -222,13 +233,27 @@ export async function saveLogin(owner: StoredOwner, account: AccountRecord, { co
 export async function dismissRecoveryNotice(record: AccountRecord): Promise<boolean> {
   const sealed = await get<Sealed>('account');
   if (!sealed) return false;
-  const current = await unseal<AccountRecord>(sealed);
-  if (!current || current.account !== record.account || current.chainId !== record.chainId || current.recoveredAt !== record.recoveredAt) return false;
+  const current = await unsealAccount(sealed);
+  if (!current || current.loginId !== record.loginId || current.recoveredAt !== record.recoveredAt) return false;
   return replaceSealed('account', sealed, await seal({ ...current, recoveredAt: undefined }));
 }
 
+/** Saves the user's confirmation only while the login that showed the file is still current. */
+export async function confirmRecoveryFileSaved(account: AccountRecord): Promise<boolean> {
+  const sealed = await get<Sealed>('account');
+  if (!sealed) return false;
+  const current = await unsealAccount(sealed);
+  if (!current?.pepperFile || current.loginId !== account.loginId) return false;
+  const confirmedAt = current.recoveryFileConfirmedAt ?? Math.floor(Date.now() / 1000);
+  const stored = await replaceSealed('account', sealed, await seal({ ...current, recoveryFileConfirmedAt: confirmedAt }));
+  if (stored) account.recoveryFileConfirmedAt = confirmedAt;
+  return stored;
+}
+
 export async function loadLogin(): Promise<{ owner: StoredOwner; account: AccountRecord } | null> {
-  const account = await unseal<AccountRecord>(await get<Sealed>('account'));
+  const sealed = await get<Sealed>('account');
+  if (!sealed) return null;
+  const account = await unsealAccount(sealed);
   if (!account) return null;
   const device = await unseal<KeyPair>(await get<Sealed>('device'));
   if (device) return { owner: { kind: 'STARK', ...device }, account };

@@ -14,12 +14,12 @@ import type { Call } from 'starknet';
 import { accountActions, guardianCandidates, readAccount, refuseGuardian, type HomeAccount } from './home-controller';
 import { addPasskey } from './passkey-registration';
 import { ownerSubmission } from './owner-submission';
-import { dismissRecoveryNotice, forget, loadGuardianCandidates, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
+import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
 import { config, presets, provider, signInServices } from './context';
 import { scopeNodes } from './presets';
 import { isSameOwner, type Signing } from './owner';
 import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcceptance, starknetWallets } from './wallets';
-import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight } from './guardians';
+import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight, type GuardianState } from './guardians';
 import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { addressCode, ask, button, copyable, el, noteDone, sameFelt, show, status, table, takeDone } from './ui';
@@ -150,18 +150,15 @@ async function walletsSection(page: HomeAccount, resume: Resume): Promise<Node[]
 }
 
 /** The "Guardians" part of the account page. */
-async function guardiansSection(page: HomeAccount, resume: Resume): Promise<Node[]> {
+async function guardiansSection(page: HomeAccount, resume: Resume, proposed: GuardianCandidate[], state: GuardianState): Promise<Node[]> {
   const { signing, record, reader, owners, actions, ethereumSupport } = page;
-  const nodes: Node[] = [el('h2', 'Guardians')];
+  const guardiansHeading = el('h2', 'Guardians');
+  guardiansHeading.id = 'guardians';
+  const nodes: Node[] = [guardiansHeading];
   // The Starknet wallet extensions, found without asking them anything: drawing this page must
   // never open a wallet's unlock or connection prompt (that would hold the whole page until it is
   // answered). A wallet is asked for its account only when the user chooses to add it.
   const wallets = await starknetWallets();
-  // Guardians proposed from here, kept with the key they were proposed with so their proposal is
-  // still found, and can be finished, after a reload, and so a wallet that is already a guardian
-  // is not offered again; dropped once neither pending nor a guardian.
-  const proposed = await loadGuardianCandidates();
-  const state = await readGuardians(reader, record.account, proposed);
   const candidates = await guardianCandidates(state, owners, proposed, saveGuardianCandidates);
   const propose = async (c: GuardianCandidate) => {
     await candidates.remember(c, () => status('Proposing the guardian…'));
@@ -253,11 +250,98 @@ function ownerLabel(owner: OwnerRecord, signing: Signing): string {
   return sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256) ? 'this passkey' : 'this device';
 }
 
+/**
+ * "Protect this account": the three things a new account is missing, each with where to do it
+ * on this page, and how many are done. A row that cannot apply here (the recovery file on a
+ * device that signed in with a passkey) is left out of the count rather than shown undone.
+ */
+function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: GuardianState, canAddPasskey: boolean): { nodes: Node[]; refresh: () => void } {
+  const heading = el('h2', 'Protect this account');
+  const progress = el('p', '', 'note');
+  const list = el('ul', '', 'checklist');
+  const row = (done: boolean, text: string, link?: { label: string; href: string }) => {
+    const item = el('li', '', done ? 'checked' : 'todo');
+    if (done) item.append(el('span', 'Done: ', 'visually-hidden'));
+    item.append(text);
+    if (!done && link) {
+      const a = el('a', link.label);
+      a.href = link.href;
+      item.append(' ', a);
+    }
+    return item;
+  };
+  const refresh = () => {
+    const hasPasskey = owners.some((owner) => sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256));
+    const rows = [
+      hasPasskey
+        ? row(true, 'A passkey is an owner of this account. It signs you in on another device, and a lost browser key does not lock you out.')
+        : row(false, 'Add a passkey, so a cleared or lost browser does not lock you out.', canAddPasskey ? { label: 'Add a passkey', href: '#add-passkey' } : undefined),
+      guardians.guardians.length
+        ? row(true, `${plural(guardians.guardians.length, 'guardian')} can recover this account if you lose every owner.`)
+        : row(false, 'Name a guardian: a wallet, or someone you trust, that can get you back in if you lose every owner.', { label: 'Add a guardian', href: '#guardians' }),
+      ...(record.pepperFile
+        ? [record.recoveryFileConfirmedAt
+          ? row(true, `Recovery file marked as saved on ${localTime(record.recoveryFileConfirmedAt)}.`)
+          : row(false, 'Download the recovery file and keep it outside the browser.', { label: 'Download recovery file', href: '#recovery-file-section' })]
+        : []),
+    ];
+    const done = rows.filter((item) => item.classList.contains('checked')).length;
+    progress.textContent = done === rows.length ? 'All done.' : `${done} of ${rows.length} done.`;
+    list.replaceChildren(...rows);
+  };
+  refresh();
+  return { nodes: [heading, progress, list], refresh };
+}
+
+function recoveryFileSection(record: AccountRecord, refreshChecklist: () => void): Node[] {
+  const heading = el('h2', 'Recovery file');
+  heading.id = 'recovery-file-section';
+  const pepperFile = record.pepperFile;
+  if (!pepperFile) {
+    return [heading, el('p', `You signed in with a passkey, so this device holds no recovery file. The file is made at a ${signInServices()} sign-in; download it from a device that signed in that way.`, 'note')];
+  }
+
+  const nodes: Node[] = [
+    heading,
+    el('p', 'Keep this file outside the browser. Browser storage can be cleared, including by Safari after inactivity. Losing this device’s key requires another sign-in, which ends every session; a lost key may remain in the device list until you remove it.', 'warn'),
+    el('p', 'Keep a copy. Together with your sign-in, it lets you reach your account even if Kamui\'s own account lookup is ever lost: choose the file on the sign-in page. Anyone who has the file can see which account is yours, but cannot use it.', 'note'),
+    button('Download recovery file', () => {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([serializePepperFile(pepperFile)], { type: 'application/json' }));
+      link.download = 'kamui-recovery.json';
+      link.click();
+      return false;
+    }),
+  ];
+  if (!record.recoveryFileConfirmedAt) {
+    const confirmFile = button('I saved a copy outside the browser', async (): Promise<false> => {
+      if (await confirmRecoveryFileSaved(record)) {
+        refreshChecklist();
+        confirmFile.remove();
+        status('Recovery file marked as saved.');
+      } else {
+        status('The account changed in another tab. Reload this page before marking the recovery file as saved.');
+      }
+      return false;
+    });
+    nodes.push(confirmFile);
+  }
+  return nodes;
+}
+
 export async function showHome(signing: Signing, record: AccountRecord, resume: Resume) {
   // The page before this one stays visible while the account is read; the status line says so.
   status('Reading your account…');
   const reader = new KamuiReader(provider, record.account);
-  const account = await readAccount(reader, Boolean(ethereumProvider()));
+  // Guardians proposed from here, kept with the key they were proposed with so their proposal is
+  // still found, and can be finished, after a reload, and so a wallet that is already a guardian
+  // is not offered again; dropped once neither pending nor a guardian. Read once, here, for both
+  // the checklist and the guardians section.
+  const proposed = await loadGuardianCandidates();
+  const [account, guardianState] = await Promise.all([
+    readAccount(reader, Boolean(ethereumProvider())),
+    readGuardians(reader, record.account, proposed),
+  ]);
   const { owners } = account;
   const actions = accountActions(
     record.account, reader,
@@ -308,11 +392,13 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
 
   // What the action before this draw achieved, if there was one.
   const done = takeDone();
+  const protect = checklist(record, owners, guardianState, canAddPasskey && owners.length < MAX_OWNERS);
   const nodes: Node[] = [
     ...(done ? [done] : []),
     ...recovered,
     el('h2', 'Your account'),
     table([], [['Address', copyable(record.account)]]),
+    ...protect.nodes,
     el('h2', `Owners (${owners.length} of ${MAX_OWNERS})`),
     table(['', 'Key', ''], ownerRows),
     el('p', 'Each device you sign in on has its own key. A passkey or a wallet you add is an owner too. Removing any owner ends every session on your account.', 'note'),
@@ -326,11 +412,11 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
       nodes.push(
         el('h2', 'Protect this account with a passkey'),
         el('p', `This device signs with a key kept in this browser. Clearing site data loses it, and ${RETURN_WITHOUT_KEY}. A passkey lives on this device, a security key, your phone or in your password manager, often syncs with your other devices, and signs you in there without the wait. Replacing the key ends every session on your account.`, 'note'),
-        button('Replace this device\'s key with a passkey', async () => {
+        Object.assign(button('Replace this device\'s key with a passkey', async () => {
           if (!(await ask('Replace this device\'s key with a passkey? The key in this browser stops being an owner, and every session on your account will end.', 'Yes, use a passkey'))) return false;
           await register(device.publicKey);
           await resume(); // This device now signs as the passkey; main.ts reads the vault again.
-        }, true),
+        }, true), { id: 'add-passkey' }),
         button('Add a passkey and keep this device\'s key', async () => {
           if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
           await register();
@@ -340,35 +426,18 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     } else {
       nodes.push(
         el('p', 'A passkey lives on this device, a security key, your phone or in your password manager, and signs you in on another device at once. Adding one ends every session on your account.', 'note'),
-        button('Add a passkey', async () => {
+        Object.assign(button('Add a passkey', async () => {
           if (!(await ask('Add a passkey to your account? Every session on your account will end.', 'Yes, add a passkey'))) return false;
           await register();
           await showHome(signing, record, resume);
-        }),
+        }), { id: 'add-passkey' }),
       );
     }
   }
   nodes.push(...(await walletsSection(page, resume)));
-  nodes.push(...(await guardiansSection(page, resume)));
+  nodes.push(...(await guardiansSection(page, resume, proposed, guardianState)));
   nodes.push(...(await sessionsSection(page, resume)));
-
-  nodes.push(el('h2', 'Recovery file'));
-  if (record.pepperFile) {
-    const pepperFile = record.pepperFile;
-    nodes.push(
-      el('p', 'Keep this file outside the browser. Browser storage can be cleared, including by Safari after inactivity. Losing this device’s key requires another sign-in, which ends every session; a lost key may remain in the device list until you remove it.', 'warn'),
-      el('p', 'Keep a copy. Together with your sign-in, it lets you reach your account even if Kamui\'s own account lookup is ever lost: choose the file on the sign-in page. Anyone who has the file can see which account is yours, but cannot use it.', 'note'),
-      button('Download recovery file', () => {
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(new Blob([serializePepperFile(pepperFile)], { type: 'application/json' }));
-        link.download = 'kamui-recovery.json';
-        link.click();
-        return false;
-      }),
-    );
-  } else {
-    nodes.push(el('p', `You signed in with a passkey, so this device holds no recovery file. The file is made at a ${signInServices()} sign-in; download it from a device that signed in that way.`, 'note'));
-  }
+  nodes.push(...recoveryFileSection(record, protect.refresh));
 
   const passkeyHere = signing.owner.kind === 'WEBAUTHN_P256';
   // Without browser proving (mainnet today) Google and Apple sign-in are not offered, so a lost
