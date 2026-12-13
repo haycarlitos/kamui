@@ -28,7 +28,7 @@ import { config, presets, provider } from './context';
 import { scopeNodes } from './presets';
 import { answer, refusalLink } from './request';
 import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSession } from './sessions';
-import { reconcileSubmissions, sendOnce, type RequestIdentity } from './submissions';
+import { denialFor, reconcileSubmissions, sendOnce, type RequestIdentity } from './submissions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { localTime, localTimeWithZone, plural, relative } from './time';
 import { addressCode, button, code, el, networkName, sameFelt, short, show, status, table } from './ui';
@@ -199,7 +199,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     // With a preset, the site learns what the session covers: it did not choose it.
     answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash, ...(reviewed ? { calls: session.calls } : {}) });
   }, true);
-  nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
+  nodes.push(approve, button('Deny', async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) })));
   show(...nodes);
 }
 
@@ -270,7 +270,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     }
     answer(request, { ok: true, transactionHash });
   }, true);
-  nodes.push(approve, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
+  nodes.push(approve, button('Deny', async () => answer(request, { ok: false, error: await denialFor(record, request, reader) })));
   show(...nodes);
 }
 

@@ -1,5 +1,7 @@
-// Durable owner approvals. A request can only change its outside nonce after an accepted
-// block shows that the old nonce is unused and its execution window is closed.
+// Durable owner approvals, kept in this device's vault (IndexedDB, sealed). A request can only
+// change its outside nonce after an accepted block shows that the old nonce is unused and its
+// execution window is closed. An answered record is kept a day, so a replayed request id is not
+// sent twice, then dropped; one that landed for a site that never came back is dropped after 30.
 import type { Call } from 'starknet';
 import { type KamuiReader, type RegistrySession, sponsor } from '../../sdk/src';
 import { provider } from './context';
@@ -9,6 +11,15 @@ import { guardLeaving, status } from './ui';
 import { type AccountRecord, queueSession, readSubmission, submissionKeys, writeSubmission } from './vault';
 
 const WINDOW_SECONDS = 600;
+/** How long an answered submission is kept, so a replay of the same request id is not sent again. */
+const KEEP_ANSWERED_SECONDS = 24 * 60 * 60;
+/** How long a landed submission waits for its site to come back before it is dropped unannounced. */
+const KEEP_UNANNOUNCED_SECONDS = 30 * 24 * 60 * 60;
+
+/** What the site is told when the user denies a request that had already gone out. */
+export const DENIED_AFTER_SENT = 'denied by the user, but the request had already been sent';
+/** What the site is told when the user denies a request that may still go through. */
+export const DENIED_MAY_LAND = 'denied by the user, but the request may still go through';
 
 export type RequestIdentity = { kind: 'connect' | 'execute' | 'signMessage'; id: string; redirectUri: string };
 type Submission = {
@@ -20,6 +31,10 @@ type Submission = {
   executeBefore: number;
   call?: Call;
   hashes: string[];
+  /** The signed call may be with the relayer or the network: it was handed over and not refused. */
+  handedOver?: boolean;
+  /** A landed session was put in this device's upload queue; it is not queued a second time. */
+  queued?: boolean;
   settlement?: { transaction: string | null; reported: boolean };
 };
 type Entry = { revision: string; value: Submission };
@@ -127,11 +142,20 @@ export async function sendOnce(
   try {
     const call = attempt.call;
     if (!call) throw new Error('The saved approval is missing its signed transaction.');
+    // An earlier press may have put this same call on its way. Then a refusal of this press
+    // (the relayer's preflight seeing the nonce taken, or the network reverting this copy for
+    // the same reason) says nothing about the first: it may still land.
+    const wasOut = attempt.handedOver === true;
+    const setHandedOver = (value: boolean) => update(key, attempt.nonce, (current) => current.handedOver === value || current.settlement ? current : { ...current, handedOver: value });
+    const uncertain = (error: unknown) => mayHaveBeenSent(error) || (wasOut && /REVERTED/.test(error instanceof Error ? error.message : String(error)));
+    if (!wasOut) await setHandedOver(true);
     let transaction: string;
     try {
       transaction = await sponsor(url, call);
     } catch (error) {
-      if (mayHaveBeenSent(error)) throw new Error(`Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`, { cause: error });
+      if (uncertain(error)) throw new Error(`Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`, { cause: error });
+      // Refused before sending: nothing of this press is out, and only an earlier one can be.
+      if (!wasOut) await setHandedOver(false).catch(() => {});
       throw error;
     }
     await update(key, attempt.nonce, (current) => current.settlement?.transaction || current.hashes.includes(transaction)
@@ -142,13 +166,40 @@ export async function sendOnce(
       const receipt = await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
       if (!succeeded(receipt)) throw new Error('The receipt does not yet show a successful accepted transaction.');
     } catch (error) {
-      if (mayHaveBeenSent(error)) throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, { cause: error });
+      if (uncertain(error)) throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, { cause: error });
+      // The network ran this copy and reverted it: final, and the nonce is still unused.
+      if (!wasOut) await setHandedOver(false).catch(() => {});
       throw error;
     }
     await update(key, attempt.nonce, (current) => settled(current, transaction));
     return { transaction, markAnswered };
   } finally {
     unguard();
+  }
+}
+
+/**
+ * What the site is told when the user presses Deny. Before anything went out it is the usual
+ * 'denied by the user', and the saved call is dropped. After an uncertain answer the signed call
+ * can still land inside its window, so the site is not told a plain no: the account is asked
+ * whether it already took the call. The record stays, so the site's next request names a grant
+ * that landed and the account page lists it.
+ */
+export async function denialFor(record: AccountRecord, request: RequestIdentity, reader: KamuiReader): Promise<string> {
+  const key = submissionKey(record, request);
+  try {
+    const current = await readSubmission<Submission>(key);
+    if (!current) return 'denied by the user';
+    const value = current.value;
+    if (value.settlement) return DENIED_AFTER_SENT;
+    if (!value.handedOver) {
+      await writeSubmission(key, current.revision, null);
+      return 'denied by the user';
+    }
+    const block = await acceptedBlock();
+    return (await reader.isOutsideNonceAvailable(value.nonce, block.block_hash)) ? DENIED_MAY_LAND : DENIED_AFTER_SENT;
+  } catch {
+    return DENIED_MAY_LAND;
   }
 }
 
@@ -163,8 +214,14 @@ export async function reconcileSubmissions(record: AccountRecord, reader: KamuiR
     const notices = await Promise.all(keys.filter((key) => key !== activeKey).map(async (key): Promise<Notice | null> => {
       try {
         const current: Entry | null = await readSubmission<Submission>(key);
-        if (!current || current.value.settlement?.reported) return null;
+        if (!current) return null;
         const value = current.value;
+        // Answered, or landed long ago for a site that never came back: nothing left to say.
+        const age = Math.floor(Date.now() / 1000) - value.at;
+        if (value.settlement?.reported || (value.settlement && age > KEEP_UNANNOUNCED_SECONDS)) {
+          if (age > (value.settlement.reported ? KEEP_ANSWERED_SECONDS : KEEP_UNANNOUNCED_SECONDS)) await writeSubmission(key, current.revision, null);
+          return null;
+        }
         let next = value;
         if (!value.settlement) {
           const snapshot = await (block ??= acceptedBlock());
@@ -180,7 +237,12 @@ export async function reconcileSubmissions(record: AccountRecord, reader: KamuiR
           const live = await reader.session(value.session.publicKey);
           if (live.exists && live.validUntil >= Math.floor(Date.now() / 1000)) {
             liveUntil = live.validUntil;
-            if (live.validUntil === value.session.validUntil) await queueSession(value.session, true);
+            // Queued once: after the registry has it, the queue forgets it, and queueing it again
+            // would send it again on every visit until the site comes back.
+            if (!value.queued && live.validUntil === value.session.validUntil) {
+              await queueSession(value.session, true);
+              next = { ...next, queued: true };
+            }
           }
         }
 

@@ -68,7 +68,12 @@ export type World = {
    * The next /sponsor answers 502 WALLET_SUBMISSION_UNCERTAIN: after sending the transaction all
    * the same (`applied`), or without having sent it (`dropped`).
    */
-  sponsorUncertain?: 'applied' | 'dropped';
+  sponsorUncertain?: 'applied' | 'dropped' | 'pending';
+  /**
+   * With `pending`, the transaction the relayer took but the network has not taken yet: its nonce
+   * is spoken for, so another copy is refused at preflight, and `landPending` puts it on chain.
+   */
+  pendingSponsored?: { nonce: string; calls: { to: string; selector: bigint; data: string[] }[] };
   /** Every /sponsor waits this long before doing anything, so a page can be closed meanwhile. */
   sponsorDelayMs?: number;
   /** Apple answers with this error instead of a token. */
@@ -377,6 +382,15 @@ function outsideSignature(calldata: string[]): string[] {
   return calldata.slice(at + 1, at + 1 + Number(BigInt(calldata[at]!)));
 }
 
+/** The network takes the transaction the relayer left pending (`sponsorUncertain: 'pending'`). */
+export function landPending(world: World) {
+  const pending = world.pendingSponsored;
+  if (!pending) throw new Error('nothing pending');
+  world.pendingSponsored = undefined;
+  applySponsored(world, pending.calls);
+  world.usedNonces.add(pending.nonce);
+}
+
 function applySponsored(world: World, calls: ReturnType<typeof outsideCalls>) {
   for (const call of calls) {
     if (call.selector === selector('add_or_update_scoped_session_key')) {
@@ -563,6 +577,11 @@ export async function installFakes(context: BrowserContext, world: World) {
     world.sponsorRequests.push({ endpoint: new URL(route.request().url()).pathname, account: request.account, nonce, calls, signature: outsideSignature(request.calldata) });
     if (world.sponsorDelayMs) await new Promise((resolve) => setTimeout(resolve, world.sponsorDelayMs));
     if (uncertain === 'dropped') return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
+    if (uncertain === 'pending') {
+      world.pendingSponsored = { nonce, calls };
+      return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
+    }
+    if (world.pendingSponsored?.nonce === nonce) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
     // The account takes a nonce once; the relayer's preflight sees the second use revert, as the chain would.
     if (world.usedNonces.has(nonce)) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
     applySponsored(world, calls);
