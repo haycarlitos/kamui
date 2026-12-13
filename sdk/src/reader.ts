@@ -262,8 +262,8 @@ export class KamuiReader {
   }
 
   /** Whether a SNIP-9 nonce is still unused. */
-  async isOutsideNonceAvailable(nonce: BigNumberish): Promise<boolean> {
-    return BigInt(await this.felt('is_valid_outside_execution_nonce', [toHex(nonce)])) === 1n;
+  async isOutsideNonceAvailable(nonce: BigNumberish, blockHash?: string): Promise<boolean> {
+    return BigInt(await this.felt('is_valid_outside_execution_nonce', [toHex(nonce)], blockHash)) === 1n;
   }
 
   async supportsInterface(interfaceId: string): Promise<boolean> {

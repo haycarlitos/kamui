@@ -37,21 +37,43 @@ Each component's README covers how to run and test it.
 | Scarb | 2.20.1 | [contracts/.tool-versions](contracts/.tool-versions) |
 | Starknet Foundry | 0.64.0 | [contracts/.tool-versions](contracts/.tool-versions) |
 
-Run the contract checks from `contracts/`:
+## Local checks
+
+From the repository root, run the workspace type checks and Bun tests with
+
+```sh
+bun install --frozen-lockfile
+bun run verify
+```
+
+Run either step separately with `bun run typecheck` or `bun run test:unit`. Type checking covers each workspace that defines a typecheck script. Tests cover the SDK, backend, pepper service, registry administrator, demo app and keychain. The SDK runs devnet tests when a devnet is reachable. Set `KAMUI_TEST_POSTGRES_URL` only for a [disposable local database](services/backend/POSTGRESQL.md).
+
+Run the [keychain browser tests](keychain/README.md) separately. Run the contract checks from `contracts/`:
 
 ```sh
 scarb fmt --check
 snforge test
 ```
 
+### TypeScript formatting and complexity
+
+Run `bun run quality` before opening a PR. It checks changed `.ts` and `.tsx` files, including untracked files, against the merge base with `origin/main`. Pass a different base with `bun run quality <ref>`. This Git-based check is separate from `bun run verify`.
+
+- New and renamed files must pass Biome formatting. Once a file is formatted on the base branch, later changes must keep it formatted. Adopt legacy files individually with `bun run format path/to/file.ts`, ideally in a formatting-only PR.
+- Functions have a cognitive complexity limit of 20. Existing functions above 20 may retain or reduce their score. The check compares scores by file and function name, grouping duplicate names and anonymous callbacks by descending score. Renaming a function or moving it to another file starts it at the standard limit.
+
+The root manifest pins Biome. Run `bun test scripts/quality.test.ts` when upgrading it because the comparison reads Biome’s JSON diagnostics.
+
 ## CI
 
 | Workflow | Runs on | What it checks |
 |---|---|---|
-| [contracts](.github/workflows/contracts.yml) | PRs touching `contracts/` | `scarb fmt --check` |
-| [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching `keychain/` or `sdk/` | Type checks and Chromium browser tests |
-| [sdk-package](.github/workflows/sdk-package.yml) | PRs touching `sdk/` | Builds the SDK package and uses the packed tarball from a scratch project (plain Node, Bun, type declarations). Publishes to npm only on a manual run |
-| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, pushes `keychain`, `backend` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
+| [quality](.github/workflows/quality.yml) | PRs touching TypeScript, Biome, the root manifest or lockfile | Checks formatting and cognitive complexity against the PR base |
+| [unit-tests](.github/workflows/unit-tests.yml) | PRs touching the SDK, services, shared package, registry admin, contracts, presets or workspace manifests, plus pushes to `main` | Type checks and tests for the SDK, backend (including PostgreSQL), pepper service and registry administrator |
+| [contracts](.github/workflows/contracts.yml) | PRs touching `contracts/` | `scarb fmt --check`, `scarb build` and `snforge test` |
+| [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching the keychain, SDK, shared package or workspace manifests | Type checks, unit tests and Chromium browser tests |
+| [sdk-package](.github/workflows/sdk-package.yml) | PRs touching the SDK, presets, shared package or workspace manifests, plus `sdk-v*` tags | Type-checks, tests and builds the SDK, checks the packed tarball in a scratch project and publishes to npm on approved release tags |
+| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, pushes `keychain`, `backend`, `rotator` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
 | [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, builds the site, and deploys it to GitHub Pages from `main` |
 
 ## Licence

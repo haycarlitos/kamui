@@ -12,6 +12,7 @@
 // is at the issuer, and sessions the registry has not recorded yet.
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
 import type { StoredOwner } from './owner';
+import { noteAlso } from './ui';
 import { restoreRecovery, storedRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
 
 const DATABASE = 'kamui-keychain';
@@ -30,6 +31,12 @@ export type AccountRecord = {
   pepperFile?: PepperFile;
   /** Unix seconds of the last "Download recovery file" on this device, for the account page's checklist. */
   recoveryFileSavedAt?: number;
+  /**
+   * When this device got in through a guardian recovery, if it did. The account page then points
+   * at the owners from before, which the recovery left listed, until they are removed or the
+   * note is dismissed.
+   */
+  recoveredAt?: number;
 };
 
 /**
@@ -39,12 +46,25 @@ export type AccountRecord = {
  */
 export type KnownPasskey = { account?: string; credentialId: string; publicKey: { x: string; y: string } };
 
+/** What the browser said when its storage refused, behind a prefix explain.ts turns into a sentence. */
+const storageError = (error: unknown) => {
+  const named = error as { name?: unknown; message?: unknown } | null;
+  return new Error(`storage: ${typeof named?.name === 'string' ? named.name : 'Error'}: ${typeof named?.message === 'string' ? named.message : String(error)}`);
+};
+
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
+    // Storage switched off, or a webview without IndexedDB: nothing can be kept here.
+    if (typeof indexedDB === 'undefined') return reject(new Error('storage: indexedDB is unavailable'));
+    let request: IDBOpenDBRequest;
+    try {
+      request = indexedDB.open(DATABASE, 1);
+    } catch (error) {
+      return reject(storageError(error));
+    }
     request.onupgradeneeded = () => request.result.createObjectStore(STORE);
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(storageError(request.error));
   });
 }
 
@@ -64,6 +84,49 @@ async function run<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
 const get = <T>(key: string) => run<T | undefined>('readonly', (store) => store.get(key));
 const put = (key: string, value: unknown) => run('readwrite', (store) => store.put(value, key));
 const remove = (key: string) => run('readwrite', (store) => store.delete(key));
+
+type SubmissionEntry = { revision: string; sealed: Sealed };
+
+export async function readSubmission<T>(key: string): Promise<{ revision: string; value: T } | null> {
+  const entry = await get<SubmissionEntry>(key);
+  if (!entry) return null;
+  const value = await unseal<T>(entry.sealed);
+  return value === null ? null : { revision: entry.revision, value };
+}
+
+export async function submissionKeys(prefix: string): Promise<string[]> {
+  const keys = await run('readonly', (store) => store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
+  return keys as string[];
+}
+
+// Encrypt outside the transaction, then compare and write inside one transaction across tabs.
+// Wait for commit before handing any signed authorization to the relayer.
+export async function writeSubmission(key: string, expected: string | null, value: unknown): Promise<boolean> {
+  const entry = value === null ? null : { revision: crypto.randomUUID(), sealed: await seal(value) };
+  return compareAndWrite<SubmissionEntry>(key, (current) => (current?.revision ?? null) === expected, entry);
+}
+
+async function compareAndWrite<T>(key: string, matches: (current: T | undefined) => boolean, value: T | null): Promise<boolean> {
+  const db = await open();
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      const read = store.get(key);
+      let written = false;
+      read.onsuccess = () => {
+        if (!matches(read.result as T | undefined)) return;
+        if (value !== null) store.put(value, key);
+        else store.delete(key);
+        written = true;
+      };
+      tx.oncomplete = () => resolve(written);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
 
 /** The non-extractable wrapping key, created on first use. */
 async function wrappingKey(): Promise<CryptoKey> {
@@ -86,8 +149,24 @@ async function unseal<T>(sealed: Sealed | undefined): Promise<T | null> {
   return JSON.parse(new TextDecoder().decode(bytes)) as T;
 }
 
+// Each seal has a fresh IV, so it also identifies the version read before encryption.
+function replaceSealed(key: string, previous: Sealed, replacement: Sealed): Promise<boolean> {
+  return compareAndWrite<Sealed>(key, (current) => previous.iv.every((byte, index) => byte === current?.iv[index]), replacement);
+}
+
 export async function savePendingGuardianRecovery(record: PendingGuardianRecoveryRecord): Promise<void> {
   await put('pending-guardian-recovery', await seal(storedRecovery(record)));
+}
+
+export async function observePendingGuardianRecovery(device: KeyPair, readyAt: number): Promise<void> {
+  const key = 'pending-guardian-recovery';
+  const sealed = await get<Sealed>(key);
+  if (!sealed) return;
+  const saved = await unseal<StoredGuardianRecovery>(sealed);
+  if (!saved || saved.device.publicKey !== device.publicKey) return;
+  const current = restoreRecovery(saved);
+  if (current.phase === 'observed' && current.readyAt === readyAt) return;
+  await replaceSealed(key, sealed, await seal(storedRecovery({ ...current, phase: 'observed', readyAt })));
 }
 
 export async function loadPendingGuardianRecovery(): Promise<PendingGuardianRecoveryRecord | null> {
@@ -108,11 +187,25 @@ export async function loadPendingDevice(): Promise<KeyPair | null> {
 }
 
 /**
+ * The account a pending key is being added to, known once the issuer has answered and before
+ * the proof starts. It is what lets the next visit tell whether a sign-in that was interrupted
+ * between proving and the account change landing did land after all. Null removes it.
+ */
+export async function savePendingAccount(record: AccountRecord | null): Promise<void> {
+  if (record) await put('pending-account', await seal(record));
+  else await remove('pending-account');
+}
+
+export async function loadPendingAccount(): Promise<AccountRecord | null> {
+  return unseal<AccountRecord>(await get<Sealed>('pending-account'));
+}
+
+/**
  * After a sign-in: the owner this device signs as (the pending key, or a passkey), with its
  * account. A device key is stored under `device`, as every earlier version of the keychain
  * stored it; a passkey under `owner`.
  */
-export async function saveLogin(owner: StoredOwner, account: AccountRecord): Promise<void> {
+export async function saveLogin(owner: StoredOwner, account: AccountRecord, { consumePending = false } = {}): Promise<void> {
   if (owner.kind === 'STARK') {
     await put('device', await seal({ privateKey: owner.privateKey, publicKey: owner.publicKey } satisfies KeyPair));
     await remove('owner');
@@ -121,13 +214,31 @@ export async function saveLogin(owner: StoredOwner, account: AccountRecord): Pro
     await remove('device');
   }
   await put('account', await seal(account));
-  await remove('pending-device');
+  // Only the OAuth sign-in that keeps the pending key as its owner can consume it.
+  if (consumePending) {
+    await remove('pending-device');
+    await remove('pending-account');
+  }
+}
+
+export async function dismissRecoveryNotice(record: AccountRecord): Promise<boolean> {
+  const sealed = await get<Sealed>('account');
+  if (!sealed) return false;
+  const current = await unseal<AccountRecord>(sealed);
+  if (!current || current.account !== record.account || current.chainId !== record.chainId || current.recoveredAt !== record.recoveredAt) return false;
+  return replaceSealed('account', sealed, await seal({ ...current, recoveredAt: undefined }));
 }
 
 /** Remembers that the recovery file was downloaded from this device; the record is updated in place and stored. */
 export async function noteRecoveryFileSaved(account: AccountRecord): Promise<void> {
-  account.recoveryFileSavedAt = Math.floor(Date.now() / 1000);
-  await put('account', await seal(account));
+  const savedAt = Math.floor(Date.now() / 1000);
+  account.recoveryFileSavedAt = savedAt;
+  // Write over the stored record, not the page's copy, so a dismissed recovery note stays dismissed.
+  const sealed = await get<Sealed>('account');
+  if (!sealed) return;
+  const current = await unseal<AccountRecord>(sealed);
+  if (!current || current.account !== account.account || current.chainId !== account.chainId) return;
+  await replaceSealed('account', sealed, await seal({ ...current, recoveryFileSavedAt: savedAt }));
 }
 
 export async function loadLogin(): Promise<{ owner: StoredOwner; account: AccountRecord } | null> {
@@ -212,10 +323,11 @@ async function updateUploads<T>(edit: (entries: SessionUpload[]) => T): Promise<
 
 export const pendingUploads = () => updateUploads((entries) => entries);
 
-export function queueSession(session: RegistrySession): Promise<SessionUpload> {
+export function queueSession(session: RegistrySession, preserveExisting = false): Promise<SessionUpload> {
   return updateUploads((entries) => {
-    const next = queued(session);
     const index = entries.findIndex((entry) => BigInt(entry.session.publicKey) === BigInt(session.publicKey));
+    if (preserveExisting && index >= 0) return entries[index]!;
+    const next = queued(session);
     if (index < 0) entries.push(next);
     else entries[index] = next;
     return next;
@@ -259,8 +371,26 @@ export async function forget(): Promise<void> {
   await remove('owner');
   await remove('account');
   await remove('pending-device');
+  await remove('pending-account');
   await remove('pending-guardian-recovery');
   await remove('pending-pepper-file');
   await withQueueLock(() => remove(SESSION_QUEUE));
   await remove('guardian-candidates');
+}
+
+const STORAGE_HINT = 'This browser has not promised to keep Kamui\'s data for this site. A private window drops it when it closes, and clearing site data removes it; either signs this device out until you sign in again.';
+
+/**
+ * Asks the browser to keep this site's storage, now that this device holds a key worth keeping.
+ * Browsers decide on their own rules (Chrome often says no without asking, Firefox may ask); a
+ * browser that says no, or cannot be asked, gets one line under the success line saying what
+ * removes the key. Called once per sign-in, after `noteDone`.
+ */
+export async function askToKeepStorage(): Promise<void> {
+  let kept = false;
+  try {
+    const storage = navigator.storage;
+    kept = Boolean(storage && ((await storage.persisted()) || (await storage.persist())));
+  } catch { /* not available here: the hint says so */ }
+  if (!kept) noteAlso(STORAGE_HINT);
 }
