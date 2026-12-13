@@ -144,7 +144,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     ...(existing ? [existing] : []),
     el('h2', 'What it may call'),
     ...(reviewed
-      ? [el('p', `Reviewed by Kamui for "${reviewed.preset.name}". The names below come from that review, alongside the addresses.`, 'reviewed')]
+      ? [el('p', `Reviewed by Kamui: its maintainers checked what "${reviewed.preset.name}" may call. The names below come from that review; the addresses are shown with them.`, 'reviewed')]
       : resolution?.status === 'chain'
         ? [el('p', `Kamui's review of "${request.preset}" does not cover this Starknet network. What follows is the site's own request.`, 'warn')]
         : resolution?.status === 'ok'

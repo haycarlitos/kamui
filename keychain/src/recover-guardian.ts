@@ -119,27 +119,9 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
       const [guardians, threshold, pending] = await Promise.all([reader.guardians(), reader.guardianThreshold(), reader.pendingGuardianRecovery()]);
       status('');
       result.replaceChildren();
-      if (guardianRecoveryExpired(pending)) {
-        // Nobody completed it in time; it blocks a new one until it is cleared.
-        result.append(
-          el('p', 'An earlier recovery of this account was never completed and can no longer be. It has to be cleared before a new one can start.', 'warn'),
-          button('Clear it', async () => { await clearExpired(account); await showGuardianRecovery(resume); }, true),
-        );
-        return false;
-      }
-      if (pending.active) {
-        result.append(el('p', `A recovery of this account is already in flight; it ${pending.readyAt <= Math.floor(Date.now() / 1000) ? 'can be completed now' : `can be completed ${inWords(pending.readyAt)}`}. Only the device that started it holds the new key.`, 'warn'));
-        return false;
-      }
-      if (!guardians.length) {
-        result.append(el('p', `This account has no guardians, so it cannot be recovered this way. ${config.browserProving === false ? 'On this site, only a passkey already added to the account can sign in.' : `Sign in with ${signInServices()} instead if the account was made that way.`}`, 'warn'));
-        return false;
-      }
-      // The account refuses a start within 12 hours of the last one ("Guardians: too soon"), a
-      // recovery an owner cancelled included. Said here, before the guardians are asked to sign.
-      const again = (await lastInitiatedAt(account).catch(() => 0)) + GUARDIAN_MIN_INITIATION_INTERVAL_SECONDS;
-      if (again > GUARDIAN_MIN_INITIATION_INTERVAL_SECONDS && again > Math.floor(Date.now() / 1000)) {
-        result.append(el('p', `A recovery of this account was started less than 12 hours ago, and the account refuses another until then. Your guardians can approve one ${inWords(again)}.`, 'warn'));
+      const blockers = await recoveryBlockers(account, pending, guardians, resume);
+      if (blockers.length) {
+        result.append(...blockers);
         return false;
       }
       status('Looking for the guardians in this browser…');
@@ -157,54 +139,80 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
         result.append(el('p', `The guardians in this browser cannot approve on their own: ${threshold - weight} more approval${threshold - weight === 1 ? '' : 's'} would be needed from guardians on other devices, and Kamui does not combine approvals across devices yet. Open this page where the other guardians are.`, 'warn'));
         return false;
       }
-      result.append(
-        button('Approve and start the recovery', async () => {
-          status('Making a key for this device…');
-          const device = newKeyPair();
-          const expiresAt = Math.floor(Date.now() / 1000) + 3600;
-          const recoveryHash = await reader.guardianRecoveryHash(OWNER_KINDS.STARK, [device.publicKey], expiresAt);
-          // Read after the hash, so it is at least the nonce the approvals are bound to: once the
-          // account's nonce is past it, these approvals can no longer start anything.
-          const recoveryNonce = await reader.recoveryNonce();
-          const approvals: GuardianApproval[] = [];
-          for (const p of present) {
-            status(`${p.label} approves…`);
-            approvals.push({ guardianId: p.guardian.id, signature: await signGuardianApprovalWith(p.signer, recoveryHash) });
-          }
-          // The key is kept before the initiation is sent: once it is on chain, this key is the
-          // only one that can complete it, whatever happens to this page or the network meanwhile.
-          let saved: PendingGuardianRecoveryRecord = { account, chainId, classHash, device, phase: 'initiating', expiresAt, recoveryNonce };
-          await savePendingGuardianRecovery(saved);
-          status('Starting the recovery…');
-          const unguard = guardLeaving();
-          try {
-            const tx = await relay({ account, action: 'initiate', newKind: OWNER_KINDS.STARK, newPubkey: [device.publicKey], expiresAt, approvals });
-            saved = { ...saved, phase: 'submitted', transactionHash: tx };
-            await savePendingGuardianRecovery(saved);
-            unguard();
-            await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
-          } catch (error) {
-            unguard();
-            if (error instanceof RelayRefused) {
-              // Refused before anything was sent: the key was never offered to the chain.
-              await clearPendingGuardianRecovery();
-              status('');
-              throw error;
-            }
-            // Whether it reached the chain is unknown: the status page reads it, and keeps the key
-            // until the initiation is in flight or can no longer land.
-            await showRecoveryStatus(saved, resume);
-            throw error;
-          }
-          status('');
-          await showRecoveryStatus(saved, resume);
-        }, true),
-      );
+      result.append(button('Approve and start the recovery', () => startRecovery(account, chainId, classHash, reader, present, resume), true));
       return false;
     }, true),
     result,
     button('Back', () => resume()),
   );
+}
+
+async function recoveryBlockers(account: string, pending: PendingGuardianRecovery, guardians: GuardianRecord[], resume: Resume): Promise<Node[]> {
+  if (guardianRecoveryExpired(pending)) {
+    return [
+      el('p', 'An earlier recovery of this account was never completed and can no longer be. It has to be cleared before a new one can start.', 'warn'),
+      button('Clear it', async () => { await clearExpired(account); await showGuardianRecovery(resume); }, true),
+    ];
+  }
+  if (pending.active) {
+    const when = pending.readyAt <= Math.floor(Date.now() / 1000) ? 'now' : inWords(pending.readyAt);
+    return [el('p', `A recovery of this account is already in flight; it can be completed ${when}. Only the device that started it holds the new key.`, 'warn')];
+  }
+  if (!guardians.length) {
+    const alternative = config.browserProving === false
+      ? 'On this site, only a passkey already added to the account can sign in.'
+      : `Sign in with ${signInServices()} instead if the account was made that way.`;
+    return [el('p', `This account has no guardians, so it cannot be recovered this way. ${alternative}`, 'warn')];
+  }
+  // An owner cancelling a recovery does not reset the initiation interval.
+  const last = await lastInitiatedAt(account).catch(() => 0);
+  const again = last + GUARDIAN_MIN_INITIATION_INTERVAL_SECONDS;
+  if (last && again > Math.floor(Date.now() / 1000)) {
+    return [el('p', `A recovery of this account was started less than 12 hours ago, and the account refuses another until then. Your guardians can approve one ${inWords(again)}.`, 'warn')];
+  }
+  return [];
+}
+
+async function startRecovery(account: string, chainId: string, classHash: string, reader: KamuiReader, present: Present[], resume: Resume): Promise<void> {
+  status('Making a key for this device…');
+  const device = newKeyPair();
+  const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+  const recoveryHash = await reader.guardianRecoveryHash(OWNER_KINDS.STARK, [device.publicKey], expiresAt);
+  // Read after the hash, so it is at least the nonce the approvals are bound to: once the
+  // account's nonce is past it, these approvals can no longer start anything.
+  const recoveryNonce = await reader.recoveryNonce();
+  const approvals: GuardianApproval[] = [];
+  for (const p of present) {
+    status(`${p.label} approves…`);
+    approvals.push({ guardianId: p.guardian.id, signature: await signGuardianApprovalWith(p.signer, recoveryHash) });
+  }
+  // The key is kept before the initiation is sent: once it is on chain, this key is the
+  // only one that can complete it, whatever happens to this page or the network meanwhile.
+  let saved: PendingGuardianRecoveryRecord = { account, chainId, classHash, device, phase: 'initiating', expiresAt, recoveryNonce };
+  await savePendingGuardianRecovery(saved);
+  status('Starting the recovery…');
+  const unguard = guardLeaving();
+  try {
+    const tx = await relay({ account, action: 'initiate', newKind: OWNER_KINDS.STARK, newPubkey: [device.publicKey], expiresAt, approvals });
+    saved = { ...saved, phase: 'submitted', transactionHash: tx };
+    await savePendingGuardianRecovery(saved);
+    unguard();
+    await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
+  } catch (error) {
+    unguard();
+    if (error instanceof RelayRefused) {
+      // Refused before anything was sent: the key was never offered to the chain.
+      await clearPendingGuardianRecovery();
+      status('');
+      throw error;
+    }
+    // Whether it reached the chain is unknown: the status page reads it, and keeps the key
+    // until the initiation is in flight or can no longer land.
+    await showRecoveryStatus(saved, resume);
+    throw error;
+  }
+  status('');
+  await showRecoveryStatus(saved, resume);
 }
 
 /** Clears a recovery whose finalization window closed (`clear_expired_guardian_recovery`), through the backend. */

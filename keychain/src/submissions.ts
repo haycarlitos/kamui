@@ -388,7 +388,12 @@ async function pruned(key: string, current: Entry): Promise<boolean> {
  * The outcome at an accepted block. A live, unused nonce can still land. Once its window
  * closes, the record is dropped.
  */
-async function reconcileOutcome(key: string, revision: string, value: Submission, context: Reconciling): Promise<Submission | 'pending' | null> {
+async function reconcileOutcome(
+  key: string,
+  revision: string,
+  value: Submission,
+  context: Reconciling,
+): Promise<Submission | 'pending' | null> {
   if (value.settlement) return value;
   const snapshot = await context.block();
   if (!(await context.reader.isOutsideNonceAvailable(value.nonce, snapshot.block_hash)))
@@ -423,7 +428,9 @@ async function reconcileOne(key: string, context: Reconciling): Promise<Notice |
   const outcome = await reconcileOutcome(key, current.revision, value, context);
   if (!outcome) return null;
   if (outcome === 'pending')
-    return value.origin === context.origin ? { at: value.at, session: value.session, pendingUntil: value.executeBefore } : null;
+    return value.origin === context.origin
+      ? { at: value.at, session: value.session, pendingUntil: value.executeBefore }
+      : null;
   const { liveUntil, next } = await liveSession(value, outcome, context.reader);
   if (value.session && liveUntil === undefined && Math.floor(Date.now() / 1000) - value.at > KEEP_UNANNOUNCED_SECONDS) {
     await writeSubmission(key, current.revision, null);
