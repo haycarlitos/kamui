@@ -27,7 +27,11 @@ import type { lookUpTokens } from './tokens';
  * landed on an attempt whose hash the service never handed over. `markAnswered` records that the
  * site is being told, so the next screen for this site does not report it as lost.
  */
-export type SendOnce = (calls: Call[], session?: RegistrySession) => Promise<{ transaction: string | null; markAnswered: () => Promise<void> }>;
+export type SendOnce = (
+  calls: Call[],
+  endpoint: '/wallet/sponsor' | '/sponsor',
+  session?: RegistrySession,
+) => Promise<{ transaction: string | null; markAnswered: () => Promise<void> }>;
 
 type SessionDependencies = {
   lookUpTokens: typeof lookUpTokens;
@@ -70,7 +74,7 @@ export async function sessionApproval(
     if (problems.length) throw new Error(problems[0]);
     const calls = createSessionCalls(record.account, params, limits);
     const recorded: RegistrySession = { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) };
-    const { markAnswered } = await deps.submit(calls, recorded);
+    const { markAnswered } = await deps.submit(calls, '/wallet/sponsor', recorded);
     const stored = await deps.readSession(session.publicKey);
     if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
     await deps.recordSession(recorded);
@@ -98,7 +102,7 @@ export async function transactionApproval(
   const tokenOf = await tokens(described.flatMap((what) => (what.kind === 'other' ? [] : [what.token])));
   async function approve() {
     if (problems.length) throw new Error(problems[0]);
-    const { transaction, markAnswered } = await submit(callsFromWire(request.calls));
+    const { transaction, markAnswered } = await submit(callsFromWire(request.calls), '/sponsor');
     await markAnswered();
     // Null when it landed on an attempt whose hash the service never handed over: the view tells
     // the person, and the site is told it was sent without one.

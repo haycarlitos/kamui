@@ -51,29 +51,39 @@ function submissionKey(record: AccountRecord, request: RequestIdentity): string 
 
 async function acceptedBlock() {
   const block = await provider.getBlockWithTxHashes('latest');
-  if (!('block_hash' in block) || !block.block_hash) throw new Error('Cannot check the earlier approval at an accepted block. Try again.');
+  if (!('block_hash' in block) || !block.block_hash)
+    throw new Error('Cannot check the earlier approval at an accepted block. Try again.');
   return block;
 }
 
 function succeeded(receipt: Awaited<ReturnType<typeof provider.getTransactionReceipt>>): boolean {
-  return 'finality_status' in receipt && (receipt.finality_status === 'ACCEPTED_ON_L2' || receipt.finality_status === 'ACCEPTED_ON_L1')
-    && 'execution_status' in receipt && receipt.execution_status === 'SUCCEEDED';
+  return (
+    'finality_status' in receipt &&
+    (receipt.finality_status === 'ACCEPTED_ON_L2' || receipt.finality_status === 'ACCEPTED_ON_L1') &&
+    'execution_status' in receipt &&
+    receipt.execution_status === 'SUCCEEDED'
+  );
 }
 
 async function verifiedHash(hashes: string[]): Promise<string | null> {
-  const confirmed = await Promise.all(hashes.map(async (hash) => {
-    try {
-      return succeeded(await provider.getTransactionReceipt(hash)) ? hash : null;
-    } catch {
-      return null;
-    }
-  }));
+  const confirmed = await Promise.all(
+    hashes.map(async (hash) => {
+      try {
+        return succeeded(await provider.getTransactionReceipt(hash)) ? hash : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
   return confirmed.find((hash) => hash !== null) ?? null;
 }
 
 function settled(submission: Submission, transaction: string | null): Submission {
   return {
-    ...submission, call: undefined, hashes: transaction === null ? submission.hashes : [], activeSends: [],
+    ...submission,
+    call: undefined,
+    hashes: transaction === null ? submission.hashes : [],
+    activeSends: [],
     settlement: { transaction, reported: submission.settlement?.reported ?? false },
   };
 }
@@ -81,15 +91,21 @@ function settled(submission: Submission, transaction: string | null): Submission
 async function update(key: string, nonce: string, apply: (submission: Submission) => Submission): Promise<Submission> {
   while (true) {
     const current = await readSubmission<Submission>(key);
-    if (!current || current.value.nonce !== nonce) throw new Error('This approval changed in another window. Try again.');
+    if (!current || current.value.nonce !== nonce)
+      throw new Error('This approval changed in another window. Try again.');
     const next = apply(current.value);
-    if (next === current.value || await writeSubmission(key, current.revision, next)) return next;
+    if (next === current.value || (await writeSubmission(key, current.revision, next))) return next;
   }
 }
 
 async function prepare(
-  key: string, request: RequestIdentity, signing: Signing, reader: KamuiReader,
-  calls: Call[], saying: string, session?: RegistrySession,
+  key: string,
+  request: RequestIdentity,
+  signing: Signing,
+  reader: KamuiReader,
+  calls: Call[],
+  saying: string,
+  session?: RegistrySession,
 ): Promise<Submission> {
   const intentBytes = new TextEncoder().encode(JSON.stringify([request.redirectUri, calls]));
   const intent = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', intentBytes))).join(',');
@@ -98,7 +114,10 @@ async function prepare(
     const attempt = previous?.value;
     let now = Math.floor(Date.now() / 1000);
     if (attempt) {
-      if (attempt.intent !== intent) throw new Error('This request matches an earlier approval ID but asks for different actions. Return to the site for a new request.');
+      if (attempt.intent !== intent)
+        throw new Error(
+          'This request matches an earlier approval ID but asks for different actions. Return to the site for a new request.',
+        );
       if (attempt.settlement) {
         if (attempt.settlement.transaction !== null || attempt.hashes.length === 0) return attempt;
         const transaction = await verifiedHash(attempt.hashes);
@@ -108,7 +127,7 @@ async function prepare(
       const block = await acceptedBlock();
       if (!(await reader.isOutsideNonceAvailable(attempt.nonce, block.block_hash))) {
         const transaction = await verifiedHash(attempt.hashes);
-        return update(key, attempt.nonce, (current) => current.settlement ? current : settled(current, transaction));
+        return update(key, attempt.nonce, (current) => (current.settlement ? current : settled(current, transaction)));
       }
       if (block.timestamp < attempt.executeBefore) return attempt;
       now = Math.max(now, block.timestamp);
@@ -118,28 +137,44 @@ async function prepare(
     const call = await signing.outside(calls, now + WINDOW_SECONDS);
     const calldata = call.calldata as string[];
     const next: Submission = {
-      origin: new URL(request.redirectUri).origin, at: now, intent, session, call,
-      nonce: calldata[1]!, executeBefore: Number(BigInt(calldata[3]!)), hashes: [],
+      origin: new URL(request.redirectUri).origin,
+      at: now,
+      intent,
+      session,
+      call,
+      nonce: calldata[1]!,
+      executeBefore: Number(BigInt(calldata[3]!)),
+      hashes: [],
     };
     if (await writeSubmission(key, previous?.revision ?? null, next)) return next;
   }
 }
 
 export async function sendOnce(
-  record: AccountRecord, request: RequestIdentity, signing: Signing, reader: KamuiReader,
-  calls: Call[], url: string, saying: string, what: string, session?: RegistrySession,
+  record: AccountRecord,
+  request: RequestIdentity,
+  signing: Signing,
+  reader: KamuiReader,
+  calls: Call[],
+  url: string,
+  saying: string,
+  what: string,
+  session?: RegistrySession,
 ): Promise<{ transaction: string | null; markAnswered: () => Promise<void> }> {
   const key = submissionKey(record, request);
   const attempt = await prepare(key, request, signing, reader, calls, saying, session);
   const markAnswered = async () => {
-    await update(key, attempt.nonce, (current) => current.settlement && !current.settlement.reported
-      ? { ...current, settlement: { ...current.settlement, reported: true } }
-      : current);
+    await update(key, attempt.nonce, (current) =>
+      current.settlement && !current.settlement.reported
+        ? { ...current, settlement: { ...current.settlement, reported: true } }
+        : current,
+    );
   };
   if (attempt.settlement) return { transaction: attempt.settlement.transaction, markAnswered };
 
   status(saying);
-  const again = 'When you are ready, press Approve again: Kamui first checks whether it went through, and never sends it twice.';
+  const again =
+    'When you are ready, press Approve again: Kamui first checks whether it went through, and never sends it twice.';
   const unguard = guardLeaving();
   try {
     const call = attempt.call;
@@ -147,36 +182,47 @@ export async function sendOnce(
     // Keep each sender separate. One tab's definite refusal cannot erase another tab's
     // in-flight send or an earlier uncertain outcome.
     const sender = crypto.randomUUID();
-    const active = await update(key, attempt.nonce, (current) => current.settlement
-      ? current
-      : { ...current, activeSends: [...(current.activeSends ?? []), sender] });
+    const active = await update(key, attempt.nonce, (current) =>
+      current.settlement ? current : { ...current, activeSends: [...(current.activeSends ?? []), sender] },
+    );
     if (active.settlement) return { transaction: active.settlement.transaction, markAnswered };
     const finishSend = async (uncertain: boolean): Promise<boolean> => {
-      const current = await update(key, attempt.nonce, (value) => value.settlement
-        ? value
-        : {
-            ...value,
-            activeSends: (value.activeSends ?? []).filter((id) => id !== sender),
-            handedOver: value.handedOver || uncertain,
-          });
+      const current = await update(key, attempt.nonce, (value) =>
+        value.settlement
+          ? value
+          : {
+              ...value,
+              activeSends: (value.activeSends ?? []).filter((id) => id !== sender),
+              handedOver: value.handedOver || uncertain,
+            },
+      );
       return !!(current.settlement || current.handedOver || current.activeSends?.length);
     };
     let transaction: string;
     try {
       transaction = await sponsor(url, call);
     } catch (error) {
-      if (await finishSend(mayHaveBeenSent(error))) throw new Error(`Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`, { cause: error });
+      if (await finishSend(mayHaveBeenSent(error)))
+        throw new Error(
+          `Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`,
+          { cause: error },
+        );
       throw error;
     }
-    await update(key, attempt.nonce, (current) => current.settlement?.transaction || current.hashes.includes(transaction)
-      ? current
-      : { ...current, hashes: [...current.hashes, transaction] });
+    await update(key, attempt.nonce, (current) =>
+      current.settlement?.transaction || current.hashes.includes(transaction)
+        ? current
+        : { ...current, hashes: [...current.hashes, transaction] },
+    );
     status('Waiting for the network…');
     try {
       const receipt = await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
       if (!succeeded(receipt)) throw new Error('The receipt does not yet show a successful accepted transaction.');
     } catch (error) {
-      if (await finishSend(mayHaveBeenSent(error))) throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, { cause: error });
+      if (await finishSend(mayHaveBeenSent(error)))
+        throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, {
+          cause: error,
+        });
       throw error;
     }
     await update(key, attempt.nonce, (current) => settled(current, transaction));
@@ -203,7 +249,9 @@ export async function denialFor(record: AccountRecord, request: RequestIdentity,
       if (value.settlement) return DENIED_AFTER_SENT;
       if (value.handedOver || value.activeSends?.length) {
         const block = await acceptedBlock();
-        return (await reader.isOutsideNonceAvailable(value.nonce, block.block_hash)) ? DENIED_MAY_LAND : DENIED_AFTER_SENT;
+        return (await reader.isOutsideNonceAvailable(value.nonce, block.block_hash))
+          ? DENIED_MAY_LAND
+          : DENIED_AFTER_SENT;
       }
       if (await writeSubmission(key, current.revision, null)) return 'denied by the user';
     }
@@ -214,58 +262,67 @@ export async function denialFor(record: AccountRecord, request: RequestIdentity,
 
 type Notice = { at: number; session?: RegistrySession; liveUntil?: number };
 
-export async function reconcileSubmissions(record: AccountRecord, reader: KamuiReader, request?: RequestIdentity): Promise<Notice[]> {
+export async function reconcileSubmissions(
+  record: AccountRecord,
+  reader: KamuiReader,
+  request?: RequestIdentity,
+): Promise<Notice[]> {
   const activeKey = request && submissionKey(record, request);
   const origin = request && new URL(request.redirectUri).origin;
   try {
     const keys = await submissionKeys(prefix(record));
     let block: ReturnType<typeof acceptedBlock> | undefined;
-    const notices = await Promise.all(keys.filter((key) => key !== activeKey).map(async (key): Promise<Notice | null> => {
-      try {
-        const current: Entry | null = await readSubmission<Submission>(key);
-        if (!current) return null;
-        const value = current.value;
-        // Answered, or landed long ago for a site that never came back: nothing left to say.
-        const age = Math.floor(Date.now() / 1000) - value.at;
-        if (value.settlement?.reported || (value.settlement && age > KEEP_UNANNOUNCED_SECONDS)) {
-          if (age > (value.settlement.reported ? KEEP_ANSWERED_SECONDS : KEEP_UNANNOUNCED_SECONDS)) await writeSubmission(key, current.revision, null);
-          return null;
-        }
-        let next = value;
-        if (!value.settlement) {
-          const snapshot = await (block ??= acceptedBlock());
-          if (await reader.isOutsideNonceAvailable(value.nonce, snapshot.block_hash)) {
-            if (snapshot.timestamp >= value.executeBefore) await writeSubmission(key, current.revision, null);
+    const notices = await Promise.all(
+      keys
+        .filter((key) => key !== activeKey)
+        .map(async (key): Promise<Notice | null> => {
+          try {
+            const current: Entry | null = await readSubmission<Submission>(key);
+            if (!current) return null;
+            const value = current.value;
+            // Answered, or landed long ago for a site that never came back: nothing left to say.
+            const age = Math.floor(Date.now() / 1000) - value.at;
+            if (value.settlement?.reported || (value.settlement && age > KEEP_UNANNOUNCED_SECONDS)) {
+              if (age > (value.settlement.reported ? KEEP_ANSWERED_SECONDS : KEEP_UNANNOUNCED_SECONDS))
+                await writeSubmission(key, current.revision, null);
+              return null;
+            }
+            let next = value;
+            if (!value.settlement) {
+              const snapshot = await (block ??= acceptedBlock());
+              if (await reader.isOutsideNonceAvailable(value.nonce, snapshot.block_hash)) {
+                if (snapshot.timestamp >= value.executeBefore) await writeSubmission(key, current.revision, null);
+                return null;
+              }
+              next = settled(value, await verifiedHash(value.hashes));
+            }
+
+            let liveUntil: number | undefined;
+            if (value.session) {
+              const live = await reader.session(value.session.publicKey);
+              if (live.exists && live.validUntil >= Math.floor(Date.now() / 1000)) {
+                liveUntil = live.validUntil;
+                // Queued once: after the registry has it, the queue forgets it, and queueing it again
+                // would send it again on every visit until the site comes back.
+                if (!value.queued && live.validUntil === value.session.validUntil) {
+                  await queueSession(value.session, true);
+                  next = { ...next, queued: true };
+                }
+              }
+            }
+
+            if (value.origin !== origin) {
+              if (next !== value) await writeSubmission(key, current.revision, next);
+              return null;
+            }
+            next = { ...next, settlement: { ...next.settlement!, reported: true } };
+            if (!(await writeSubmission(key, current.revision, next))) return null;
+            return { at: value.at, session: value.session, liveUntil };
+          } catch {
             return null;
           }
-          next = settled(value, await verifiedHash(value.hashes));
-        }
-
-        let liveUntil: number | undefined;
-        if (value.session) {
-          const live = await reader.session(value.session.publicKey);
-          if (live.exists && live.validUntil >= Math.floor(Date.now() / 1000)) {
-            liveUntil = live.validUntil;
-            // Queued once: after the registry has it, the queue forgets it, and queueing it again
-            // would send it again on every visit until the site comes back.
-            if (!value.queued && live.validUntil === value.session.validUntil) {
-              await queueSession(value.session, true);
-              next = { ...next, queued: true };
-            }
-          }
-        }
-
-        if (value.origin !== origin) {
-          if (next !== value) await writeSubmission(key, current.revision, next);
-          return null;
-        }
-        next = { ...next, settlement: { ...next.settlement!, reported: true } };
-        if (!await writeSubmission(key, current.revision, next)) return null;
-        return { at: value.at, session: value.session, liveUntil };
-      } catch {
-        return null;
-      }
-    }));
+        }),
+    );
     return notices.filter((notice) => notice !== null);
   } catch {
     return [];

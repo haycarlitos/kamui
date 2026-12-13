@@ -110,7 +110,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       readSession: (key) => reader.session(key),
       recordedOrigin: (key) => recordedOrigin(signing, record, key),
       recordSession: (session) => recordSession(signing, record, session),
-      submit: (calls, recorded) => sendOnce(record, submissionRequest, signing, reader, calls, `${config.apiUrl}/wallet/sponsor`, 'Approving the session…', 'the session', recorded),
+      submit: (calls, endpoint, recorded) => sendOnce(record, submissionRequest, signing, reader, calls, `${config.apiUrl}${endpoint}`, 'Approving the session…', 'the session', recorded),
     });
   // What was sent for this site earlier and never answered, then (B16) a first connection from a
   // site that already has a session here: the site may have lost its key, or be asking twice.
@@ -180,7 +180,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
   const reader = new KamuiReader(provider, record.account);
-  const send: SendOnce = (calls) => sendOnce(record, request, signing, reader, calls, `${config.apiUrl}/sponsor`, 'Sending the transaction…', 'the transaction');
+  const send: SendOnce = (calls, endpoint) => sendOnce(record, request, signing, reader, calls, `${config.apiUrl}${endpoint}`, 'Sending the transaction…', 'the transaction');
   const { problems, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send);
   const earlier = await earlierNotes(record, reader, request);
 
