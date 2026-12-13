@@ -1399,6 +1399,25 @@ test.describe('sessions', () => {
     await expect(again.getByText(/^This site already has a session on your account/)).toBeVisible();
   });
 
+  test('a session approval still on its way when its window was closed is named on the next request, so it is not approved twice blindly', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await requestFrom(page, APP);
+    // The relayer holds the grant longer than the user waits: it has not landed when the site asks again.
+    world.sponsorDelayMs = 6000;
+    await page.getByRole('button', { name: 'Approve' }).click();
+    await expect(page.locator('#status')).toHaveText('Approving the session…');
+    await page.close();
+
+    const again = await context.newPage();
+    const store = await requestFrom(again, APP);
+    await expect(again.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    expect(world.sessions.size).toBe(0);
+    await expect(again.getByText(/^Your earlier session approval for this site \(.*\) was sent, but the window was closed before Starknet confirmed it, and it may still go through until /)).toContainText('approving now could do it twice');
+    await again.getByRole('button', { name: 'Deny' }).click();
+    expect((await answerAt(again, store)).ok).toBe(false);
+  });
+
   test('a site cannot renew a session that was approved for another site', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);

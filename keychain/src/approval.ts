@@ -116,10 +116,14 @@ function attemptOf(call: Call): Attempt {
  */
 async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls: Call[], url: string, saying: string, what: string, onSigned: (attempt: Attempt) => void): Promise<string | null> {
   const now = Math.floor(Date.now() / 1000);
-  let attempt = kept.attempt && now <= kept.attempt.executeBefore + WINDOW_MARGIN_SECONDS ? kept.attempt : undefined;
+  let attempt = kept.attempt;
   if (attempt) {
+    // Asked however old the kept call is: it may have landed inside its window, after the last
+    // press, and signing afresh then would send it twice.
     status('Checking whether the earlier attempt went through…');
     if (!(await reader.isOutsideNonceAvailable(attempt.nonce))) return attempt.transaction ?? null;
+    // Unused, and its window has closed: it can no longer land, so a fresh signature is safe.
+    if (now > attempt.executeBefore + WINDOW_MARGIN_SECONDS) attempt = undefined;
   }
   status(saying);
   if (!attempt) {
@@ -153,17 +157,24 @@ async function sendOnce(signing: Signing, reader: KamuiReader, kept: Kept, calls
 
 /**
  * What this keychain sent for `origin` earlier and could not answer, because the tab or popup
- * was closed first (request.ts, sessions.ts): one line per call that landed, said once. Returns
- * the lines and the keys of the sessions among them, so the page does not name them twice.
+ * was closed first (request.ts, sessions.ts): one line per call that landed, said once, and one
+ * per call that may still land. Returns the lines and the keys of the sessions that landed, so
+ * the page does not name them twice.
  */
 async function earlierNotes(reader: KamuiReader, origin: string, screen: 'connect' | 'other'): Promise<{ notes: Node[]; sessionKeys: string[] }> {
-  const landed = await settleCommitted(reader, origin);
+  const { landed, inFlight } = await settleCommitted(reader, origin);
   const lost = 'went through, but the site may never have received Kamui\'s answer: the window was closed before it could be sent back.';
   const notes = landed.map((record) =>
     record.kind === 'connect'
       ? el('p', `Your earlier approval for this site (${localTime(record.at)}) ${lost} That session is on your account until ${localTimeWithZone(record.session.validUntil)}; it is listed on your account page, where you can revoke it.${screen === 'connect' ? ' Approving this request creates a second one.' : ''}`, 'warn')
       : el('p', `Your earlier transaction for this site (${localTime(record.at)}) ${lost} What it did is visible from the site.`, 'warn'),
   );
+  // Sent, the window closed before an answer, and not on Starknet yet: it can still land until its
+  // signature expires, and approving here signs a second one that would land next to it.
+  for (const record of inFlight) {
+    const thing = record.kind === 'connect' ? 'session approval' : 'transaction';
+    notes.push(el('p', `Your earlier ${thing} for this site (${localTime(record.at)}) was sent, but the window was closed before Starknet confirmed it, and it may still go through until ${localTimeWithZone(record.executeBefore)}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`, 'warn'));
+  }
   return { notes, sessionKeys: landed.flatMap((record) => (record.kind === 'connect' ? [record.session.publicKey] : [])) };
 }
 

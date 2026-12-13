@@ -21,12 +21,13 @@ const WINDOW_MARGIN_SECONDS = 60;
  * that landed is written to this device's records, so the account page lists it and sends it to
  * the registry, and a transaction is just reported. A call whose window closed with its nonce
  * unused never will land, and is dropped. One still in flight is kept for a later visit. Returns
- * what landed for `origin`, each once. Never throws.
+ * what landed for `origin`, each once, and what for `origin` may still land, so that the page
+ * can say a second approval would send it again. Never throws.
  */
-export async function settleCommitted(reader: KamuiReader, origin: string): Promise<Committed[]> {
+export async function settleCommitted(reader: KamuiReader, origin: string): Promise<{ landed: Committed[]; inFlight: Committed[] }> {
   try {
     const all = loadCommitted();
-    if (all.length === 0) return [];
+    if (all.length === 0) return { landed: [], inFlight: [] };
     const now = Math.floor(Date.now() / 1000);
     const used = await Promise.all(all.map(async (record) => !(await reader.isOutsideNonceAvailable(record.nonce))));
     const landed = all.filter((_, index) => used[index]);
@@ -37,9 +38,9 @@ export async function settleCommitted(reader: KamuiReader, origin: string): Prom
     // What landed for another site is kept until that site asks again, so it is told too, or
     // until the session it is about has expired.
     saveCommitted([...inFlight, ...landed.filter((record) => record.origin !== origin && !(record.kind === 'connect' && record.session.validUntil < now))]);
-    return landed.filter((record) => record.origin === origin);
+    return { landed: landed.filter((record) => record.origin === origin), inFlight: inFlight.filter((record) => record.origin === origin) };
   } catch {
-    return [];
+    return { landed: [], inFlight: [] };
   }
 }
 

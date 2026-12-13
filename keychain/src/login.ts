@@ -102,6 +102,9 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
   // submission landed after the page was left, the account already lists it and no proof is
   // needed; if it did not, nothing is lost. A fresh key each time would leave the old one an
   // owner nobody holds.
+  // Another tab may be proving with that key now: clearing its account below would lose what
+  // lets a later visit finish its submission if that tab is closed.
+  if (await signInRunningElsewhere()) throw new Error(RUNNING_ELSEWHERE);
   const device = (await loadPendingDevice()) ?? newKeyPair();
   await savePendingDevice(device);
   await savePendingAccount(null);
@@ -175,6 +178,8 @@ async function signInWithPasskey(resume: Resume) {
 export async function resumeInterruptedLogin(): Promise<'signed-in' | string | null> {
   const [device, account] = await Promise.all([loadPendingDevice(), loadPendingAccount()]);
   if (!device || !account) return null;
+  // Not interrupted: another tab is still working on it.
+  if (await signInRunningElsewhere()) return RUNNING_ELSEWHERE;
   let listed = false;
   try {
     listed = await new KamuiReader(provider, account.account).isOwner(device.publicKey);
@@ -376,7 +381,32 @@ function signInProgress(): { nodes: Node[]; note: (text: string) => void; stop: 
   };
 }
 
+/**
+ * Held by the tab that is finishing a sign-in, from the issuer's answer until the key is stored.
+ * Another tab reads it so that it neither calls that sign-in interrupted nor clears what it keeps
+ * for a submission cut short (`resumeInterruptedLogin`, `startLogin`).
+ */
+const SIGN_IN_LOCK = 'kamui.keychain.sign-in';
+
+/** Whether another tab of this browser is finishing a sign-in right now. False without Web Locks. */
+async function signInRunningElsewhere(): Promise<boolean> {
+  try {
+    if (!navigator.locks) return false;
+    const { held } = await navigator.locks.query();
+    return (held ?? []).some((lock) => lock.name === SIGN_IN_LOCK);
+  } catch {
+    return false;
+  }
+}
+
+const RUNNING_ELSEWHERE = 'A sign-in is running in another tab of this browser. Let it finish there, then reload this page.';
+
 export async function finishLogin() {
+  if (navigator.locks) return navigator.locks.request(SIGN_IN_LOCK, () => finishLoginHeld());
+  return finishLoginHeld();
+}
+
+async function finishLoginHeld() {
   // Take the token out of the address bar, and the recovery file out of storage, before
   // anything can fail.
   const fragment = location.hash;
