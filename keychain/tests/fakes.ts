@@ -226,6 +226,11 @@ function envelopeSigned(world: World, messageHash: string, signature: string[]):
   return false;
 }
 
+/** `is_valid_outside_execution_nonce`: true until an outside execution has used the nonce. */
+function nonceAvailable(world: World, nonce: string): string {
+  return world.usedNonces.has(hex(BigInt(nonce))) ? '0x0' : '0x1';
+}
+
 function contractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
   if (!isAccount(contract)) {
     const walletKey = world.walletContracts.get(BigInt(contract));
@@ -297,7 +302,7 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
       return session ? [hex(session.validUntil), hex(session.maxCalls), hex(session.maxFee), hex(session.scope.length)] : ['0x0', '0x0', '0x0', '0x0'];
     }
     case selector('is_valid_outside_execution_nonce'):
-      return [world.usedNonces.has(hex(BigInt(calldata[0]!))) ? '0x0' : '0x1'];
+      return [nonceAvailable(world, calldata[0]!)];
     case selector('is_session_call_allowed'): {
       const session = world.sessions.get(hex(BigInt(calldata[0]!)));
       const allowed = session?.scope.some((entry) => entry.to === BigInt(calldata[1]!) && entry.selector === BigInt(calldata[2]!));

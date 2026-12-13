@@ -400,15 +400,20 @@ function explainMessage(error: unknown, name: string, message: string): Explaine
   if (/^\d{3}$/.test(message)) return sentence(codeSentence(message)!, message);
   if (/^[A-Z][A-Z0-9_]{2,40}$/.test(message)) return sentence(codeSentence(message) ?? `Kamui could not finish this. ${TRY_LATER}`, message);
 
-  // A sentence the keychain wrote for the user passes through. When it was written over another
-  // error (`new Error(sentence, { cause })`), that error's text is what Details shows.
-  if (message && isSentence(message)) {
-    const cause = typeof error === 'object' && error !== null ? (error as { cause?: unknown }).cause : undefined;
-    return { title: message, raw: cause === undefined ? message : explain(cause).raw || message };
-  }
+  // A sentence the keychain wrote for the user passes through.
+  if (message && isSentence(message)) return ownSentence(error, message);
 
   // Anything else: say that it failed, and keep what it said.
   return sentence('Kamui could not finish this. Try again; if it keeps happening, the details below say why.', message || String(error));
+}
+
+/**
+ * A sentence the keychain wrote for the user. When it was written over another error
+ * (`new Error(sentence, { cause })`), that error's text is what Details shows.
+ */
+function ownSentence(error: unknown, message: string): Explained {
+  const cause = typeof error === 'object' && error !== null ? (error as { cause?: unknown }).cause : undefined;
+  return { title: message, raw: cause === undefined ? message : explain(cause).raw || message };
 }
 
 /** The service's codes after which a transaction may be on its way all the same. */

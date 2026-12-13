@@ -98,6 +98,37 @@ async function update(key: string, nonce: string, apply: (submission: Submission
   }
 }
 
+/** A settled attempt, with its transaction hash confirmed from a receipt when it was not known. */
+async function settledAttempt(key: string, attempt: Submission): Promise<Submission> {
+  if (attempt.settlement?.transaction !== null || attempt.hashes.length === 0) return attempt;
+  const transaction = await verifiedHash(attempt.hashes);
+  return transaction === null ? attempt : update(key, attempt.nonce, (current) => settled(current, transaction));
+}
+
+/**
+ * An earlier attempt for this request: the attempt itself when it landed or may still land, or
+ * the accepted block's time when it did not and its window is closed, so a new one can be signed.
+ */
+async function resume(
+  key: string,
+  attempt: Submission,
+  intent: string,
+  reader: KamuiReader,
+): Promise<Submission | number> {
+  if (attempt.intent !== intent)
+    throw new Error(
+      'This request matches an earlier approval ID but asks for different actions. Return to the site for a new request.',
+    );
+  if (attempt.settlement) return settledAttempt(key, attempt);
+  status('Checking whether the earlier attempt went through…');
+  const block = await acceptedBlock();
+  if (!(await reader.isOutsideNonceAvailable(attempt.nonce, block.block_hash))) {
+    const transaction = await verifiedHash(attempt.hashes);
+    return update(key, attempt.nonce, (current) => (current.settlement ? current : settled(current, transaction)));
+  }
+  return block.timestamp < attempt.executeBefore ? attempt : block.timestamp;
+}
+
 async function prepare(
   key: string,
   request: RequestIdentity,
@@ -111,26 +142,11 @@ async function prepare(
   const intent = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', intentBytes))).join(',');
   while (true) {
     const previous = await readSubmission<Submission>(key);
-    const attempt = previous?.value;
     let now = Math.floor(Date.now() / 1000);
-    if (attempt) {
-      if (attempt.intent !== intent)
-        throw new Error(
-          'This request matches an earlier approval ID but asks for different actions. Return to the site for a new request.',
-        );
-      if (attempt.settlement) {
-        if (attempt.settlement.transaction !== null || attempt.hashes.length === 0) return attempt;
-        const transaction = await verifiedHash(attempt.hashes);
-        return transaction === null ? attempt : update(key, attempt.nonce, (current) => settled(current, transaction));
-      }
-      status('Checking whether the earlier attempt went through…');
-      const block = await acceptedBlock();
-      if (!(await reader.isOutsideNonceAvailable(attempt.nonce, block.block_hash))) {
-        const transaction = await verifiedHash(attempt.hashes);
-        return update(key, attempt.nonce, (current) => (current.settlement ? current : settled(current, transaction)));
-      }
-      if (block.timestamp < attempt.executeBefore) return attempt;
-      now = Math.max(now, block.timestamp);
+    if (previous) {
+      const resumed = await resume(key, previous.value, intent, reader);
+      if (typeof resumed !== 'number') return resumed;
+      now = Math.max(now, resumed);
     }
 
     status(saying);
@@ -261,6 +277,68 @@ export async function denialFor(record: AccountRecord, request: RequestIdentity,
 }
 
 type Notice = { at: number; session?: RegistrySession; liveUntil?: number };
+type Reconciling = { reader: KamuiReader; origin?: string; block: () => ReturnType<typeof acceptedBlock> };
+
+/**
+ * Drops an answered record after a day, and a landed one whose site never came back after 30.
+ * True when there is nothing left to say about the record.
+ */
+async function pruned(key: string, current: Entry): Promise<boolean> {
+  const { settlement, at } = current.value;
+  if (!settlement) return false;
+  const age = Math.floor(Date.now() / 1000) - at;
+  if (!settlement.reported && age <= KEEP_UNANNOUNCED_SECONDS) return false;
+  if (age > (settlement.reported ? KEEP_ANSWERED_SECONDS : KEEP_UNANNOUNCED_SECONDS))
+    await writeSubmission(key, current.revision, null);
+  return true;
+}
+
+/**
+ * The record with its outcome read from the account at an accepted block. Null when it did not
+ * land; once its window is closed, the record is dropped too.
+ */
+async function landed(key: string, current: Entry, context: Reconciling): Promise<Submission | null> {
+  const value = current.value;
+  if (value.settlement) return value;
+  const snapshot = await context.block();
+  if (!(await context.reader.isOutsideNonceAvailable(value.nonce, snapshot.block_hash)))
+    return settled(value, await verifiedHash(value.hashes));
+  if (snapshot.timestamp >= value.executeBefore) await writeSubmission(key, current.revision, null);
+  return null;
+}
+
+/** Until when a landed session is on the account, putting it in the registry queue once. */
+async function liveSession(
+  value: Submission,
+  next: Submission,
+  reader: KamuiReader,
+): Promise<{ liveUntil?: number; next: Submission }> {
+  const session = value.session;
+  if (!session) return { next };
+  const live = await reader.session(session.publicKey);
+  if (!live.exists || live.validUntil < Math.floor(Date.now() / 1000)) return { next };
+  // Queued once: after the registry has it, the queue forgets it, and queueing it again
+  // would send it again on every visit until the site comes back.
+  if (value.queued || live.validUntil !== session.validUntil) return { liveUntil: live.validUntil, next };
+  await queueSession(session, true);
+  return { liveUntil: live.validUntil, next: { ...next, queued: true } };
+}
+
+async function reconcileOne(key: string, context: Reconciling): Promise<Notice | null> {
+  const current: Entry | null = await readSubmission<Submission>(key);
+  if (!current || (await pruned(key, current))) return null;
+  const value = current.value;
+  const outcome = await landed(key, current, context);
+  if (!outcome) return null;
+  const { liveUntil, next } = await liveSession(value, outcome, context.reader);
+  if (value.origin !== context.origin) {
+    if (next !== value) await writeSubmission(key, current.revision, next);
+    return null;
+  }
+  const reported = { ...next, settlement: { ...next.settlement!, reported: true } };
+  if (!(await writeSubmission(key, current.revision, reported))) return null;
+  return { at: value.at, session: value.session, liveUntil };
+}
 
 export async function reconcileSubmissions(
   record: AccountRecord,
@@ -268,60 +346,16 @@ export async function reconcileSubmissions(
   request?: RequestIdentity,
 ): Promise<Notice[]> {
   const activeKey = request && submissionKey(record, request);
-  const origin = request && new URL(request.redirectUri).origin;
+  let block: ReturnType<typeof acceptedBlock> | undefined;
+  const context: Reconciling = {
+    reader,
+    origin: request && new URL(request.redirectUri).origin,
+    block: () => (block ??= acceptedBlock()),
+  };
   try {
     const keys = await submissionKeys(prefix(record));
-    let block: ReturnType<typeof acceptedBlock> | undefined;
     const notices = await Promise.all(
-      keys
-        .filter((key) => key !== activeKey)
-        .map(async (key): Promise<Notice | null> => {
-          try {
-            const current: Entry | null = await readSubmission<Submission>(key);
-            if (!current) return null;
-            const value = current.value;
-            // Answered, or landed long ago for a site that never came back: nothing left to say.
-            const age = Math.floor(Date.now() / 1000) - value.at;
-            if (value.settlement?.reported || (value.settlement && age > KEEP_UNANNOUNCED_SECONDS)) {
-              if (age > (value.settlement.reported ? KEEP_ANSWERED_SECONDS : KEEP_UNANNOUNCED_SECONDS))
-                await writeSubmission(key, current.revision, null);
-              return null;
-            }
-            let next = value;
-            if (!value.settlement) {
-              const snapshot = await (block ??= acceptedBlock());
-              if (await reader.isOutsideNonceAvailable(value.nonce, snapshot.block_hash)) {
-                if (snapshot.timestamp >= value.executeBefore) await writeSubmission(key, current.revision, null);
-                return null;
-              }
-              next = settled(value, await verifiedHash(value.hashes));
-            }
-
-            let liveUntil: number | undefined;
-            if (value.session) {
-              const live = await reader.session(value.session.publicKey);
-              if (live.exists && live.validUntil >= Math.floor(Date.now() / 1000)) {
-                liveUntil = live.validUntil;
-                // Queued once: after the registry has it, the queue forgets it, and queueing it again
-                // would send it again on every visit until the site comes back.
-                if (!value.queued && live.validUntil === value.session.validUntil) {
-                  await queueSession(value.session, true);
-                  next = { ...next, queued: true };
-                }
-              }
-            }
-
-            if (value.origin !== origin) {
-              if (next !== value) await writeSubmission(key, current.revision, next);
-              return null;
-            }
-            next = { ...next, settlement: { ...next.settlement!, reported: true } };
-            if (!(await writeSubmission(key, current.revision, next))) return null;
-            return { at: value.at, session: value.session, liveUntil };
-          } catch {
-            return null;
-          }
-        }),
+      keys.filter((key) => key !== activeKey).map((key) => reconcileOne(key, context).catch(() => null)),
     );
     return notices.filter((notice) => notice !== null);
   } catch {
