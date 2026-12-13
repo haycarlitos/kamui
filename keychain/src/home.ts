@@ -14,7 +14,7 @@ import type { Call } from 'starknet';
 import { accountActions, guardianCandidates, readAccount, refuseGuardian, type HomeAccount } from './home-controller';
 import { addPasskey } from './passkey-registration';
 import { ownerSubmission } from './owner-submission';
-import { dismissRecoveryNotice, forget, loadGuardianCandidates, noteRecoveryFileSaved, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
+import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
 import { config, presets, provider, signInServices } from './context';
 import { scopeNodes } from './presets';
 import { isSameOwner, type Signing } from './owner';
@@ -280,8 +280,8 @@ function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: Guar
         ? row(true, `${plural(guardians.guardians.length, 'guardian')} can recover this account if you lose every owner.`)
         : row(false, 'Name a guardian: a wallet, or someone you trust, that can get you back in if you lose every owner.', { label: 'Add a guardian', href: '#guardians' }),
       ...(record.pepperFile
-        ? [record.recoveryFileSavedAt
-          ? row(true, `Recovery file saved from this device on ${localTime(record.recoveryFileSavedAt)}.`)
+        ? [record.recoveryFileConfirmedAt
+          ? row(true, `Recovery file marked as saved on ${localTime(record.recoveryFileConfirmedAt)}.`)
           : row(false, 'Download the recovery file and keep it outside the browser.', { label: 'Download recovery file', href: '#recovery-file-section' })]
         : []),
     ];
@@ -415,10 +415,22 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
         link.href = URL.createObjectURL(new Blob([serializePepperFile(pepperFile)], { type: 'application/json' }));
         link.download = 'kamui-recovery.json';
         link.click();
-        // Remembered on this device, so the checklist above can say the file is saved.
-        return noteRecoveryFileSaved(record).then((): false => { protect.refresh(); return false; });
+        return false;
       }),
     );
+    if (!record.recoveryFileConfirmedAt) {
+      const confirmFile = button('I saved a copy outside the browser', async (): Promise<false> => {
+        if (await confirmRecoveryFileSaved(record)) {
+          protect.refresh();
+          confirmFile.remove();
+          status('Recovery file marked as saved.');
+        } else {
+          status('The account changed in another tab. Reload this page before marking the recovery file as saved.');
+        }
+        return false;
+      });
+      nodes.push(confirmFile);
+    }
   } else {
     nodes.push(el('p', `You signed in with a passkey, so this device holds no recovery file. The file is made at a ${signInServices()} sign-in; download it from a device that signed in that way.`, 'note'));
   }
