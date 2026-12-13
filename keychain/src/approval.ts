@@ -68,15 +68,21 @@ function showRefused(nodes: Node[], heading: string, items: string[], request: {
 
 /** Show earlier approvals whose site may have missed the answer. */
 async function earlierNotes(record: AccountRecord, reader: KamuiReader, request: RequestIdentity, renewal = false): Promise<{ notes: Node[]; sessionKeys: string[] }> {
-  const landed = await reconcileSubmissions(record, reader, request);
+  const earlier = await reconcileSubmissions(record, reader, request);
   const lost = "went through, but the site may never have received Kamui's answer: the window was closed before it could be sent back.";
-  const notes = landed.map(({ at, session, liveUntil }) => {
+  const notes = earlier.map((notice) => {
+    const { at, session, pendingUntil } = notice;
+    if (pendingUntil !== undefined) {
+      const thing = session ? 'session approval' : 'transaction';
+      return el('p', `Your earlier ${thing} for this site (${localTime(at)}) was sent, but the window was closed before Starknet confirmed it, and it may still go through until ${localTimeWithZone(pendingUntil)}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`, 'warn');
+    }
+    const { liveUntil } = notice;
     if (!session) return el('p', `Your earlier transaction for this site (${localTime(at)}) ${lost} What it did is visible from the site.`, 'warn');
     const active = liveUntil === undefined ? '' : ` That session is on your account until ${localTimeWithZone(liveUntil)}; it is listed on your account page, where you can revoke it.`;
     const extra = active && request.kind === 'connect' && !renewal ? ' Approving this request creates a second one.' : '';
     return el('p', `Your earlier approval for this site (${localTime(at)}) ${lost}${active}${extra}`, 'warn');
   });
-  return { notes, sessionKeys: landed.flatMap(({ session, liveUntil }) => session && liveUntil !== undefined ? [session.publicKey] : []) };
+  return { notes, sessionKeys: earlier.flatMap((notice) => notice.pendingUntil === undefined && notice.session && notice.liveUntil !== undefined ? [notice.session.publicKey] : []) };
 }
 
 //
@@ -138,11 +144,11 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     ...(existing ? [existing] : []),
     el('h2', 'What it may call'),
     ...(reviewed
-      ? [el('p', `Reviewed: the maintainers of Kamui checked this scope for "${reviewed.preset.name}". The names below come from that review; the addresses are shown with them.`, 'reviewed')]
+      ? [el('p', `Reviewed by Kamui: its maintainers checked what "${reviewed.preset.name}" may call. The names below come from that review; the addresses are shown with them.`, 'reviewed')]
       : resolution?.status === 'chain'
-        ? [el('p', `The preset "${request.preset}" has no reviewed scope for this network. What follows is the site's own request.`, 'warn')]
+        ? [el('p', `Kamui's review of "${request.preset}" does not cover this Starknet network. What follows is the site's own request.`, 'warn')]
         : resolution?.status === 'ok'
-          ? [el('p', 'The site asked for its own scope instead of its reviewed preset. What follows is unverified.', 'warn')]
+          ? [el('p', 'This site asked for more than Kamui reviewed for it. What follows is unverified.', 'warn')]
           : []),
     ...scopeNodes(session.calls, reviewed?.chain ?? null),
     el('h2', 'Limits'),
@@ -270,7 +276,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   const nodes: Node[] = [
     ...requestHead('Signature request', origin, request, record),
     ...earlier.notes,
-    el('p', 'It asks you to sign one message as your account. Nothing is sent to the network and no fee is paid, but a signature can commit you to what the message says. Sign only what you understand, for a site you trust.', 'warn'),
+    el('p', 'It asks you to sign one message as your account. Nothing is sent to Starknet and no fee is paid, but a signature can commit you to what the message says. Sign only what you understand, for a site you trust.', 'warn'),
     el('h2', 'Who the message is for'),
     el('p', 'These values are written by the site. Kamui cannot check them.', 'note'),
     table([], Object.keys(domain).map((key) => [key, code(domainText(domain[key]))])),

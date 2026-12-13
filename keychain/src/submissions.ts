@@ -355,7 +355,9 @@ export async function denialFor(record: AccountRecord, request: RequestIdentity,
   }
 }
 
-type Notice = { at: number; session?: RegistrySession; liveUntil?: number };
+type Notice =
+  | { at: number; session?: RegistrySession; liveUntil?: number; pendingUntil?: never }
+  | { at: number; session?: RegistrySession; pendingUntil: number };
 type Reconciling = { reader: KamuiReader; origin?: string; block: () => ReturnType<typeof acceptedBlock> };
 
 /**
@@ -383,17 +385,21 @@ async function pruned(key: string, current: Entry): Promise<boolean> {
 }
 
 /**
- * The record with its outcome read from the account at an accepted block. Null when it did not
- * land; once its window is closed, the record is dropped too.
+ * The outcome at an accepted block. A live, unused nonce can still land. Once its window
+ * closes, the record is dropped.
  */
-async function landed(key: string, current: Entry, context: Reconciling): Promise<Submission | null> {
-  const value = current.value;
-  if (!isSubmission(value)) return null;
+async function reconcileOutcome(
+  key: string,
+  revision: string,
+  value: Submission,
+  context: Reconciling,
+): Promise<Submission | 'pending' | null> {
   if (value.settlement) return value;
   const snapshot = await context.block();
   if (!(await context.reader.isOutsideNonceAvailable(value.nonce, snapshot.block_hash)))
     return settled(value, await verifiedHash(value.hashes));
-  if (snapshot.timestamp >= value.executeBefore) await writeSubmission(key, current.revision, null);
+  if (snapshot.timestamp < value.executeBefore) return 'pending';
+  await writeSubmission(key, revision, null);
   return null;
 }
 
@@ -419,8 +425,12 @@ async function reconcileOne(key: string, context: Reconciling): Promise<Notice |
   if (!current || (await pruned(key, current))) return null;
   const value = current.value;
   if (!isSubmission(value)) return null;
-  const outcome = await landed(key, current, context);
+  const outcome = await reconcileOutcome(key, current.revision, value, context);
   if (!outcome) return null;
+  if (outcome === 'pending')
+    return value.origin === context.origin
+      ? { at: value.at, session: value.session, pendingUntil: value.executeBefore }
+      : null;
   const { liveUntil, next } = await liveSession(value, outcome, context.reader);
   if (value.session && liveUntil === undefined && Math.floor(Date.now() / 1000) - value.at > KEEP_UNANNOUNCED_SECONDS) {
     await writeSubmission(key, current.revision, null);

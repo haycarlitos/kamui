@@ -4,7 +4,7 @@ import { installProverFake } from './prover-fake';
 // interception: a chain with one account, the backend's /recover and /sponsor, the session
 // registry, the pepper service, and the Google and Apple sign-in pages. The keychain's own server, page, storage and content
 // security policy are the real ones.
-import type { BrowserContext, Route } from '@playwright/test';
+import type { BrowserContext, Page, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
 import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
@@ -105,6 +105,7 @@ export type World = {
   guardians: ({ kind: string; pubkey: string[]; weight: number } | undefined)[];
   guardianThreshold: number;
   recoveryNonce: number;
+  lastInitiatedAt: number;
   pendingRecovery?: { readyAt: number; newKind: string; newCommitment: string; newPubkey?: string[]; active: boolean };
   /** Every request to /api/recovery/guardian, accepted or not. */
   guardianRecoveryRequests: any[];
@@ -131,12 +132,13 @@ function startRecovery(world: World, body: any): void {
   const now = Math.floor(Date.now() / 1000);
   world.pendingRecovery = { readyAt: world.recoveryDelayElapsed ? now - 1 : now + GUARDIAN_RECOVERY_DELAY_SECONDS, newKind: hex(BigInt(body.newKind)), newCommitment: ownerCommitment(body.newKind, body.newPubkey), newPubkey: body.newPubkey, active: true };
   world.recoveryNonce += 1;
+  world.lastInitiatedAt = now;
 }
 
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, guardianRecoveryRequests: [] };
+  return { deployed: false, owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [] };
 }
 
 function ownersChanged(world: World) {
@@ -318,6 +320,20 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
   }
 }
 
+function storageAt(world: World, params: any): string {
+  // The PendingOps storage the reader reads directly: the generation, and the live pointer
+  // per (kind, payload), which names the op proposed last for it until it executes or is cancelled.
+  const [contract, key] = [params.contract_address ?? params[0], BigInt(params.key ?? params[1])];
+  if (!isAccount(contract)) return '0x0';
+  if (key === hash.starknetKeccak('Pending_generation')) return hex(world.generation);
+  if (key === hash.starknetKeccak('Guardians_last_initiated_at')) return hex(world.lastInitiatedAt);
+  let live = '0x0';
+  for (const [opId, op] of world.pendingOps) {
+    if (BigInt(pendingLiveStorageKey(op.kind, op.payload)) === key && !op.executed && !op.cancelled) live = opId;
+  }
+  return live;
+}
+
 function rpc(world: World, method: string, params: any): unknown {
   switch (method) {
     case 'starknet_chainId':
@@ -336,18 +352,8 @@ function rpc(world: World, method: string, params: any): unknown {
       if (BigInt(request.entry_point_selector) === selector('get_key')) return Array.from({length:24}, (_,i) => hex(fixtureModulus >> (96n*BigInt(i)) & ((1n<<96n)-1n)));
       return contractCall(world, request.contract_address, BigInt(request.entry_point_selector), request.calldata ?? []);
     }
-    case 'starknet_getStorageAt': {
-      // The PendingOps storage the reader reads directly: the generation, and the live pointer
-      // per (kind, payload), which names the op proposed last for it until it executes or is cancelled.
-      const [contract, key] = [params.contract_address ?? params[0], BigInt(params.key ?? params[1])];
-      if (!isAccount(contract)) return '0x0';
-      if (key === hash.starknetKeccak('Pending_generation')) return hex(world.generation);
-      let live = '0x0';
-      for (const [opId, op] of world.pendingOps) {
-        if (BigInt(pendingLiveStorageKey(op.kind, op.payload)) === key && !op.executed && !op.cancelled) live = opId;
-      }
-      return live;
-    }
+    case 'starknet_getStorageAt':
+      return storageAt(world, params);
     case 'starknet_getTransactionStatus':
       return { finality_status: 'ACCEPTED_ON_L2', execution_status: 'SUCCEEDED' };
     case 'starknet_getTransactionReceipt':
@@ -694,3 +700,10 @@ export async function installApp(context: BrowserContext, origin: string) {
 }
 
 export const selectorOf = selector;
+
+
+/** Opens the sign-in options for guardians and recovery files. */
+export async function moreWaysToSignIn(page: Page): Promise<void> {
+  const details = page.locator('details.more');
+  if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open))) await details.locator('summary').click();
+}
