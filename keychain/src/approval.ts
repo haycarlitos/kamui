@@ -3,16 +3,7 @@
 import { shortStringText } from '../../sdk/src/utils';
 import {
   KamuiReader,
-  callsFromWire,
-  createSessionCalls,
   describeAmount,
-  describeCall,
-  executeProblems,
-  presetScope,
-  resolvePreset,
-  sessionFromWire,
-  sessionProblems,
-  signMessageProblems,
   typedDataFields,
   typedDataHash,
   verifyMessageSignature,
@@ -20,10 +11,10 @@ import {
   type ExecuteRequest,
   type ScopedCall,
   type SignMessageRequest,
-  type WireSession,
 } from '../../sdk/src';
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
+import { messageApproval, sessionApproval, transactionApproval, type SendOnce } from './approval-controller';
 import { config, presets, provider } from './context';
 import { scopeNodes } from './presets';
 import { answer, refusalLink } from './request';
@@ -31,7 +22,7 @@ import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSe
 import { denialFor, reconcileSubmissions, sendOnce, type RequestIdentity } from './submissions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
 import { localTime, localTimeWithZone, plural, relative } from './time';
-import { addressCode, button, code, el, networkName, sameFelt, short, show, status, table } from './ui';
+import { addressCode, button, code, el, networkName, sameFelt, show, status, table } from './ui';
 import { explainProblem } from './explain';
 
 //
@@ -111,30 +102,16 @@ async function existingSessionNote(reader: KamuiReader, existing: RecordedLiveSe
 
 export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord) {
   status('Reading the request…');
-  const submissionRequest = { ...request, kind: 'connect' as const };
-  const origin = new URL(request.redirectUri).origin;
-  // A reviewed preset (presets/README.md). When the request names one that this keychain has,
-  // for this origin and this network, its scope and spending limits replace the request's and
-  // the screen shows its names. A preset the keychain does not have, or that is not for this
-  // origin, refuses the request: the site asked for something the keychain cannot vouch for.
-  const resolution = request.preset ? resolvePreset(presets, request.preset, origin, record.chainId) : null;
-  const reviewed = resolution?.status === 'ok' && !request.override ? resolution : null;
-  const session: WireSession = reviewed ? { ...request.session, ...presetScope(reviewed.chain) } : request.session;
-  const problems = sessionProblems(record.account, session);
-  if (resolution?.status === 'unknown') problems.unshift(`the keychain has no preset named "${request.preset}"`);
-  if (resolution?.status === 'origin') problems.unshift(`the preset "${request.preset}" is not for ${origin}`);
-  const { params, limits } = sessionFromWire(session);
-  const tokenOf = await lookUpTokens(limits.map((limit) => limit.token));
   const reader = new KamuiReader(provider, record.account);
-
-  // A request for a key the account already has a session for is a renewal: approving it
-  // replaces that session. Only the site the session was approved for may ask for that; the
-  // flag is read from the account, not from the request.
-  const renewal = (await reader.session(session.publicKey)).exists;
-  const approvedFor = renewal ? await recordedOrigin(signing, record, session.publicKey) : null;
-  if (approvedFor !== null && approvedFor !== origin) {
-    problems.push(`this session key already belongs to a session approved for ${approvedFor}`);
-  }
+  const submissionRequest = { ...request, kind: 'connect' as const };
+  const { origin, resolution, reviewed, session, problems, limits, tokenOf, renewal, approvedFor, approve: submit } =
+    await sessionApproval(request, record, presets, {
+      lookUpTokens,
+      readSession: (key) => reader.session(key),
+      recordedOrigin: (key) => recordedOrigin(signing, record, key),
+      recordSession: (session) => recordSession(signing, record, session),
+      submit: (calls, recorded) => sendOnce(record, submissionRequest, signing, reader, calls, `${config.apiUrl}/wallet/sponsor`, 'Approving the session…', 'the session', recorded),
+    });
   // What was sent for this site earlier and never answered, then (B16) a first connection from a
   // site that already has a session here: the site may have lost its key, or be asking twice.
   const earlier = await earlierNotes(record, reader, submissionRequest, renewal);
@@ -189,15 +166,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   if (problems.length) return showRefused(nodes, 'Kamui will not approve this request:', problems.map(explainProblem), request, problems);
 
   const approve = button('Approve', async () => {
-    const calls = createSessionCalls(record.account, params, limits);
-    const recorded = { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) };
-    const { markAnswered } = await sendOnce(record, submissionRequest, signing, reader, calls, `${config.apiUrl}/wallet/sponsor`, 'Approving the session…', 'the session', recorded);
-    const stored = await reader.session(session.publicKey);
-    if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
-    await recordSession(signing, record, recorded);
-    await markAnswered();
-    // With a preset, the site learns what the session covers: it did not choose it.
-    answer(request, { ok: true, account: record.account, chainId: record.chainId, classHash: record.classHash, ...(reviewed ? { calls: session.calls } : {}) });
+    answer(request, await submit());
   }, true);
   nodes.push(approve, button('Deny', async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) })));
   show(...nodes);
@@ -210,10 +179,9 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
 export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord) {
   status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
-  const problems = executeProblems(record.account, request.calls);
-  const described = request.calls.map(describeCall);
-  const tokenOf = await lookUpTokens(described.flatMap((what) => (what.kind === 'other' ? [] : [what.token])));
   const reader = new KamuiReader(provider, record.account);
+  const send: SendOnce = (calls) => sendOnce(record, request, signing, reader, calls, `${config.apiUrl}/sponsor`, 'Sending the transaction…', 'the transaction');
+  const { problems, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send);
   const earlier = await earlierNotes(record, reader, request);
 
   const nodes: Node[] = [
@@ -256,8 +224,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   if (problems.length) return showRefused(nodes, 'Kamui will not approve this request. Device keys, sessions and limits can only be changed here in Kamui, never by a site.', problems, request, problems);
 
   const approve = button('Approve', async () => {
-    const { transaction: transactionHash, markAnswered } = await sendOnce(record, request, signing, reader, callsFromWire(request.calls), `${config.apiUrl}/sponsor`, 'Sending the transaction…', 'the transaction');
-    await markAnswered();
+    const { transactionHash } = await submit();
     if (transactionHash === null) {
       // It landed on an attempt whose hash the service never handed over, so there is none to give
       // the site. The site is told it was sent; what it did is visible from the site itself.
@@ -295,7 +262,8 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   status('Reading the request…');
   const origin = new URL(request.redirectUri).origin;
   const data = request.typedData;
-  const problems = signMessageProblems(record.chainId, data);
+  const { problems, approve } = messageApproval(request, record, signing,
+    (signature) => verifyMessageSignature(provider, record.account, data, signature));
   const domain = data.domain as Record<string, unknown>;
   const earlier = await earlierNotes(record, new KamuiReader(provider, record.account), request);
 
@@ -322,13 +290,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
 
   const sign = button('Sign', async () => {
     status('Signing…');
-    const signature = await signing.typedData(data);
-    // What the site's verifier will ask the account. If it says no, do not hand the site a
-    // signature that will not verify.
-    if (!(await verifyMessageSignature(provider, record.account, data, signature))) {
-      throw new Error('Your account does not accept this device\'s signature. Sign in again and retry.');
-    }
-    answer(request, { ok: true, account: record.account, chainId: record.chainId, signature });
+    answer(request, await approve());
   }, true);
   nodes.push(sign, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
   show(...nodes);
