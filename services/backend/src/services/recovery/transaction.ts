@@ -6,6 +6,7 @@ import type { RecoveryJournal } from './jobs';
 import type { RecoverResult } from './recover';
 import type { FundingController } from '../sponsor/funding';
 import { requireSignedFeeBounds } from './fees';
+import { log } from '../../log';
 
 export class ConfirmedTransactionReverted extends HttpError {
   constructor(readonly transactionHash: string) { super(400, 'RECOVERY_REVERTED'); }
@@ -98,6 +99,78 @@ export async function beforeRelayerSend<T>(relayer: object, nonce: bigint | unde
 /** Broadcast with a reserved nonce and settle the reservation by what the gateway answered. Call under the relayer lock. */
 export async function sendWithRelayerNonce<T>(relayer: object, nonce: bigint | undefined, send: () => Promise<T>): Promise<T> {
   try { return await send(); } catch (error) { settleRelayerNonce(relayer, nonce, relayerSendOutcome(error)); throw error; }
+}
+
+/** How often and how long the chain is asked about a transaction whose broadcast answer settled nothing. */
+export type PoolProbe = { attempts: number; intervalMs: number; sleep?: (ms: number) => Promise<void> };
+export const DEFAULT_POOL_PROBE: PoolProbe = { attempts: 4, intervalMs: 2000 };
+
+/**
+ * Settle a reservation whose broadcast answer was `unknown` by asking the chain for the
+ * transaction, whose hash is known before the broadcast. A gateway does not always answer a
+ * refusal with one of the spec's refusal codes: Starkscan's write gateway wraps the upstream's
+ * refusal in UNEXPECTED_ERROR (63). On 14 December 2026 that kept a nonce reserved for a
+ * transaction that never entered the pool, and the next send sat behind the gap for four
+ * minutes (issue #143). TXN_HASH_NOT_FOUND through every attempt means nothing entered the
+ * pool and the nonce goes back; any status keeps the reservation, and so does an answer that is
+ * not the chain's (the pool may hold the transaction after all). Call under the relayer lock,
+ * so that no later reservation is made while the question is open.
+ */
+export async function settleUnknownSend(
+  relayer: object, nonce: bigint | undefined, provider: Pick<RpcProvider, 'getTransactionStatus'>, transactionHash: string, probe: PoolProbe = DEFAULT_POOL_PROBE,
+): Promise<'pooled' | 'absent' | 'unsure'> {
+  if (nonce === undefined) return 'unsure';
+  const sleep = probe.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0; attempt < probe.attempts; attempt++) {
+    if (attempt) await sleep(probe.intervalMs);
+    try { await provider.getTransactionStatus(transactionHash); return 'pooled'; }
+    catch (error) { if (!(error instanceof RpcError && error.isType('TXN_HASH_NOT_FOUND'))) return 'unsure'; }
+  }
+  settleRelayerNonce(relayer, nonce, 'rejected');
+  return 'absent';
+}
+
+/** The node's `data` on an RPC error, as a string the logger can cut; never the request. */
+export function rpcData(e: RpcError): string | undefined {
+  const data = (e.baseError as { data?: unknown } | undefined)?.data;
+  return data === undefined ? undefined : typeof data === 'string' ? data : JSON.stringify(data);
+}
+
+/**
+ * A broadcast the gateway did not acknowledge and the chain does not know: nothing was sent, the
+ * nonce is back, and the caller may retry at once. Answered like a refused relayer nonce.
+ */
+export class RelayerSendAbsent extends HttpError {
+  constructor(readonly cause: unknown) { super(503, 'RELAYER_BUSY', 1); }
+}
+
+type SigningRelayer = Pick<Account, 'execute'> & Partial<Pick<Account, 'getSignedTransaction'>>;
+type BroadcastProvider = Partial<Pick<RpcProvider, 'invokeSignedTx' | 'getTransactionStatus'>>;
+/**
+ * Broadcast a relayer call with a reserved nonce. When the relayer signs apart from sending and
+ * the provider broadcasts, the transaction is signed first so that its hash is known, and a
+ * broadcast answer that is neither acceptance nor a definite refusal is settled by
+ * settleUnknownSend. A relayer without a separate signing step (an external service, a test
+ * double) goes through execute(), where such an answer keeps the reservation as before. Call
+ * under the relayer lock.
+ */
+export async function sendRelayerCall(
+  relayer: SigningRelayer, provider: BroadcastProvider, chainId: string | undefined, nonce: bigint | undefined, call: Call, details: InvokeDetails, probe?: PoolProbe,
+): Promise<{ transaction_hash: string }> {
+  const separately = typeof relayer.getSignedTransaction === 'function' && typeof provider.invokeSignedTx === 'function' && typeof provider.getTransactionStatus === 'function';
+  if (!separately || !chainId || nonce === undefined) return sendWithRelayerNonce(relayer, nonce, () => relayer.execute(call, details));
+  const signed = await beforeRelayerSend(relayer, nonce, () => relayer.getSignedTransaction!(call, details));
+  const transactionHash = signedTransactionHash(signed, chainId);
+  try { return await provider.invokeSignedTx!(signed); }
+  catch (error) {
+    const outcome = relayerSendOutcome(error);
+    if (outcome !== 'unknown') { settleRelayerNonce(relayer, nonce, outcome); throw error; }
+    const settled = await settleUnknownSend(relayer, nonce, provider as Pick<RpcProvider, 'getTransactionStatus'>, transactionHash, probe);
+    // What the gateway answered, for the operator: the code alone said nothing on 14 December 2026 (issue #143).
+    if (error instanceof RpcError) log('warn', 'relayer_send_unsettled', { settled, rpc_code: error.code, rpc_message: error.baseError?.message, rpc_data: rpcData(error) });
+    if (settled === 'absent') throw new RelayerSendAbsent(error);
+    throw error;
+  }
 }
 
 /** Tests only: drop what is remembered for a relayer. */
