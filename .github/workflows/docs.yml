@@ -52,6 +52,9 @@ jobs:
       - name: Type-check the code the docs include
         run: bun run typecheck
 
+      - name: Test browser snippets
+        run: bun test --tsconfig-override snippets/tsconfig.json tests
+
       - name: Build
         run: bun run build
 

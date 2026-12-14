@@ -98,8 +98,9 @@ if (!prepared) {
    can see `replaced` before the renewing tab returns. Preserve shared storage so
    `finishConnect` can read the pending request, then use `renewedConnection` on the next
    storage update to adopt the renewal and restart the watcher. A tab gets no storage event
-   for its own writes: after `extendWithPopup` resolves, call `adoptRenewal` on what the snippet returns.
-   Stop watching when the app no longer needs the connection.
+   for its own writes. Pass the connection returned by `extendWithPopup` to the watcher's
+   `adoptRenewal` method, even if the expiry stayed the same. Call `stop` when the app no longer
+   needs the connection.
 
 5. Renew before it runs out. `beginExtend(connection, options, store)` asks for new terms under
    the same key; the answer is read by `finishConnect`. Renew when under about a tenth of the

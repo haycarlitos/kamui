@@ -164,11 +164,11 @@ Good to know:
 
 ### Renewals and the watcher
 
-A renewal registers the same key again with a new deadline, which is exactly what `replaced` reports. Two cases:
+A renewal registers the same key again. A new deadline is what the watcher reports as `replaced`.
 
 - **The page that renews.** `beginExtend` leaves the page, so its watcher goes with it. After the redirect, start a watcher on the connection `finishConnect` returns. It sees the renewal's own event as its session being set, not ended.
 - **Another tab still holding the old connection.** Its watcher can report `replaced` while the renewing tab is still at the keychain. Disable session actions in the watching tab and preserve shared storage. `forgetConnection` would delete the pending request that `finishConnect` needs. Listen for a storage update and use `renewedConnection` to pick up the saved renewal and restart the watcher.
-- **The page that renews in a popup.** `extendWithPopup` stores the renewal from this page, and a page gets no storage event for its own writes. Its watcher may report `replaced` before the popup answers. When `extendWithPopup` resolves, call `adoptRenewal()` from the snippet below to switch to the renewed connection and restart the watcher.
+- **The page that renews in a popup.** `extendWithPopup` stores the renewal from this page, and a page gets no storage event for its own writes. Its watcher may report `replaced` before the popup answers. Pass the connection returned by `extendWithPopup` to `adoptRenewal(renewed)`. This picks up changes such as a new call limit even when expiry stays the same. After `stop()`, a late popup result has no effect on the watcher.
 
 <<< @/snippets/browser/watch-session.ts
 
