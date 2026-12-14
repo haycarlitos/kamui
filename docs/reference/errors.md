@@ -1,13 +1,25 @@
 # Errors
 
-Four ways an error reaches your app:
+Errors reach your app in five ways.
 
 1. The keychain answers a request with `{ ok: false, error }`, and `finishConnect`, `finishExecute` and `finishSignMessage` throw it as `Error('keychain: <reason>')`.
 2. Popup mode fails to get an answer at all: a `KeychainPopupError` with a `code`.
 3. A wallet connector refuses before anything is signed: a `KamuiWalletError` with a `code`.
 4. The sponsor route refuses or fails. The unreleased SDK throws a `KamuiSponsorError` with a `code`, a `status` and, when the backend sent one, `retryAfterMs`.
+5. Recovery, pepper lookup and the session registry report service failures through `KamuiServiceError` in the unreleased SDK.
 
 The backend answers every refusal as `{ "error": "CODE" }` with an HTTP status, and nothing else: no free text, except the contract's own reason after `REVERTED: ` and the pepper service's code after `PEPPER_SERVICE: `. The tables below are checked against the backend source by a test (`services/backend/src/errors-documented.test.ts`): every code the backend can answer is here, and every code here exists.
+
+## Service errors
+
+In the unreleased SDK, check `error instanceof KamuiServiceError` and branch on `error.service` and `error.code`. Existing message prefixes and recovery advice remain available in `message`. `KamuiSponsorError` extends this class and keeps its existing constructor and name.
+
+- `service` is `sponsor`, `recovery`, `pepper` or `registry`.
+- `code` is the part of the service's error before the first colon. For `PEPPER_SERVICE: BAD_JWT`, the code is `PEPPER_SERVICE` and `detail` is `BAD_JWT`. An HTTP refusal without a code uses `HTTP_ERROR`.
+- `status` is the HTTP status, or the job's reported HTTP status for a failed recovery returned by a successful poll. It is zero when no response is available.
+- `retryAfterMs` is the delay from an exposed `Retry-After` header. The sponsor route also supplies defaults.
+
+The SDK uses `POLL_TIMEOUT` and `SUBMISSION_UNAVAILABLE` when recovery could still complete. Check ownership before signing in again. Other client codes include `INVALID_POLLING_OPTIONS`, `MALFORMED_JOB_STATUS`, `INVALID_PEPPER`, `MISSING_KEY_VERSION` and `MALFORMED_SESSION_LIST`. A fetch rejection from the pepper or registry client still passes through as the original error.
 
 ## From the keychain
 
@@ -16,12 +28,17 @@ The backend answers every refusal as `{ "error": "CODE" }` with an HTTP status, 
 | Reason | Cause |
 |---|---|
 | `denied by the user` | The user clicked Deny on the approval screen |
+| `denied by the user, but the request had already been sent` | The user clicked Deny after an uncertain send (the relayer did not confirm, or the wait for the network ended), and the account shows the call was taken: the transaction or session is on chain. Treat it as done, not refused; read the result from the chain |
+| `denied by the user, but the request may still go through` | The user clicked Deny after an uncertain send, and the account has not taken the call yet. It can still land until its 10-minute window closes. Do not offer an immediate retry; check the chain before acting on it |
+| `the transaction was sent but the keychain could not get its hash` | An execute request went through on Starknet, but the relayer never handed over the transaction hash, so there is none to return. The transaction happened; read its effects from the chain |
 | `cancelled by the user` | The user cancelled at sign-in |
 | `refused by the keychain: <problem>` | The request broke a [session rule](/guide/sessions#rules-the-keychain-enforces), or named a [preset](/guide/presets) the keychain does not have or that is not for your origin, and the user went back to your site |
 | `the keychain could not complete the request` | Sign-in or the transaction failed, and the user went back to your site |
 | `an answer arrived but nothing was asked` | No pending request in the store (other tab, cleared storage, different store) |
 | `the answer is not for this request` | The answer's `id` does not match the pending request |
 | `the answer is malformed` | The answer is missing a field |
+
+The two `denied by the user, but …` reasons start with `denied by the user`; an app that only needs to know that the user said no can match that prefix, but should not treat them as "nothing happened".
 
 When the request itself cannot be read or trusted, the keychain shows the reason to the user and does not answer, so your app sees only that the user did not come back:
 
@@ -177,7 +194,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 
 ### `/registry/sessions`, `/registry/sessions/list`, `/registry/sessions/remove`: the session registry
 
-Reached through the SDK's `registryClient`, which throws `Error('registry: <CODE>')`.
+Reached through the SDK's `registryClient`, which preserves the message `registry: <CODE>`.
 
 | Code | Status | Meaning |
 |---|---|---|
