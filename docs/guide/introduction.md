@@ -35,18 +35,20 @@ Kamui is an embedded wallet for Starknet apps. Your users sign in with Google on
 
 ## The words Kamui shows your users
 
-The keychain, the SDK's error texts and the reference game use one name per idea. Use the same names in your app, so a user who moves between your screens and the keychain reads one story.
+The keychain, the SDK's error texts and the reference game use one name per idea. Use the same names in your app, so a user who moves between your screens and the keychain reads one story. The same list, with the rules for a sentence a user reads, is in the [build-on-kamui skill](https://github.com/starknet-innovation/kamui/blob/main/skills/build-on-kamui/references/vocabulary.md) for coding agents.
 
 | Idea | Shown to users as | Not as |
 |---|---|---|
-| The Stark key the keychain made in the browser at sign-in (the `STARK` owner kind, the device key in these docs) | this device's key | device key, Kamui key, owner |
+| The Stark key the keychain made in the browser at sign-in (the `STARK` owner kind, the device key in these docs) | this device's key | device key, local key, private key, Kamui key |
 | A passkey owner | passkey | WebAuthn, credential, authenticator |
-| A permission a user granted to an app | session | connection, approval, permissions |
-| The requesting app | this site, named by its origin | app, dapp |
-| The network | Starknet mainnet, Starknet Sepolia | network, chain, chain id |
-| A transaction whose fee Kamui's relayer paid | paid by Kamui, or paid by your app by name | sponsored, outside execution, SNIP-9 |
-| The delay on owner, guardian and verifier changes | 48-hour waiting period | timelock, valid_after |
-| Guardians giving a device a new key | recovery | guardian op, pending op |
+| A permission a user granted to an app | session | session key, token, grant, connection, approval |
+| The requesting app | this site, or the app's name | the dapp, the client |
+| The network | Starknet mainnet, Starknet Sepolia | the network, L2, chain id |
+| A transaction whose fee Kamui's relayer paid | paid by Kamui, or paid by your app's name | sponsored, gasless, paymaster, outside execution, SNIP-9 |
+| The delay on guardian and verifier changes (owner changes take effect at once) | waiting period: 48 hours to add a guardian or verifier or change the threshold, 24 hours to remove one | timelock, valid_after, cooldown |
+| Guardians giving a device a new key | recovery | guardian op, pending op, social recovery |
+| A trusted account that can approve a recovery | guardian | recoverer, signer |
+| A key, passkey or wallet that controls the account | owner | signer, authority |
 
 Technical names stay in code and in the reference pages. Text a user reads never shows a felt, a selector, calldata, a nonce, a class hash, an HTTP status or a `SCREAMING_CASE` code: an error is one or two sentences, what happened and what to do next, with the raw text under a collapsed "Details" for support.
 
