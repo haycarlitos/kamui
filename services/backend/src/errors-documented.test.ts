@@ -57,7 +57,9 @@ test('every backend code docs/reference/errors.md lists exists in the source', (
   const codes = backendErrorCodes();
   // The first cell of a table row, when it is a code: `CODE`, `CODE: <reason>`, or several codes.
   const listed = new Set<string>();
-  for (const line of doc.split('\n')) {
+  // The integrator's sponsor-route errors have their own SDK test.
+  const backendAndSdkDocs = doc.replace(/^### Your own route\n[\s\S]*?(?=^#{1,3} )/m, '');
+  for (const line of backendAndSdkDocs.split('\n')) {
     const m = /^\| ((?:`[A-Z][A-Z0-9_]+(?:: [^`]*)?`(?:, )?)+) *\|/.exec(line);
     if (!m) continue;
     for (const code of m[1]!.matchAll(/`([A-Z][A-Z0-9_]+)/g)) listed.add(code[1]!);

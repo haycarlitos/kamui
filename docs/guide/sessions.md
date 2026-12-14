@@ -108,10 +108,9 @@ A session stops working when:
 Check before you rely on a stored session, and offer to reconnect when it is gone:
 
 ```ts
-import { forgetConnection, isConnectionAlive } from '@starknetfoundation/kamui-sdk';
+import { isConnectionAlive } from '@starknetfoundation/kamui-sdk';
 
 if (!(await isConnectionAlive(connection, provider))) {
-  forgetConnection(localStorage);
   // show "Connect with Kamui" again
 }
 ```
@@ -121,12 +120,11 @@ if (!(await isConnectionAlive(connection, provider))) {
 You do not need to ask the account before every call. `watchSession` calls you once, when the session ends, and says why:
 
 ```ts
-import { forgetConnection, watchSession } from '@starknetfoundation/kamui-sdk';
+import { watchSession } from '@starknetfoundation/kamui-sdk';
 
 const stop = watchSession(connection, provider, (end) => {
   // end.reason: 'expired' | 'revoked' | 'all-revoked' | 'owners-changed' | 'replaced' | 'gone'
-  forgetConnection(localStorage);
-  // show "Connect with Kamui" again
+  // Disable session actions and show "Connect with Kamui" again.
 });
 
 // when the page or component goes away:
@@ -166,28 +164,13 @@ Good to know:
 
 ### Renewals and the watcher
 
-A renewal registers the same key again with a new deadline, which is exactly what `replaced` reports. Two cases:
+A renewal registers the same key again. A new deadline is what the watcher reports as `replaced`.
 
 - **The page that renews.** `beginExtend` leaves the page, so its watcher goes with it. After the redirect, start a watcher on the connection `finishConnect` returns. It sees the renewal's own event as its session being set, not ended.
-- **Another tab, or a long-running process, still holding the connection from before the renewal.** Its watcher reports `replaced`, correctly: signatures made with the old deadline are refused. Do not forget the stored session there. `renewedConnection` returns what the renewal stored; carry on with it:
+- **Another tab still holding the old connection.** Its watcher can report `replaced` while the renewing tab is still at the keychain. Disable session actions in the watching tab and preserve shared storage. `forgetConnection` would delete the pending request that `finishConnect` needs. Listen for a storage update and use `renewedConnection` to pick up the saved renewal and restart the watcher.
+- **The page that renews in a popup.** `extendWithPopup` stores the renewal from this page, and a page gets no storage event for its own writes. Its watcher may report `replaced` before the popup answers. Pass the connection returned by `extendWithPopup` to `adoptRenewal(renewed)`. This picks up changes such as a new call limit even when expiry stays the same. After `stop()`, a late popup result has no effect on the watcher.
 
-```ts
-import { forgetConnection, renewedConnection, watchSession } from '@starknetfoundation/kamui-sdk';
-
-function watch(connection) {
-  return watchSession(connection, provider, (end) => {
-    const renewed = end.reason === 'replaced' ? renewedConnection(connection, localStorage) : null;
-    if (renewed) {
-      useConnection(renewed); // your app's state
-      stop = watch(renewed);
-      return;
-    }
-    forgetConnection(localStorage);
-    // show "Connect with Kamui" again
-  });
-}
-let stop = watch(connection);
-```
+<<< @/snippets/browser/watch-session.ts
 
 A renewal that keeps the same `validUntil` is not reported at all: the old connection object keeps working, since `sessionCall` reads the session's nonce base on every call. Load the stored connection anyway to pick up the new `maxCalls`.
 

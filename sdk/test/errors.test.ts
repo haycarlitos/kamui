@@ -132,8 +132,16 @@ describe('describeSponsorError', () => {
   });
 
   test('an unknown code gets a generic answer that names it', () => {
-    expect(describeSponsorError('FORBIDDEN')).toMatchObject({ retry: 'later', spent: 'unknown' });
-    expect(describeSponsorError('FORBIDDEN').hint).toContain('FORBIDDEN');
+    expect(describeSponsorError('MY_ROUTE_CODE')).toMatchObject({ retry: 'later', spent: 'unknown' });
+    expect(describeSponsorError('MY_ROUTE_CODE').hint).toContain('MY_ROUTE_CODE');
+  });
+
+  test("knows the docs' sponsor route's own refusal, and every code that route answers", () => {
+    expect(describeSponsorError('FORBIDDEN')).toMatchObject({ retry: 'never', spent: false });
+    const route = readFileSync(join(import.meta.dir, '../../docs/snippets/server/sponsor-route.ts'), 'utf8');
+    const codes = [...route.matchAll(/error: '([A-Z][A-Z0-9_]*)'/g)].map(([, code]) => code!);
+    expect(codes).toContain('FORBIDDEN');
+    for (const code of codes) expect(code in SPONSOR_ERRORS, `${code} is answered by the docs' route but not described`).toBe(true);
   });
 
   test('has an entry for every code the backend source can answer on /sponsor', () => {

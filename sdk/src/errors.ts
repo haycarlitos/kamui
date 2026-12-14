@@ -3,7 +3,7 @@ export { KamuiServiceError, KamuiSponsorError, parseRetryAfter } from './service
 // What the sponsor route's refusals mean, as fields an app can branch on instead of parsing
 // `Error.message`. The codes are the backend's (services/backend/src, every HttpError the
 // /sponsor route can answer, and the route wrapper's), plus three of the SDK's own for answers
-// that carried no code. docs/reference/errors.md lists them; sdk/test/errors.test.ts checks
+// that carried no code, and the one the docs' sponsor route (docs/snippets/server) adds. docs/reference/errors.md lists them; sdk/test/errors.test.ts checks
 // that the table below has an entry for every code the backend source can answer on /sponsor.
 
 /**
@@ -81,6 +81,8 @@ export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> =
   WALLET_CHAIN_MISMATCH: later('Kamui\'s node is on another network than this keychain.', 'An operator problem. Retry later.'),
   DURABLE_FUNDING_REQUIRED: later('Kamui cannot pay for approvals on this deployment.', 'The backend has no durable funding ledger. An operator problem.'),
   WALLET_SUBMISSION_UNCERTAIN: checkChain('The transaction may have been sent.', 'The relayer did not answer cleanly. Read the account before sending the approval again.', true),
+  // The app's own sponsor route, as the docs give it (docs/snippets/server/sponsor-route.ts).
+  FORBIDDEN: never('This app is not paying for your calls right now.', 'Your own sponsor route refused the request before it reached Kamui. The route in the docs answers 403 `FORBIDDEN` until you write `isAllowed`: sign the user in, or check your route\'s own rules.'),
   // The SDK's own, for answers without a code.
   NETWORK: checkChain('Could not reach the sponsor route.', 'The request got no answer (offline, CORS, DNS, a dropped connection, your own timeout); the original error is `cause`. It may have reached the route: check the chain for the session nonce before signing another call.'),
   HTTP_ERROR: checkChain('The sponsor route answered an error without a Kamui code.', 'Your route, a proxy or a CDN answered `status` without `{ error }`. Check its logs; pass the backend\'s body and status through unchanged. Whether the call was sent is unknown.'),
