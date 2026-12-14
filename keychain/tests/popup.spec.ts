@@ -190,6 +190,10 @@ test.describe('popup mode', () => {
 
   test('another site cannot have an answer relayed into the app', async ({ page, context }) => {
     await setup(context, page);
+    const now = new Date();
+    await page.clock.install({ time: now });
+    // Let the browser load both pages before advancing the SDK's timeout.
+    await page.clock.pauseAt(new Date(now.getTime() + 60_000));
     const popup = await start(page, 'connect', { timeoutMs: 1500 });
     await expect(popup.getByRole('heading', { name: 'Connection request' })).toBeVisible();
     // A page anyone can link to: the app's relay address with a made-up answer. The app's page
@@ -197,6 +201,8 @@ test.describe('popup mode', () => {
     const forged = btoa(JSON.stringify({ v: 1, id: '0xbad', ok: true, account: '0x1', chainId: '0x1', classHash: '0x1' })).replace(/=+$/, '');
     const other = await context.newPage();
     await other.goto(`${APP}/?kamui_popup=1#kamui=${forged}`);
+    await other.waitForURL(`${APP}/?kamui_popup=1`);
+    await page.clock.runFor(1500);
     expect(await outcome(page)).toMatchObject({ ok: false, code: 'timeout' });
   });
 });

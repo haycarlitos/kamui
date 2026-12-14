@@ -3,20 +3,26 @@
 // page with its URL. llms-full.txt is every page in sidebar order, with the snippets the pages
 // include pasted in, so one fetch holds the whole site.
 import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import type { DefaultTheme, SiteConfig } from 'vitepress';
 
 type SidebarItem = DefaultTheme.SidebarItem;
 
 const SNIPPET = /^<<< @\/(\S+?)(?:#(\S+))?(?:\{.*\})?\s*$/;
 const CONTAINER_OPEN = /^:::\s*(tip|info|warning|danger|details)\s*(.*)$/;
+const SNIPPET_LANGUAGES: Record<string, string> = { '.tsx': 'tsx', '.svelte': 'svelte', '.json': 'json' };
 
-export function pagesInOrder(sidebar: SidebarItem[] | DefaultTheme.SidebarMulti | undefined): { title: string; link: string }[] {
-  const items = Array.isArray(sidebar) ? sidebar : Object.values(sidebar ?? {}).flatMap((s) => (Array.isArray(s) ? s : s.items));
+export function pagesInOrder(
+  sidebar: SidebarItem[] | DefaultTheme.SidebarMulti | undefined,
+): { title: string; link: string }[] {
+  const items = Array.isArray(sidebar)
+    ? sidebar
+    : Object.values(sidebar ?? {}).flatMap((s) => (Array.isArray(s) ? s : s.items));
   const out: { title: string; link: string }[] = [];
   const walk = (list: SidebarItem[], section?: string) => {
     for (const item of list) {
-      if (item.link) out.push({ title: section ? `${section}: ${item.text}` : item.text ?? item.link, link: item.link });
+      if (item.link)
+        out.push({ title: section ? `${section}: ${item.text}` : (item.text ?? item.link), link: item.link });
       if (item.items) walk(item.items, item.link ? undefined : item.text);
     }
   };
@@ -33,7 +39,7 @@ export async function plainMarkdown(source: string, srcDir: string, linkBase = '
     if (snippet) {
       const [, file] = snippet;
       const code = await readFile(join(srcDir, file), 'utf8');
-      const lang = file.endsWith('.tsx') ? 'tsx' : file.endsWith('.svelte') ? 'svelte' : file.endsWith('.json') ? 'json' : 'ts';
+      const lang = SNIPPET_LANGUAGES[extname(file)] ?? 'ts';
       out.push(`\`\`\`${lang}`, `// ${file}`, code.replace(/\n$/, ''), '```');
       continue;
     }
@@ -48,7 +54,11 @@ export async function plainMarkdown(source: string, srcDir: string, linkBase = '
   }
   // Site-relative links (`/guide/sessions#renewing-a-session`) become absolute, and links to a
   // heading of the same page (`#calls-outside-the-session`) name their page, so both work out of context.
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\]\(\/(?!\/)/g, `](${linkBase}/`).replace(/\]\(#/g, `](${pageUrl}#`);
+  return out
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/\]\(\/(?!\/)/g, `](${linkBase}/`)
+    .replace(/\]\(#/g, `](${pageUrl}#`);
 }
 
 export async function writeLlmsFiles(config: SiteConfig, siteUrl: string) {
@@ -71,7 +81,14 @@ export async function writeLlmsFiles(config: SiteConfig, siteUrl: string) {
   const full: string[] = [`# ${config.site.title}`, '', `> ${config.site.description}`, '', `Source: ${url('/')}`, ''];
   for (const page of pages) {
     const source = await readFile(join(config.srcDir, `${page.link}.md`), 'utf8');
-    full.push('', '---', '', `<!-- ${url(page.link)} -->`, '', await plainMarkdown(source, config.srcDir, `${siteUrl}${base}`, url(page.link)));
+    full.push(
+      '',
+      '---',
+      '',
+      `<!-- ${url(page.link)} -->`,
+      '',
+      await plainMarkdown(source, config.srcDir, `${siteUrl}${base}`, url(page.link)),
+    );
   }
   await writeFile(join(config.outDir, 'llms.txt'), index);
   await writeFile(join(config.outDir, 'llms-full.txt'), full.join('\n') + '\n');

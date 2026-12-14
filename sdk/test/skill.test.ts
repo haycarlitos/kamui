@@ -31,11 +31,17 @@ describe('skills/build-on-kamui', () => {
   });
 
   test('imports only names the SDK exports', () => {
-    const imports = [...skill.matchAll(/import \{([^}]+)\} from '@starknetfoundation\/kamui-sdk(?:\/starknet-start)?'/g)].flatMap(
-      ([, names]) => names.split(',').map((n) => n.trim().replace(/^type /, '')).filter(Boolean),
+    const imports = [
+      ...skill.matchAll(/import \{([^}]+)\} from '@starknetfoundation\/kamui-sdk(?:\/starknet-start)?'/g),
+    ].flatMap(([, names]) =>
+      names
+        .split(',')
+        .map((n) => n.trim().replace(/^type /, ''))
+        .filter(Boolean),
     );
     expect(imports.length).toBeGreaterThan(5);
-    for (const name of imports) expect(exported.has(name), `${name} is imported by SKILL.md but not exported`).toBe(true);
+    for (const name of imports)
+      expect(exported.has(name), `${name} is imported by SKILL.md but not exported`).toBe(true);
   });
 
   test('cites only functions and classes the SDK exports', () => {
@@ -46,8 +52,10 @@ describe('skills/build-on-kamui', () => {
     for (const name of cited) expect(exported.has(name), `${name} is cited by SKILL.md but not exported`).toBe(true);
   });
 
-  test('lists sponsor error codes the backend or the docs\' route answers', () => {
-    const codes = [...skill.matchAll(/`([A-Z][A-Z0-9_]{3,})`/g)].map(([, code]) => code).filter((c) => c !== 'SCREAMING_CASE');
+  test("lists sponsor error codes the backend or the docs' route answers", () => {
+    const codes = [...skill.matchAll(/`([A-Z][A-Z0-9_]{3,})`/g)]
+      .map(([, code]) => code)
+      .filter((c) => c !== 'SCREAMING_CASE');
     expect(codes.length).toBeGreaterThan(8);
     // The backend's codes, and the docs' sponsor route's own (FORBIDDEN until isAllowed is written).
     const backend = [
@@ -57,7 +65,8 @@ describe('skills/build-on-kamui', () => {
     ]
       .map((f) => readFileSync(f, 'utf8'))
       .join('\n');
-    for (const code of codes) expect(backend.includes(code), `${code} is listed by SKILL.md but the backend never answers it`).toBe(true);
+    for (const code of codes)
+      expect(backend.includes(code), `${code} is listed by SKILL.md but the backend never answers it`).toBe(true);
   });
 
   test('points at files that exist', () => {

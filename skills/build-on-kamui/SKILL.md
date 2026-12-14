@@ -93,27 +93,12 @@ if (!prepared) {
 
    Several calls may be in flight at once; prepare them in order and send without waiting.
 
-4. Watch the session so the app reacts when it ends, instead of failing on the next call:
-
-```ts
-import { forgetConnection, renewedConnection, watchSession } from '@starknetfoundation/kamui-sdk';
-
-function watch(connection) {
-  return watchSession(connection, provider, (end) => {
-    // end.reason: 'expired' | 'revoked' | 'all-revoked' | 'owners-changed' | 'replaced' | 'gone'
-    // 'replaced' is also what a renewal made in another tab looks like: pick it up, do not forget it.
-    const renewed = end.reason === 'replaced' ? renewedConnection(connection, localStorage) : null;
-    if (renewed) {
-      useConnection(renewed); // your app's state
-      stop = watch(renewed);
-      return;
-    }
-    forgetConnection(localStorage);
-    // show "Connect with Kamui" again, with a sentence that says why
-  });
-}
-let stop = watch(connection);
-```
+4. Use `watchSession` to disable session actions and show a reason when the session ends.
+   For shared `localStorage`, copy `docs/snippets/browser/watch-session.ts`. Another tab
+   can see `replaced` before the renewing tab returns. Preserve shared storage so
+   `finishConnect` can read the pending request, then use `renewedConnection` on the next
+   storage update to adopt the renewal and restart the watcher. Stop watching when the app
+   no longer needs the connection.
 
 5. Renew before it runs out. `beginExtend(connection, options, store)` asks for new terms under
    the same key; the answer is read by `finishConnect`. Renew when under about a tenth of the

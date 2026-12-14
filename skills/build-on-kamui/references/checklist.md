@@ -11,7 +11,8 @@ Run each row against a local keychain or the hosted Sepolia keychain, with the a
 | Send a call inside the session | A transaction hash comes back and the chain shows the call from the account |
 | Send a call outside the scope | The account refuses it; the app explains the session does not cover it and offers the keychain (`beginExecute`) |
 | Use all `maxCalls` | `sessionCall` returns `null`; the app renews with `beginExtend` instead of failing |
-| Revoke the session from the keychain's account page | `watchSession` fires within about one block plus the poll interval; the app forgets the connection and shows connect again, with the reason in words |
+| Revoke the session from the keychain's account page | `watchSession` fires within about one block plus the poll interval; the app disables session actions and offers to reconnect, with the reason in words |
+| Renew in one tab while another sees `replaced` before the redirect returns | The pending approval survives. After the redirect, both tabs use the renewed connection |
 | Add a passkey to the account from the keychain | Same as a revocation, reason `owners-changed` |
 | Wrong sponsor token on the server | `APP_AUTH_REQUIRED`; the server logs it, the user sees "the app cannot pay right now", never the code |
 | Time out the sponsor route on purpose, then retry | The app checks the chain (`isConnectionAlive`, the next nonce) before sending the same work again |
