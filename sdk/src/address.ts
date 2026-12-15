@@ -58,3 +58,26 @@ export function deployAccountCall(classHash: string, aud: string, accountIdentit
     '0x0',
   ).calls[0]!;
 }
+
+/**
+ * The account a login maps to when a deployment serves more than one class: the first class in
+ * `classHashes` whose address is deployed, or null when none is. Pass the current class first,
+ * then the legacy ones, so a user with an account on both signs in to the current one.
+ */
+export async function findDeployedAccount(
+  classHashes: readonly string[],
+  claims: LoginClaims,
+  pepper: BigNumberish,
+  provider: { getClassHashAt(address: string): Promise<string> },
+): Promise<{ classHash: string; account: string } | null> {
+  for (const classHash of classHashes) {
+    const account = accountAddressFromLogin(classHash, claims, pepper);
+    try {
+      await provider.getClassHashAt(account);
+      return { classHash, account };
+    } catch {
+      // Not deployed under this class (CONTRACT_NOT_FOUND), or unreadable: try the next.
+    }
+  }
+  return null;
+}

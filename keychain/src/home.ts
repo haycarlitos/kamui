@@ -22,6 +22,7 @@ import { ethereumProvider, ethereumWalletAcceptance, inWords, starknetWalletAcce
 import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, guardianCalls, readGuardians, recoveryWords, starknetWalletGuardian, totalWeight, type GuardianState } from './guardians';
 import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
+import { movingSection } from './migration';
 import { addressCode, ask, button, copyable, el, noteDone, sameFelt, show, status, table, takeDone } from './ui';
 import { localTime, plural } from './time';
 
@@ -255,7 +256,7 @@ function ownerLabel(owner: OwnerRecord, signing: Signing): string {
  * on this page, and how many are done. A row that cannot apply here (the recovery file on a
  * device that signed in with a passkey) is left out of the count rather than shown undone.
  */
-function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: GuardianState, canAddPasskey: boolean): { nodes: Node[]; refresh: () => void } {
+function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: GuardianState, canAddPasskey: boolean): { nodes: Node[]; refresh: () => void; allDone: () => boolean } {
   const heading = el('h2', 'Protect this account');
   const progress = el('p', '', 'note');
   const list = el('ul', '', 'checklist');
@@ -288,9 +289,11 @@ function checklist(record: AccountRecord, owners: OwnerRecord[], guardians: Guar
     const done = rows.filter((item) => item.classList.contains('checked')).length;
     progress.textContent = done === rows.length ? 'All done.' : `${done} of ${rows.length} done.`;
     list.replaceChildren(...rows);
+    allDone = done === rows.length;
   };
+  let allDone = false;
   refresh();
-  return { nodes: [heading, progress, list], refresh };
+  return { nodes: [heading, progress, list], refresh, allDone: () => allDone };
 }
 
 function recoveryFileSection(record: AccountRecord, refreshChecklist: () => void): Node[] {
@@ -398,6 +401,8 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     ...recovered,
     el('h2', 'Your account'),
     table([], [['Address', copyable(record.account)]]),
+    // An account on a legacy class, or the new account of a move in progress: the move's steps.
+    ...(await movingSection(page, resume, protect.allDone())),
     ...protect.nodes,
     el('h2', `Owners (${owners.length} of ${MAX_OWNERS})`),
     table(['', 'Key', ''], ownerRows),
