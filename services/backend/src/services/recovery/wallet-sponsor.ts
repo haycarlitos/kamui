@@ -7,7 +7,9 @@ import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import type { FundingController } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
+import { readServedClass } from './account-class';
 import { validateManagementCall } from './management';
+import { assertSweepTokens, checkSweepRecipient, parseSweepCalls, type SweepContext } from './sweep';
 import { CONTRACT_BOUND, bad } from './management/shapes';
 import { maxFee, requireSignedFeeBounds } from './fees';
 import { relayerRefusal, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
@@ -17,7 +19,13 @@ import { shortStringFelt } from '../../short-string';
 export type WalletSponsorContext = {
   provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'>;
   relayer: Pick<Account, 'estimateInvokeFee' | 'execute'> & Partial<Pick<Account, 'getNonce'>>;
+  /** The class new accounts deploy with. */
   classHash: string;
+  /** Every class served, current first (account-class.ts). Unset means the current class alone. */
+  knownClassHashes?: readonly string[];
+  /** For a sweep (sweep.ts): the audiences the recipient may be derived for, and the tokens paid for. */
+  audiences?: SweepContext['audiences'];
+  sweepTokens?: SweepContext['sweepTokens'];
   chainId: string;
   funding?: FundingController;
   paymaster?: SponsoredPaymaster;
@@ -47,20 +55,28 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
   const message=execution.typedData.message as Record<string,any>;
   const calls=message.Calls as {To:string;Selector:string;Calldata:string[]}[];
   if (!calls.length || calls.length>MAX_WALLET_CALLS) bad();
-  for (const call of calls) {
+  // Either the account's own management calls, or a sweep of its funds to the same user's
+  // account on the current class (sweep.ts); never both in one request.
+  const sweep=parseSweepCalls(BigInt(request.account),calls);
+  if (!sweep) for (const call of calls) {
     if (BigInt(call.To) !== BigInt(request.account)) bad();
     validateManagementCall(BigInt(request.account),call.Selector,call.Calldata,now);
   }
   const messageHash=typedData.getMessageHash(execution.typedData,request.account);
   // One paid attempt for an account/nonce, even if a signer changes calls or signature.
   const debitId=hash.computePoseidonHashOnElements([shortStringFelt('kamui.wallet.v1'),chainId,request.account,message.Nonce]);
-  return {request,execution,messageHash,debitId,nonce:message.Nonce as string};
+  return {request,execution,messageHash,debitId,nonce:message.Nonce as string,sweep};
 }
 
+/** The metric label a request is counted under: the account's own management, or a sweep. */
+export const walletBudgetLabel=(parsed:{sweep:unknown}|undefined)=>parsed?.sweep?'wallet_sweep':'wallet';
 
-async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
+
+async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext, onParsed:(parsed:ReturnType<typeof parseWalletManagement>)=>void): Promise<SponsorResult> {
   const now=ctx.now ?? (()=>Math.floor(Date.now()/1000));
   const parsed=parseWalletManagement(body,ctx.chainId,now());
+  onParsed(parsed);
+  if (parsed.sweep) assertSweepTokens(parsed.sweep,ctx);
   if (!ctx.funding || ctx.funding.durable === false) throw new HttpError(503,'DURABLE_FUNDING_REQUIRED');
   await ctx.assertPaidAvailable?.();
   let debited=false;
@@ -69,10 +85,8 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();
     if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503,'WALLET_CHAIN_MISMATCH');
-    let classHash:string;
-    try {classHash=await ctx.provider.getClassHashAt(parsed.request.account);}
-    catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400,'ACCOUNT_NOT_DEPLOYED'); throw error;}
-    if (BigInt(classHash)!==BigInt(ctx.classHash)) throw new HttpError(400,'WRONG_CLASS');
+    const classHash=await readServedClass(ctx.provider,parsed.request.account,ctx);
+    if (parsed.sweep) await checkSweepRecipient(parsed.sweep,parsed.request.account,classHash,ctx);
     let signature:string[];
     try {signature=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_signature',calldata:ownerSignatureCalldata(parsed.messageHash,parsed.execution.signature)});}
     catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_ERROR')) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE'); throw error;}
@@ -124,18 +138,19 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
 
 /** Fixed-label telemetry only; no owner signature, calldata, nonce or account is logged. */
 export async function sponsorWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
+  let parsed:ReturnType<typeof parseWalletManagement>|undefined;
   try {
-    const result=await fundWalletManagement(body,ctx);
+    const result=await fundWalletManagement(body,ctx,(p)=>{parsed=p;});
     if (typeof result?.transaction_hash !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(result.transaction_hash) || BigInt(result.transaction_hash) === 0n || BigInt(result.transaction_hash) >= FELT_BOUND) throw new HttpError(502,'WALLET_SUBMISSION_UNCERTAIN');
-    metrics.sponsor.inc({budget:'wallet',decision:'sponsored'});
+    metrics.sponsor.inc({budget:walletBudgetLabel(parsed),decision:'sponsored'});
     if (!ctx.paymaster) metrics.relayerTransactions.inc({kind:'wallet'});
-    log('info','wallet_sponsored',{tx:result.transaction_hash});
+    log('info',parsed?.sweep?'wallet_sweep_sponsored':'wallet_sponsored',{tx:result.transaction_hash});
     return result;
   } catch(error) {
     const code=error instanceof HttpError?error.message:'';
     const relayerFailure = code === 'RELAYER_BUSY' || code === 'RELAYER_UNFUNDED' || code === 'RELAYER_VALIDATION_FAILED';
     const decision = relayerFailure ? code.toLowerCase() : error instanceof HttpError && error.status < 500 ? 'refused' : 'failed';
-    metrics.sponsor.inc({ budget: 'wallet', decision });
+    metrics.sponsor.inc({ budget: walletBudgetLabel(parsed), decision });
     throw error;
   }
 }

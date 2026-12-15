@@ -37,6 +37,26 @@ test('a leftover REGISTRY_JOURNAL_MODE other than DELETE is logged as ignored', 
   }
 });
 
+test('a recovery store bound to a legacy class is rebound to the current one once, and logged; any other binding refuses', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kamui-rebind-'));
+  const env = { REGISTRY_DB: join(dir, 'registry.sqlite'), RECOVERY_DB: join(dir, 'recovery.sqlite') };
+  const lines: string[] = [];
+  const previous = setLogSink((line) => { lines.push(line); });
+  try {
+    await (await openBackendStorage(env, '0x534e5f5345504f4c4941:0x1', () => {})).close();
+    await expect(openBackendStorage(env, '0x534e5f5345504f4c4941:0x2', () => {})).rejects.toThrow('RECOVERY_DB_NETWORK_MISMATCH');
+    await (await openBackendStorage(env, { current: '0x534e5f5345504f4c4941:0x2', legacy: ['0x534e5f5345504f4c4941:0x1'] }, () => {})).close();
+    expect(lines.map((line) => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'recovery_db_rebound', from: '0x534e5f5345504f4c4941:0x1', to: '0x534e5f5345504f4c4941:0x2' })]);
+    // Rebound: the plain current binding opens it, and the old binding no longer does.
+    await (await openBackendStorage(env, '0x534e5f5345504f4c4941:0x2', () => {})).close();
+    await expect(openBackendStorage(env, '0x534e5f5345504f4c4941:0x1', () => {})).rejects.toThrow('RECOVERY_DB_NETWORK_MISMATCH');
+    expect(lines).toHaveLength(1);
+  } finally {
+    setLogSink(previous);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test.each(['registry.sqlite', 'recovery.sqlite'])('converting %s from WAL can be retried after closing another connection', async (file) => {
   const dir = mkdtempSync(join(tmpdir(), 'kamui-wal-'));
   const path = join(dir, file);

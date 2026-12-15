@@ -14,6 +14,7 @@ import { relayerRefusal, type SponsorResult } from './sponsor';
 import { beforeRelayerSend, nextRelayerNonce, relayerSendOutcome, sendWithRelayerNonce, signedMaxFee, signedTransactionHash, withRelayerLock } from './transaction';
 import type { GuardianRelayAttempt } from '../sponsor/funding';
 import type { WalletSponsorContext } from './wallet-sponsor';
+import { readServedClass } from './account-class';
 import { shortStringFelt } from '../../short-string';
 
 export type GuardianRecoveryRequest = {
@@ -113,10 +114,7 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
   return withRelayerLock(ctx.relayer as Account, async () => {
     await ctx.assertPaidAvailable?.();
     if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503, 'WALLET_CHAIN_MISMATCH');
-    let classHash: string;
-    try { classHash = await ctx.provider.getClassHashAt(parsed.account); }
-    catch (error) { if (error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400, 'ACCOUNT_NOT_DEPLOYED'); throw error; }
-    if (BigInt(classHash) !== BigInt(ctx.classHash)) throw new HttpError(400, 'WRONG_CLASS');
+    await readServedClass(ctx.provider, parsed.account, ctx);
     // One paid attempt at a time per account, action and recovery nonce. The nonce moves with
     // every initiation, cancellation, finalization and clearing, so a step that happened is
     // refused by the account. A step whose paid transaction failed on chain without moving the
