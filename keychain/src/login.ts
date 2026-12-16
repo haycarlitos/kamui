@@ -436,19 +436,8 @@ export async function finishLogin() {
 }
 
 async function finishLoginHeld() {
-  // Take the token out of the address bar, and the recovery file out of storage, before
-  // anything can fail.
-  const fragment = location.hash;
-  history.replaceState(null, '', '/');
-  const stored = sessionStorage.getItem(ATTEMPT);
-  sessionStorage.removeItem(ATTEMPT);
-  const device = await loadPendingDevice();
-  const file = await takePendingPepperFile();
-  if (!stored || !device) throw new Error('This sign-in was not started here. Please start again.');
-  const { attempt, fromFile, forClass, movingFrom } = JSON.parse(stored) as StoredAttempt;
-
-  const response = parseLoginRedirect(fragment, attempt);
-  if (!response) throw new Error('No sign-in answer was found.');
+  const taken = await takeStoredAttempt();
+  const { attempt, movingFrom, response, device } = taken;
   if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
 
   const progress = signInProgress();
@@ -459,34 +448,11 @@ async function finishLoginHeld() {
     progress.note(text);
   };
   let login: Awaited<ReturnType<typeof completeLogin>>;
-  let pepper: Pepper;
   let record: AccountRecord;
   const chainId = await provider.getChainId();
   try {
     tell('Looking up your account…');
-    // The class of the account this sign-in is for: the current class, unless the user's
-    // account exists only under a legacy class (then they sign in to that one), the recovery file
-    // says otherwise, or the sign-in was pinned (a move always goes to the current class).
-    let classHash = forClass ?? config.classHash;
-    if (fromFile) {
-      // The sign-in was started with a recovery file. The lookup service is not asked, and is
-      // not fallen back to: if the file is gone or is someone else's, the sign-in stops.
-      if (!file) throw new Error('The recovery file you chose is no longer here. Please start again.');
-      try {
-        pepper = pepperFromFile(file, response.claims, chainId);
-      } catch {
-        throw new Error('This recovery file does not belong to the account you signed in with. Nothing was changed. Start again with the right file, or without one.');
-      }
-      // The file names the class its account was made with; readRecoveryFile checked it is served here.
-      classHash = file.classHash;
-    } else {
-      pepper = await fetchPepper({ serviceUrl: config.pepperUrl, idToken: response.idToken, attempt, device });
-      if (!forClass && servedClasses().length > 1) {
-        tell('Checking your account on Starknet…');
-        const found = await findDeployedAccount(servedClasses().map((served) => served.classHash), response.claims, pepper.pepper, provider);
-        if (found) classHash = found.classHash;
-      }
-    }
+    const { pepper, classHash } = await pepperAndClass(taken, chainId, tell);
     const served = servedClass(classHash);
     if (!served) throw new Error('This sign-in is for another version of the Kamui account and cannot be used here.');
     if (!provesHere(served)) {
@@ -504,54 +470,112 @@ async function finishLoginHeld() {
       ...(movingFrom ? { movingFrom } : {}),
     };
     await savePendingAccount(record);
-
-    tell('Checking your account on Starknet…');
-    const proving = new AbortController();
-    const cancel = button('Cancel the sign-in', () => proving.abort());
-    view.append(cancel);
-    // Leaving the page now would lose minutes of proving, or a submission in flight.
-    const unguard = guardLeaving();
-    try {
-      login = await completeLogin({
-        provider,
-        backend: browserRecoverBackend({
-          apiUrl: config.apiUrl, provider, classHash: record.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
-          assertSupported: assertProvingAvailable,
-          onStatus: tell,
-          onSubmitting: () => cancel.remove(), // A broadcast cannot be cancelled by closing a Worker.
-          // A legacy class proves against the registry and executor its own entry pins.
-          prove: browserProver({ chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, onStatus: tell, signal: proving.signal }),
-        }),
-        chainId,
-        classHash: record.classHash,
-        idToken: response.idToken,
-        attempt,
-        device,
-        pepper,
-      });
-    } finally {
-      unguard();
-      cancel.remove();
-    }
+    login = await proveAndSubmit(record, served, taken, pepper, tell);
   } finally {
     progress.stop();
   }
 
-  if (movingFrom) {
-    // The login being replaced is kept, so this device can still sign for the account it leaves
-    // (the funds move from there). Gone meanwhile: the move cannot be finished from here, and
-    // the account page says so.
-    const previous = await loadLogin();
-    if (previous && sameFelt(previous.account.account, movingFrom.account)) await savePrevious(previous);
-  }
+  if (movingFrom) await keepPreviousLogin(movingFrom.account);
   await saveLogin(storedStarkOwner(device), { ...record, account: login.account }, { consumePending: true });
   const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
-  noteDone(
-    movingFrom
-      ? (login.existed ? 'Signed in to your new account; this device is one of its owners. Next: move your funds to it.' : 'Your new account is ready, and this device is its owner. Next: move your funds to it.')
-      : login.existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.',
-    transaction,
-  );
+  noteDone(doneMessage(Boolean(movingFrom), login.existed), transaction);
   await askToKeepStorage();
   status('');
+}
+
+/**
+ * The attempt this redirect answers: the token out of the address bar, and the stored attempt,
+ * device and recovery file out of storage, all before anything can fail.
+ */
+async function takeStoredAttempt() {
+  const fragment = location.hash;
+  history.replaceState(null, '', '/');
+  const stored = sessionStorage.getItem(ATTEMPT);
+  sessionStorage.removeItem(ATTEMPT);
+  const device = await loadPendingDevice();
+  const file = await takePendingPepperFile();
+  if (!stored || !device) throw new Error('This sign-in was not started here. Please start again.');
+  const attempt = JSON.parse(stored) as StoredAttempt;
+  const response = parseLoginRedirect(fragment, attempt.attempt);
+  if (!response) throw new Error('No sign-in answer was found.');
+  return { ...attempt, device, file, response };
+}
+
+type TakenAttempt = Awaited<ReturnType<typeof takeStoredAttempt>>;
+
+/**
+ * The pepper, and the class of the account this sign-in is for: the current class, unless the
+ * user's account exists only under a legacy class (then they sign in to that one), the recovery
+ * file says otherwise, or the sign-in was pinned (a move always goes to the current class).
+ */
+async function pepperAndClass(taken: TakenAttempt, chainId: string, tell: (text: string) => void) {
+  const { fromFile, forClass, file, response, attempt, device } = taken;
+  if (fromFile) {
+    // The sign-in was started with a recovery file. The lookup service is not asked, and is
+    // not fallen back to: if the file is gone or is someone else's, the sign-in stops.
+    if (!file) throw new Error('The recovery file you chose is no longer here. Please start again.');
+    let pepper: Pepper;
+    try {
+      pepper = pepperFromFile(file, response.claims, chainId);
+    } catch {
+      throw new Error('This recovery file does not belong to the account you signed in with. Nothing was changed. Start again with the right file, or without one.');
+    }
+    // The file names the class its account was made with; readRecoveryFile checked it is served here.
+    return { pepper, classHash: file.classHash };
+  }
+  const pepper = await fetchPepper({ serviceUrl: config.pepperUrl, idToken: response.idToken, attempt, device });
+  let classHash = forClass ?? config.classHash;
+  if (!forClass && servedClasses().length > 1) {
+    tell('Checking your account on Starknet…');
+    const found = await findDeployedAccount(servedClasses().map((served) => served.classHash), response.claims, pepper.pepper, provider);
+    if (found) classHash = found.classHash;
+  }
+  return { pepper, classHash };
+}
+
+/** Proves the login and submits it, with a cancel button while proving and a leave guard throughout. */
+async function proveAndSubmit(record: AccountRecord, served: NonNullable<ReturnType<typeof servedClass>>, taken: TakenAttempt, pepper: Pepper, tell: (text: string) => void) {
+  tell('Checking your account on Starknet…');
+  const proving = new AbortController();
+  const cancel = button('Cancel the sign-in', () => proving.abort());
+  view.append(cancel);
+  // Leaving the page now would lose minutes of proving, or a submission in flight.
+  const unguard = guardLeaving();
+  try {
+    return await completeLogin({
+      provider,
+      backend: browserRecoverBackend({
+        apiUrl: config.apiUrl, provider, classHash: record.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
+        assertSupported: assertProvingAvailable,
+        onStatus: tell,
+        onSubmitting: () => cancel.remove(), // A broadcast cannot be cancelled by closing a Worker.
+        // A legacy class proves against the registry and executor its own entry pins.
+        prove: browserProver({ chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, onStatus: tell, signal: proving.signal }),
+      }),
+      chainId: record.chainId,
+      classHash: record.classHash,
+      idToken: taken.response.idToken,
+      attempt: taken.attempt,
+      device: taken.device,
+      pepper,
+    });
+  } finally {
+    unguard();
+    cancel.remove();
+  }
+}
+
+/**
+ * The login being replaced by a move is kept, so this device can still sign for the account it
+ * leaves (the funds move from there). Gone meanwhile: the move cannot be finished from here, and
+ * the account page says so.
+ */
+async function keepPreviousLogin(movingFromAccount: string) {
+  const previous = await loadLogin();
+  if (previous && sameFelt(previous.account.account, movingFromAccount)) await savePrevious(previous);
+}
+
+function doneMessage(moving: boolean, existed: boolean): string {
+  if (moving) return existed ? 'Signed in to your new account; this device is one of its owners. Next: move your funds to it.' : 'Your new account is ready, and this device is its owner. Next: move your funds to it.';
+  return existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.';
 }

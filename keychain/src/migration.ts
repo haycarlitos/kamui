@@ -49,9 +49,18 @@ function legacyAccountSteps(record: AccountRecord, resume: Resume): Node[] {
   const heading = el('h2', HEADING);
   heading.id = 'move-account';
   const list = el('ul', '', 'checklist');
-  const create = step(false, 'Create your new account: continue with the same sign-in you used for this one. The key this device signs with becomes the first owner of the new account, and no session on this account ends.');
+  const create = step(
+    false,
+    'Create your new account: continue with the same sign-in you used for this one. The key this device signs with becomes the first owner of the new account, and no session on this account ends.',
+  );
   if (config.browserProving === false) {
-    create.append(el('p', `Creating the new account needs a ${signInServices()} sign-in, which is not available on this network yet.`, 'warn'));
+    create.append(
+      el(
+        'p',
+        `Creating the new account needs a ${signInServices()} sign-in, which is not available on this network yet.`,
+        'warn',
+      ),
+    );
   } else {
     const start = (via: LoginProvider) => async () => {
       await startMovingLogin(via, { account: record.account, classHash: record.classHash }, resume);
@@ -59,16 +68,26 @@ function legacyAccountSteps(record: AccountRecord, resume: Resume): Node[] {
     const actions = el('p');
     actions.append(button('Continue with Google', start('google'), true));
     if (config.appleClientId) actions.append(' ', button('Continue with Apple', start('apple'), true));
-    create.append(actions, el('p', 'Signing in takes a few minutes the first time, as it did for this account.', 'note'));
+    create.append(
+      actions,
+      el('p', 'Signing in takes a few minutes the first time, as it did for this account.', 'note'),
+    );
   }
   list.append(
     create,
-    step(false, 'Move your funds: STRK, ETH and the other tokens Kamui lists, from this account to the new one, in one transaction that Kamui pays for.'),
+    step(
+      false,
+      'Move your funds: STRK, ETH and the other tokens Kamui lists, from this account to the new one, in one transaction that Kamui pays for.',
+    ),
     step(false, `Protect the new account: add a passkey and guardians to it again. ${STAYS}`),
   );
   return [
     heading,
-    el('p', 'Kamui accounts now run a newer version. This account keeps working as it is; moving gives you an account on the new version and brings your funds over, in three steps.', 'note'),
+    el(
+      'p',
+      'Kamui accounts now run a newer version. This account keeps working as it is; moving gives you an account on the new version and brings your funds over, in three steps.',
+      'note',
+    ),
     list,
   ];
 }
@@ -78,16 +97,24 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
   const heading = el('h2', HEADING);
   heading.id = 'move-account';
   const previous = await loadPrevious();
-  const finish = (label: string, question: string) => button(label, async (): Promise<false | void> => {
-    if (!(await ask(question, 'Yes, finish'))) return false;
-    if (!(await finishMoving(record))) throw new Error('The account changed in another tab. Reload this page.');
-    await resume();
-  });
+  const finish = (label: string, question: string) =>
+    button(label, async (): Promise<false | void> => {
+      if (!(await ask(question, 'Yes, finish'))) return false;
+      if (!(await finishMoving(record))) throw new Error('The account changed in another tab. Reload this page.');
+      await resume();
+    });
   if (!previous || !sameFelt(previous.account.account, from.account)) {
     return [
       heading,
-      el('p', `This account was created to replace ${short(from.account)}, but that account is no longer signed in on this device, so its funds cannot be moved from here. Sign in to it where it still is, and move them from there.`, 'warn'),
-      finish('Finish without moving', 'Finish the move without moving any funds? This page then shows only the new account.'),
+      el(
+        'p',
+        `This account was created to replace ${short(from.account)}, but that account is no longer signed in on this device, so its funds cannot be moved from here. Sign in to it where it still is, and move them from there.`,
+        'warn',
+      ),
+      finish(
+        'Finish without moving',
+        'Finish the move without moving any funds? This page then shows only the new account.',
+      ),
     ];
   }
 
@@ -101,7 +128,12 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
   const list = el('ul', '', 'checklist');
   const move = toMove.length
     ? step(false, `Move your funds: ${inWords(toMove)} are still in the previous account.`)
-    : step(true, from.movedAt ? 'Your funds were moved to this account.' : 'Nothing to move: the previous account holds none of the tokens Kamui moves.');
+    : step(
+        true,
+        from.movedAt
+          ? 'Your funds were moved to this account.'
+          : 'Nothing to move: the previous account holds none of the tokens Kamui moves.',
+      );
   list.append(
     step(true, 'Your new account exists, and this device is one of its owners.'),
     move,
@@ -112,30 +144,72 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
     heading,
     el('p', `This account replaces ${short(from.account)}, which runs an older version of Kamui.`, 'note'),
     list,
-    table(['', ''], [['Previous account', copyable(from.account)], ['This account', copyable(record.account)]]),
+    table(
+      ['', ''],
+      [
+        ['Previous account', copyable(from.account)],
+        ['This account', copyable(record.account)],
+      ],
+    ),
   ];
   if (balances.length) {
-    nodes.push(table(['Token', 'In the previous account'], balances.map((entry) => [tokenCell(entry.info), entry.unreadable ? 'could not be read' : describeAmount(entry.balance, entry.info)])));
+    nodes.push(
+      table(
+        ['Token', 'In the previous account'],
+        balances.map((entry) => [
+          tokenCell(entry.info),
+          entry.unreadable ? 'could not be read' : describeAmount(entry.balance, entry.info),
+        ]),
+      ),
+    );
   }
-  if (unreadable.length) nodes.push(el('p', 'A token that could not be read is left where it is. Reload the page to try again.', 'warn'));
+  if (unreadable.length)
+    nodes.push(el('p', 'A token that could not be read is left where it is. Reload the page to try again.', 'warn'));
   if (toMove.length) {
     nodes.push(
-      el('p', 'Everything listed moves in one transaction from the previous account to this one. Kamui pays for it, and accepts only your own new account as the destination.', 'note'),
-      button('Move everything to the new account', async (): Promise<false | void> => {
-        if (!(await ask(`Move ${inWords(toMove)} from ${short(from.account)} to this account? Kamui pays for the transaction.`, 'Yes, move it'))) return false;
-        status('Moving your funds…');
-        const submit = ownerSubmission(signingFor(previous.owner, previous.account), () => status('Waiting for Starknet…'));
-        const calls: Call[] = toMove.map((entry) => ({ contractAddress: entry.token, entrypoint: 'transfer', calldata: [record.account, ...u256Calldata(entry.balance)] }));
-        const hash = await submit(calls, '/wallet/sponsor');
-        await markMoved(record).catch(() => {});
-        noteDone(`Moved ${inWords(toMove)} to this account.`, { hash, chainId: record.chainId });
-        await resume();
-      }, true),
+      el(
+        'p',
+        'Everything listed moves in one transaction from the previous account to this one. Kamui pays for it, and accepts only your own new account as the destination.',
+        'note',
+      ),
+      button(
+        'Move everything to the new account',
+        async (): Promise<false | void> => {
+          if (
+            !(await ask(
+              `Move ${inWords(toMove)} from ${short(from.account)} to this account? Kamui pays for the transaction.`,
+              'Yes, move it',
+            ))
+          )
+            return false;
+          status('Moving your funds…');
+          const submit = ownerSubmission(signingFor(previous.owner, previous.account), () =>
+            status('Waiting for Starknet…'),
+          );
+          const calls: Call[] = toMove.map((entry) => ({
+            contractAddress: entry.token,
+            entrypoint: 'transfer',
+            calldata: [record.account, ...u256Calldata(entry.balance)],
+          }));
+          const hash = await submit(calls, '/wallet/sponsor');
+          await markMoved(record).catch(() => {});
+          noteDone(`Moved ${inWords(toMove)} to this account.`, { hash, chainId: record.chainId });
+          await resume();
+        },
+        true,
+      ),
     );
   } else {
     nodes.push(
-      el('p', 'The previous account stays on Starknet with its owners, guardians and sessions, and the owner this device signed in with there stays an owner of it. Finishing only makes this page show your new account alone.', 'note'),
-      finish('Finish moving', 'Finish the move? This page then shows only the new account; the previous one stays on Starknet as it is.'),
+      el(
+        'p',
+        'The previous account stays on Starknet with its owners, guardians and sessions, and the owner this device signed in with there stays an owner of it. Finishing only makes this page show your new account alone.',
+        'note',
+      ),
+      finish(
+        'Finish moving',
+        'Finish the move? This page then shows only the new account; the previous one stays on Starknet as it is.',
+      ),
     );
   }
   return nodes;

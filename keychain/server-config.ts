@@ -133,57 +133,66 @@ export function chainProfile(env: Record<string, string | undefined>, deployment
   // The shared readers take one map: the environment over the backend's file, as everywhere here.
   const vars: Record<string, string | undefined> = { ...deployments };
   for (const [name, value] of Object.entries(env)) if (value !== undefined) vars[name] = value;
+  const classHash = env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH');
+  // The classes still served next to the current one; the current one is never listed as legacy.
+  const legacy = legacyAccountClassHashes(chain, vars).filter((hash) => !sameClass(hash, classHash));
   const tokens = sweepTokens(chain, vars);
-  if (chain === 'SN_SEPOLIA') {
-    const proverExecutor = env.PROVER_EXECUTOR_ADDRESS ?? deployments.PROVER_EXECUTOR_ADDRESS ?? '';
-    const jwkRegistry = env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '';
-    const classHash = env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH');
-    return {
-      chain,
-      browserProving: true,
-      proverRpcUrl: SEPOLIA_PROVER_RPC,
-      proverRpcFallbackUrl: SEPOLIA_PROVER_RPC_FALLBACK,
-      proverExecutor,
-      jwkRegistry,
-      classHash,
-      // Every Sepolia class is built for the one Sepolia registry, so a legacy class proves as the current one does.
-      legacyClasses: legacyAccountClassHashes(chain, vars).filter((legacy) => !sameClass(legacy, classHash)).map((legacy) => ({ classHash: legacy, jwkRegistry, proverExecutor })),
-      sweepTokens: tokens,
-      defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10',
-      ignored: [],
-    };
-  }
-  if (chain === 'SN_MAIN') {
-    const classHash = env.KAMUI_ACCOUNT_CLASS_HASH ?? prefixed('KAMUI_ACCOUNT_CLASS_HASH');
-    // A legacy class proves against the registry and executor its own table entry pins, and only
-    // if it is production; otherwise it is served for passkeys and guardians alone.
-    const legacyClasses = legacyAccountClassHashes(chain, vars).filter((legacy) => !sameClass(legacy, classHash)).map((legacy) => {
-      const known = mainnetClassRegistry(legacy, registries);
-      const proves = !!known?.production && nonzeroFelt(known.executor);
-      return { classHash: legacy, jwkRegistry: proves ? known!.registry : '', proverExecutor: proves ? known!.executor! : '' };
-    });
-    // The class decides the registry (class-registry.ts). A JWK_REGISTRY_ADDRESS that names
-    // another one refuses startup: proofs against it would fail at submission, after minutes of proving.
-    const entry = assertMainnetRegistryMatchesClass(classHash, { JWK_REGISTRY_ADDRESS: env.JWK_REGISTRY_ADDRESS }, registries);
-    // A production class also pins its executor: PROVER_EXECUTOR_ADDRESS may be left unset, and
-    // if set must be that executor or startup fails.
-    const executor = entry?.production ? mainnetClassExecutor(entry, env.PROVER_EXECUTOR_ADDRESS) : undefined;
-    const proving = !!entry?.production && nonzeroFelt(executor);
-    return {
-      chain,
-      browserProving: proving,
-      proverRpcUrl: proving ? MAINNET_PROVER_RPC : '',
-      proverRpcFallbackUrl: proving ? MAINNET_PROVER_RPC_FALLBACK : '',
-      proverExecutor: proving ? executor! : '',
-      jwkRegistry: proving ? entry!.registry : '',
-      classHash,
-      legacyClasses,
-      sweepTokens: tokens,
-      defaultRpcUrl: undefined,
-      ignored: proving ? [] : (['PROVER_EXECUTOR_ADDRESS', 'JWK_REGISTRY_ADDRESS'] as const).filter((name) => env[name]),
-    };
-  }
+  if (chain === 'SN_SEPOLIA') return sepoliaProfile(env, deployments, prefixed, classHash, legacy, tokens);
+  if (chain === 'SN_MAIN') return mainnetProfile(env, classHash, legacy, tokens, registries);
   throw new Error('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
+}
+
+function sepoliaProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, prefixed: (name: string) => string | undefined, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens']): ChainProfile {
+  const proverExecutor = env.PROVER_EXECUTOR_ADDRESS ?? deployments.PROVER_EXECUTOR_ADDRESS ?? '';
+  const jwkRegistry = env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '';
+  return {
+    chain: 'SN_SEPOLIA',
+    browserProving: true,
+    proverRpcUrl: SEPOLIA_PROVER_RPC,
+    proverRpcFallbackUrl: SEPOLIA_PROVER_RPC_FALLBACK,
+    proverExecutor,
+    jwkRegistry,
+    classHash,
+    // Every Sepolia class is built for the one Sepolia registry, so a legacy class proves as the current one does.
+    legacyClasses: legacy.map((hash) => ({ classHash: hash, jwkRegistry, proverExecutor })),
+    sweepTokens: tokens,
+    defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10',
+    ignored: [],
+  };
+}
+
+function mainnetProfile(env: Record<string, string | undefined>, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens'], registries: Readonly<Record<string, ClassRegistry>>): ChainProfile {
+  const legacyClasses = legacy.map((hash) => mainnetLegacyClass(hash, registries));
+  // The class decides the registry (class-registry.ts). A JWK_REGISTRY_ADDRESS that names
+  // another one refuses startup: proofs against it would fail at submission, after minutes of proving.
+  const entry = assertMainnetRegistryMatchesClass(classHash, { JWK_REGISTRY_ADDRESS: env.JWK_REGISTRY_ADDRESS }, registries);
+  // A production class also pins its executor: PROVER_EXECUTOR_ADDRESS may be left unset, and
+  // if set must be that executor or startup fails.
+  const executor = entry?.production ? mainnetClassExecutor(entry, env.PROVER_EXECUTOR_ADDRESS) : undefined;
+  const proving = !!entry?.production && nonzeroFelt(executor);
+  return {
+    chain: 'SN_MAIN',
+    browserProving: proving,
+    proverRpcUrl: proving ? MAINNET_PROVER_RPC : '',
+    proverRpcFallbackUrl: proving ? MAINNET_PROVER_RPC_FALLBACK : '',
+    proverExecutor: proving ? executor! : '',
+    jwkRegistry: proving ? entry!.registry : '',
+    classHash,
+    legacyClasses,
+    sweepTokens: tokens,
+    defaultRpcUrl: undefined,
+    ignored: proving ? [] : (['PROVER_EXECUTOR_ADDRESS', 'JWK_REGISTRY_ADDRESS'] as const).filter((name) => env[name]),
+  };
+}
+
+/**
+ * A legacy class on mainnet proves against the registry and executor its own table entry pins,
+ * and only if it is production; otherwise it is served for passkeys and guardians alone.
+ */
+function mainnetLegacyClass(classHash: string, registries: Readonly<Record<string, ClassRegistry>>): ChainProfile['legacyClasses'][number] {
+  const known = mainnetClassRegistry(classHash, registries);
+  const proves = !!known?.production && nonzeroFelt(known.executor);
+  return { classHash, jwkRegistry: proves ? known!.registry : '', proverExecutor: proves ? known!.executor! : '' };
 }
 
 /** A chain name as the felt a node returns: SN_MAIN -> 0x534e5f4d41494e. */

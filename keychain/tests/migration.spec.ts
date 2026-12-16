@@ -32,7 +32,12 @@ async function confirm(page: Page) {
 }
 
 /** The address the "Your account" table shows. */
-const shownAddress = (page: Page) => page.getByRole('heading', { name: 'Your account' }).locator('xpath=following-sibling::table[1]').locator('code').first();
+const shownAddress = (page: Page) =>
+  page
+    .getByRole('heading', { name: 'Your account' })
+    .locator('xpath=following-sibling::table[1]')
+    .locator('code')
+    .first();
 
 test.describe('moving to a new account', () => {
   test('a new user gets the current class and sees no move', async ({ page, context }) => {
@@ -45,7 +50,10 @@ test.describe('moving to a new account', () => {
     await expect(page.getByRole('heading', { name: MOVE_HEADING })).toHaveCount(0);
   });
 
-  test('a user whose account is on the legacy class signs in to it, and is offered the move', async ({ page, context }) => {
+  test('a user whose account is on the legacy class signs in to it, and is offered the move', async ({
+    page,
+    context,
+  }) => {
     const world = legacyWorld();
     await installFakes(context, world);
     await signInWithGoogle(page);
@@ -59,7 +67,10 @@ test.describe('moving to a new account', () => {
     await expect(page.getByRole('heading', { name: /^Owners \(1 of/ })).toBeVisible();
   });
 
-  test('the three steps: the same key owns the new account, one sponsored transaction moves the funds, finishing leaves the new account', async ({ page, context }) => {
+  test('the three steps: the same key owns the new account, one sponsored transaction moves the funds, finishing leaves the new account', async ({
+    page,
+    context,
+  }) => {
     const world = legacyWorld();
     await installFakes(context, world);
     await signInWithGoogle(page);
@@ -67,7 +78,9 @@ test.describe('moving to a new account', () => {
 
     // Step 1: the sign-in pinned to the current class creates the new account, owned by the same device key.
     await page.locator('#move-account ~ ul').getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByText('Your new account is ready, and this device is its owner.', { exact: false })).toBeVisible(signingIn);
+    await expect(
+      page.getByText('Your new account is ready, and this device is its owner.', { exact: false }),
+    ).toBeVisible(signingIn);
     expect(world.deployed).toBe(true);
     expect(world.recoverRequests.map((request) => request.account)).toEqual([LEGACY_ACCOUNT, ACCOUNT]);
     expect(BigInt(world.recoverRequests[1].newPubkey)).toBe(BigInt(deviceKey));

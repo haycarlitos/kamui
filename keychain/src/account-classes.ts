@@ -17,14 +17,20 @@ export type ServedClass = {
 /** Every served class, the current one first. */
 export function servedClasses(): ServedClass[] {
   return [
-    { classHash: config.classHash, jwkRegistry: config.jwkRegistry, proverExecutor: config.proverExecutor, legacy: false },
+    {
+      classHash: config.classHash,
+      jwkRegistry: config.jwkRegistry,
+      proverExecutor: config.proverExecutor,
+      legacy: false,
+    },
     ...(config.legacyClasses ?? [])
       .filter((served) => !sameFelt(served.classHash, config.classHash))
       .map((served) => ({ ...served, legacy: true })),
   ];
 }
 
-export const servedClass = (classHash: string): ServedClass | undefined => servedClasses().find((served) => sameFelt(served.classHash, classHash));
+export const servedClass = (classHash: string): ServedClass | undefined =>
+  servedClasses().find((served) => sameFelt(served.classHash, classHash));
 export const isKnownClass = (classHash: string): boolean => servedClass(classHash) !== undefined;
 export const isLegacyClass = (classHash: string): boolean => servedClass(classHash)?.legacy === true;
 

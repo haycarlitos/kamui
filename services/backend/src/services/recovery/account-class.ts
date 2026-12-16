@@ -24,7 +24,11 @@ export function knownClasses(ctx: ClassContext): readonly string[] {
  * ACCOUNT_NOT_DEPLOYED for an empty address and WRONG_CLASS for another wallet or a Kamui
  * class this deployment does not serve, both before anything is signed or paid.
  */
-export async function readServedClass(provider: Pick<RpcProvider, 'getClassHashAt'>, account: string, ctx: ClassContext): Promise<string> {
+export async function readServedClass(
+  provider: Pick<RpcProvider, 'getClassHashAt'>,
+  account: string,
+  ctx: ClassContext,
+): Promise<string> {
   let classHash: string;
   try {
     classHash = await provider.getClassHashAt(account);

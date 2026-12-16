@@ -35,7 +35,16 @@ export function parseSweepCalls(account: bigint, calls: OutsideCall[]): SweepSha
     if (!token || token >= CONTRACT_BOUND || tokens.includes(token)) bad();
     const data = call.Calldata.map(BigInt);
     // transfer(recipient: ContractAddress, amount: u256), the u256 as low then high.
-    if (data.length !== 3 || !data[0] || data[0]! >= CONTRACT_BOUND || data[0] === account || !uint(data[1]!, 128) || !uint(data[2]!, 128) || (!data[1] && !data[2])) bad();
+    if (
+      data.length !== 3 ||
+      !data[0] ||
+      data[0]! >= CONTRACT_BOUND ||
+      data[0] === account ||
+      !uint(data[1]!, 128) ||
+      !uint(data[2]!, 128) ||
+      (!data[1] && !data[2])
+    )
+      bad();
     if (recipient !== undefined && recipient !== data[0]) bad();
     recipient = data[0];
     tokens.push(token);
@@ -55,7 +64,8 @@ export type SweepContext = {
 
 /** Every token must be one the deployment pays to move. Before any RPC. */
 export function assertSweepTokens(sweep: SweepShape, ctx: Pick<SweepContext, 'sweepTokens'>): void {
-  for (const token of sweep.tokens) if (!isKnownClass('0x' + token.toString(16), ctx.sweepTokens ?? [])) throw new HttpError(400, 'SWEEP_TOKEN');
+  for (const token of sweep.tokens)
+    if (!isKnownClass('0x' + token.toString(16), ctx.sweepTokens ?? [])) throw new HttpError(400, 'SWEEP_TOKEN');
 }
 
 /**
@@ -64,17 +74,28 @@ export function assertSweepTokens(sweep: SweepShape, ctx: Pick<SweepContext, 'sw
  * to go. The identity read from the sending account binds the recipient to the same user, so
  * the amounts are not checked: the user moves their own funds between their own addresses.
  */
-export async function checkSweepRecipient(sweep: SweepShape, account: string, classHash: string, ctx: SweepContext): Promise<void> {
+export async function checkSweepRecipient(
+  sweep: SweepShape,
+  account: string,
+  classHash: string,
+  ctx: SweepContext,
+): Promise<void> {
   if (sameClass(classHash, ctx.classHash)) throw new HttpError(400, 'SWEEP_FROM_CURRENT_CLASS');
-  const [identity] = await ctx.provider.callContract({ contractAddress: account, entrypoint: 'identity', calldata: [] });
+  const [identity] = await ctx.provider.callContract({
+    contractAddress: account,
+    entrypoint: 'identity',
+    calldata: [],
+  });
   if (typeof identity !== 'string' || !/^0x[0-9a-fA-F]+$/.test(identity)) throw new HttpError(400, 'SWEEP_RECIPIENT');
   const audiences = Object.values(ctx.audiences ?? {});
-  if (!audiences.some((aud) => BigInt(accountAddress(aud, identity, ctx.classHash)) === sweep.recipient)) throw new HttpError(400, 'SWEEP_RECIPIENT');
+  if (!audiences.some((aud) => BigInt(accountAddress(aud, identity, ctx.classHash)) === sweep.recipient))
+    throw new HttpError(400, 'SWEEP_RECIPIENT');
   let recipientClass: string;
   try {
     recipientClass = await ctx.provider.getClassHashAt('0x' + sweep.recipient.toString(16));
   } catch (error) {
-    if (error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400, 'SWEEP_RECIPIENT_NOT_DEPLOYED');
+    if (error instanceof RpcError && error.isType('CONTRACT_NOT_FOUND'))
+      throw new HttpError(400, 'SWEEP_RECIPIENT_NOT_DEPLOYED');
     throw error;
   }
   if (!sameClass(recipientClass, ctx.classHash)) throw new HttpError(400, 'SWEEP_RECIPIENT');
