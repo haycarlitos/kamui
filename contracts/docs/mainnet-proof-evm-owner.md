@@ -1,6 +1,6 @@
 # An Ethereum wallet as owner, on Starknet mainnet
 
-The DevAccount class was declared again on 14 December 2026 from `main` (the class of 10 December predates PR #95, which made `EIP191_SECP256K1` a built-in owner kind). This is a third account, of that class: its STARK owner adds an Ethereum key as a co-owner under the built-in kind, the key having signed the acceptance with `personal_sign`, and the Ethereum key then signs a transaction of its own (EIP-191 over the transaction hash, verified through the secp256k1 syscall). This is the M2 evidence for "an EVM wallet as owner"; the wallet a user would connect (MetaMask, Rabby) produces the same signatures. Amounts are a hundredth of a cent or less; fees are what the account or the deployer paid.
+The DevAccount class was declared again on 14 December 2026 from `main` (the class of 10 December predates PR #95, which made `EIP191_SECP256K1` a built-in owner kind). This is a third account, of that class: its STARK owner adds an Ethereum key as a co-owner under the built-in kind, the key having signed the acceptance with `personal_sign`, and the Ethereum key then signs a transaction of its own (EIP-191 over the transaction hash, verified through the secp256k1 syscall). This is the M2 evidence for "an EVM wallet as owner"; the wallet a user would connect (MetaMask, Rabby) produces the same signatures. The test transfers are a hundredth of a cent; the account was funded with 6 STRK for its fees, and fees are what the account or the deployer paid.
 
 ## Classes
 
@@ -21,6 +21,6 @@ Account writes are the storage entries of the account under test changed by the 
 | deploy | deploy Target (a contract to call) | [0x24ec2cc4...](https://voyager.online/tx/0x24ec2cc4d1bdf674e1cdd220ce1bfdb7dbb1ce44ec305d865f2053142c7f74b) |  | 1172160 | 0.027145 |
 | deploy | deploy DevAccount (production owners, sessions, guardians; plain-key bootstrap) | [0x4e2f462f...](https://voyager.online/tx/0x4e2f462f39c55d3364f34938727c368c5f48f7d47bf83e04df5ec0e823e10f8) |  | 6253600 | 0.144821 |
 | deploy | fund the account with 1 STRK | [0x5bf22728...](https://voyager.online/tx/0x5bf22728ee0087aaf1cce79bc2ab0436df5561b9776e6eaf94d6444c60d05bf) |  | 1769040 | 0.040958 |
-| fund | fund the account with 5 STRK (passkey transactions cost about 3 STRK each at today's gas price) | [0x5a2da9be...](https://voyager.online/tx/0x5a2da9be82b30f88db80803cea3962c695a9960b4466df442a834b1e0880239) |  | 1367040 | 0.031652 |
+| fund | fund the account with 5 STRK for its fees | [0x5a2da9be...](https://voyager.online/tx/0x5a2da9be82b30f88db80803cea3962c695a9960b4466df442a834b1e0880239) |  | 1367040 | 0.031652 |
 | evm-owner | STARK owner adds an Ethereum wallet co-owner (slot 1, EIP191_SECP256K1, 0x34117359db6debf26dc0b1edcbabd33680b038c0) | [0x7093838b...](https://voyager.online/tx/0x7093838b779070c57b5bb5566edace463fd55db9e5caa046b91a8e0c6603d43) | 12 | 25696328 | 0.594766 |
 | evm-owner | Ethereum wallet owner: transfer 0.00001 STRK and ping (personal_sign over the transaction hash) | [0x1d5a3322...](https://voyager.online/tx/0x1d5a3322bccfecd84d75a8a088f944785325281a822aec8acae98408be2a02f) | 0 | 19880521 | 0.460103 |

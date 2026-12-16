@@ -57,9 +57,18 @@ const STATE = process.env.MAINNET_PROOF_STATE ?? `${import.meta.dir}/mainnet-pro
 const SECOND = Boolean(process.env.MAINNET_PROOF_STATE);
 /** A further account, written to its own document: the Ethereum-wallet owner proof of December 2026. */
 const THIRD = Boolean(process.env.MAINNET_PROOF_DOC);
-// A second state writes its own document next to the first one.
-// MAINNET_PROOF_DOC names the document a further account writes to (default: the final-class one).
-const DOC = process.env.MAINNET_PROOF_DOC ? `${import.meta.dir}/../docs/${process.env.MAINNET_PROOF_DOC}` : SECOND ? `${import.meta.dir}/../docs/mainnet-proof-final-class.md` : `${import.meta.dir}/../docs/mainnet-proof.md`;
+// A second state writes its own document next to the first one. MAINNET_PROOF_DOC names the
+// document a further account writes to; it needs its own MAINNET_PROOF_STATE, or the run would
+// read and overwrite the first account's state, and it is a plain file name under contracts/docs.
+if (THIRD && !SECOND) {
+  console.error('MAINNET_PROOF_DOC needs MAINNET_PROOF_STATE: a further account keeps its own state file');
+  process.exit(2);
+}
+if (THIRD && !/^[\w.-]+\.md$/.test(process.env.MAINNET_PROOF_DOC!)) {
+  console.error('MAINNET_PROOF_DOC is a plain file name ending in .md, written under contracts/docs');
+  process.exit(2);
+}
+const DOC = THIRD ? `${import.meta.dir}/../docs/${process.env.MAINNET_PROOF_DOC}` : SECOND ? `${import.meta.dir}/../docs/mainnet-proof-final-class.md` : `${import.meta.dir}/../docs/mainnet-proof.md`;
 const STRK_TOKEN = '0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d';
 const ANY_CALLER = '0x414e595f43414c4c4552';
 const TAG = shortStringFelt('KAMUI_SIGNER_V1');
@@ -80,9 +89,17 @@ const deployer = new Account({ provider, address: DEPLOYER ?? '0x1', signer: DEP
 // Public RPCs that accept declares refuse to estimate them, and the one that estimates them does
 // not accept them. ESTIMATE_RPC_URL (optional) is used only to estimate declare fees; the
 // transaction itself goes through STARKNET_RPC_URL.
-const estimator = process.env.ESTIMATE_RPC_URL
-  ? new Account({ provider: new RpcProvider({ nodeUrl: process.env.ESTIMATE_RPC_URL }), address: DEPLOYER, signer: DEPLOYER_KEY })
-  : deployer;
+// A declare's gas is deterministic, so its bounds stay close to the estimate: 15% over the gas and
+// 25% over the price, asked of starknet.js directly rather than undoing its default margin (50% on
+// both, which asks the deployer for more STRK than the declare costs; validation refuses bounds
+// above the balance). The estimator is its own provider so the deployer's other transactions keep
+// the default margins.
+const DECLARE_MARGINS = { l1_gas: { max_amount: 15, max_price_per_unit: 25 }, l2_gas: { max_amount: 15, max_price_per_unit: 25 }, l1_data_gas: { max_amount: 15, max_price_per_unit: 25 } };
+const estimator = new Account({
+  provider: new RpcProvider(process.env.ESTIMATE_RPC_URL ? { nodeUrl: process.env.ESTIMATE_RPC_URL, resourceBoundsOverhead: DECLARE_MARGINS } : { nodeUrl: RPC, headers, resourceBoundsOverhead: DECLARE_MARGINS }),
+  address: DEPLOYER ?? '0x1',
+  signer: DEPLOYER_KEY ?? '0x1',
+});
 // tip 0: a session's fee cap counts the tip, and starknet.js would otherwise add the network's
 // median tip to every transaction.
 const details = { skipValidate: false, tip: 0 };
@@ -229,18 +246,21 @@ async function declareClass(name: string): Promise<string> {
   let class_hash = classHash;
   let transaction_hash: string | undefined;
   if (!already) {
-    let resourceBounds: any;
+    // Only the estimate call is guarded: an error while reading its answer is a bug, not a provider
+    // that cannot estimate, and must not fall back to the much looser size bound.
+    let est: Awaited<ReturnType<typeof estimator.estimateDeclareFee>> | undefined;
     try {
-      // A declare's gas is deterministic, so the bounds stay close to the estimate (15% on gas,
-      // 25% on price): the default margins would ask the deployer for more STRK than the declare
-      // costs, and validation refuses bounds above the balance.
-      // starknet.js pads the estimate by 50% on both gas and price; take 15% and 25% of that instead.
-      const est = await estimator.estimateDeclareFee({ contract, casm }, details);
-      const tight = (b: { max_amount: unknown; max_price_per_unit: unknown }) => ({ max_amount: (BigInt(b.max_amount as string) * 115n) / 150n, max_price_per_unit: (BigInt(b.max_price_per_unit as string) * 125n) / 150n });
-      resourceBounds = { l1_gas: tight(est.resourceBounds.l1_gas), l2_gas: tight(est.resourceBounds.l2_gas), l1_data_gas: tight(est.resourceBounds.l1_data_gas) };
-      console.log(`${name}: estimated ${(Number(BigInt(est.overall_fee)) / 1e18).toFixed(2)} STRK, bounded at ${(Number(resourceBounds.l2_gas.max_amount * resourceBounds.l2_gas.max_price_per_unit + resourceBounds.l1_data_gas.max_amount * resourceBounds.l1_data_gas.max_price_per_unit) / 1e18).toFixed(2)} STRK`);
+      est = await estimator.estimateDeclareFee({ contract, casm }, details);
     } catch (error) {
       console.log(`${name}: the estimate failed (${(error as Error).message.split('\n')[0].slice(0, 200)}); bounding by class size`);
+    }
+    let resourceBounds: any;
+    if (est) {
+      // The bounds carry DECLARE_MARGINS already; overall_fee is their total over l1_gas, l2_gas and
+      // l1_data_gas, which is the STRK the deployer must hold.
+      resourceBounds = est.resourceBounds;
+      console.log(`${name}: declare bounded at ${(Number(BigInt(est.overall_fee)) / 1e18).toFixed(2)} STRK (the estimate plus 15% on gas and 25% on price)`);
+    } else {
       // No provider we can reach estimates a declare. Bound it by class size instead: about
       // 1.05M L2 gas per KB of Sierra JSON was the cost of a mainnet declare in October 2026;
       // the bound is 4M per KB (a 321 KB class used 2.85M per KB) and the chain charges what it uses.
@@ -326,7 +346,7 @@ switch (phase) {
   case 'fund': {
     const amount = BigInt(process.argv[3] ?? '20') * STRK;
     const tx = await deployer.execute(call(STRK_TOKEN, 'transfer', [account(), felt(amount), '0x0']), details);
-    await record(`fund the account with ${Number(amount) / 1e18} STRK (passkey transactions cost about 3 STRK each at today's gas price)`, tx.transaction_hash);
+    await record(`fund the account with ${Number(amount) / 1e18} STRK for its fees`, tx.transaction_hash);
     break;
   }
   case 'owners': {
@@ -374,14 +394,32 @@ switch (phase) {
     // The EIP191_SECP256K1 verifier is built into the class, so an Ethereum wallet becomes a
     // co-owner the way a Starknet wallet does: it signs the acceptance, an owner adds it, and
     // from then on its personal_sign over a transaction hash is a valid signature of the account.
-    let slot = 0;
-    while (BigInt((await view('get_owner_at', [String(slot)]))[0]!) !== 0n) slot++;
-    const acc = evmPayload(await acceptanceHash());
-    await record(`STARK owner adds an Ethereum wallet co-owner (slot ${slot}, EIP191_SECP256K1, ${evmAddressOf(evmPub)})`, (await owner().execute(call(account(), 'add_owner_of_kind', [KIND_EVM, felt(4), ...evmPubkeyFelts(evmPub), felt(acc.length), ...acc]), details)).transaction_hash, account());
-    state.ops = { ...(state.ops ?? {}), evmSlot: String(slot) };
-    await save();
+    // Resumable: when an earlier run added the key (state.ops.evmSlot) and that slot still holds it,
+    // the add is skipped and only the Ethereum-signed transaction is sent; when that one is recorded
+    // too, nothing is sent.
+    const pubkey = evmPubkeyFelts(evmPub);
+    const holdsEvmKey = async (slot: number) => {
+      const [kind, len, ...key] = await view('get_owner_at', [String(slot)]);
+      return BigInt(kind!) === BigInt(KIND_EVM) && BigInt(len!) === BigInt(pubkey.length) && pubkey.every((f, i) => key[i] !== undefined && BigInt(key[i]!) === BigInt(f));
+    };
+    let slot = Number(state.ops?.evmSlot ?? -1);
+    if (slot >= 0 && (await holdsEvmKey(slot))) {
+      console.log(`the Ethereum wallet is already owner ${slot}; skipping the add`);
+    } else {
+      slot = 0;
+      while (BigInt((await view('get_owner_at', [String(slot)]))[0]!) !== 0n) slot++;
+      const acc = evmPayload(await acceptanceHash());
+      await record(`STARK owner adds an Ethereum wallet co-owner (slot ${slot}, EIP191_SECP256K1, ${evmAddressOf(evmPub)})`, (await owner().execute(call(account(), 'add_owner_of_kind', [KIND_EVM, felt(4), ...pubkey, felt(acc.length), ...acc]), details)).transaction_hash, account());
+      state.ops = { ...(state.ops ?? {}), evmSlot: String(slot) };
+      await save();
+    }
+    const evmLabel = 'Ethereum wallet owner: transfer 0.00001 STRK and ping (personal_sign over the transaction hash)';
+    if (state.rows.some((r) => r.label === evmLabel)) {
+      console.log('the Ethereum wallet already signed its transaction; nothing to send');
+      break;
+    }
     const evmOwner = new Account({ provider, address: account(), signer: new EnvelopeSigner((h) => envelope(slot, KIND_EVM, evmPayload(h))) });
-    await record('Ethereum wallet owner: transfer 0.00001 STRK and ping (personal_sign over the transaction hash)', (await evmOwner.execute([tinyTransfer(DEPLOYER), ping()], details)).transaction_hash, account());
+    await record(evmLabel, (await evmOwner.execute([tinyTransfer(DEPLOYER), ping()], details)).transaction_hash, account());
     break;
   }
   case 'wallet-session': {
@@ -477,7 +515,7 @@ const lines = [
   THIRD ? '# An Ethereum wallet as owner, on Starknet mainnet' : SECOND ? '# The final M1 class on Starknet mainnet' : '# Milestone 1 on Starknet mainnet',
   '',
   THIRD
-    ? 'The DevAccount class was declared again on 14 December 2026 from `main` (the class of 10 December predates PR #95, which made `EIP191_SECP256K1` a built-in owner kind). This is a third account, of that class: its STARK owner adds an Ethereum key as a co-owner under the built-in kind, the key having signed the acceptance with `personal_sign`, and the Ethereum key then signs a transaction of its own (EIP-191 over the transaction hash, verified through the secp256k1 syscall). This is the M2 evidence for "an EVM wallet as owner"; the wallet a user would connect (MetaMask, Rabby) produces the same signatures. Amounts are a hundredth of a cent or less; fees are what the account or the deployer paid.'
+    ? 'The DevAccount class was declared again on 14 December 2026 from `main` (the class of 10 December predates PR #95, which made `EIP191_SECP256K1` a built-in owner kind). This is a third account, of that class: its STARK owner adds an Ethereum key as a co-owner under the built-in kind, the key having signed the acceptance with `personal_sign`, and the Ethereum key then signs a transaction of its own (EIP-191 over the transaction hash, verified through the secp256k1 syscall). This is the M2 evidence for "an EVM wallet as owner"; the wallet a user would connect (MetaMask, Rabby) produces the same signatures. The test transfers are a hundredth of a cent; the account was funded with 6 STRK for its fees, and fees are what the account or the deployer paid.'
     : SECOND
     ? 'The KamuiAccount and DevAccount classes were redeclared on 10 December 2026 with the fixes from the review of PR #50 (the hashes in `mainnet-proof.md`). This is a second account, of the redeclared DevAccount class, taken through the owner and session phases again; the first account keeps its guardian recovery running in `mainnet-proof.md`. Same script, same amounts.'
     : 'Every transaction below is on Starknet mainnet, sent by `scripts/mainnet-proof.ts` with amounts of a hundredth of a cent or less. Fees are what the account under test or the relayer paid. The account below is of the DevAccount class declared on 1 December; the class redeclared on 10 December with the review fixes is exercised by a second account in `mainnet-proof-final-class.md`.',
