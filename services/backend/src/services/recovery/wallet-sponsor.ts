@@ -13,12 +13,12 @@ import { assertSweepTokens, checkSweepRecipient, parseSweepCalls, type SweepCont
 import { CONTRACT_BOUND, bad } from './management/shapes';
 import { maxFee, requireSignedFeeBounds } from './fees';
 import { relayerRefusal, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
-import { beforeRelayerSend, nextRelayerNonce, sendWithRelayerNonce, withRelayerLock } from './transaction';
+import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
 import { shortStringFelt } from '../../short-string';
 
 export type WalletSponsorContext = {
-  provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'>;
-  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'> & Partial<Pick<Account, 'getNonce'>>;
+  provider: Pick<RpcProvider, 'getClassHashAt' | 'getChainId' | 'callContract'> & Partial<Pick<RpcProvider, 'invokeSignedTx' | 'getTransactionStatus'>>;
+  relayer: Pick<Account, 'estimateInvokeFee' | 'execute'> & Partial<Pick<Account, 'getNonce' | 'getSignedTransaction'>>;
   /** The class new accounts deploy with. */
   classHash: string;
   /** Every class served, current first (account-class.ts). Unset means the current class alone. */
@@ -27,6 +27,8 @@ export type WalletSponsorContext = {
   audiences?: SweepContext['audiences'];
   sweepTokens?: SweepContext['sweepTokens'];
   chainId: string;
+  /** How the chain is asked about a broadcast whose answer settled nothing (tests shorten it). */
+  poolProbe?: PoolProbe;
   funding?: FundingController;
   paymaster?: SponsoredPaymaster;
   assertPaidAvailable?: () => void | Promise<void>;
@@ -71,8 +73,36 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
 /** The metric label a request is counted under: the account's own management, or a sweep. */
 export const walletBudgetLabel=(parsed:{sweep:unknown}|undefined)=>parsed?.sweep?'wallet_sweep':'wallet';
 
+type ParsedWalletManagement = ReturnType<typeof parseWalletManagement>;
+type WalletFeeEstimate = Awaited<ReturnType<WalletSponsorContext['relayer']['estimateInvokeFee']>>;
 
-async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext, onParsed:(parsed:ReturnType<typeof parseWalletManagement>)=>void): Promise<SponsorResult> {
+/** The account is deployed on this chain with a class this service serves; answers which (account-class.ts). */
+async function assertWalletClass(ctx: WalletSponsorContext, account: string): Promise<string> {
+  if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503,'WALLET_CHAIN_MISMATCH');
+  return readServedClass(ctx.provider,account,ctx);
+}
+
+/** The account accepts the owner's signature and the outside execution's nonce is still unused. */
+async function assertOwnerApproval(ctx: WalletSponsorContext, parsed: ParsedWalletManagement): Promise<void> {
+  let signature:string[];
+  try {signature=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_signature',calldata:ownerSignatureCalldata(parsed.messageHash,parsed.execution.signature)});}
+  catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_ERROR')) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE'); throw error;}
+  if (signature.length!==1 || !/^0x[0-9a-fA-F]+$/.test(signature[0]!) || BigInt(signature[0]!)!==VALID) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE');
+  const nonce=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_outside_execution_nonce',calldata:[parsed.nonce]});
+  if(nonce.length!==1 || !/^0x[0-9a-fA-F]+$/.test(nonce[0]!) || BigInt(nonce[0]!)!==1n) throw new HttpError(409,'WALLET_NONCE_USED');
+}
+
+async function estimateWalletFee(ctx: WalletSponsorContext, call: Parameters<WalletSponsorContext['relayer']['estimateInvokeFee']>[0]): Promise<WalletFeeEstimate> {
+  try {return await ctx.relayer.estimateInvokeFee(call,{skipValidate:false,tip:0n});}
+  catch(error) {
+    // The account's refusal (a key already registered, an owner already gone) keeps its reason,
+    // as /sponsor answers it; nothing is debited yet, so a node failure is plain RPC_ERROR.
+    const refusal=error instanceof RpcError?relayerRefusal(error,'wallet'):null;
+    throw refusal?refusal.error:error;
+  }
+}
+
+async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext, onParsed:(parsed:ParsedWalletManagement)=>void): Promise<SponsorResult> {
   const now=ctx.now ?? (()=>Math.floor(Date.now()/1000));
   const parsed=parseWalletManagement(body,ctx.chainId,now());
   onParsed(parsed);
@@ -84,24 +114,11 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
   return await withRelayerLock(ctx.relayer as Account,async()=>{
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();
-    if (BigInt(await ctx.provider.getChainId()) !== BigInt(ctx.chainId)) throw new HttpError(503,'WALLET_CHAIN_MISMATCH');
-    const classHash=await readServedClass(ctx.provider,parsed.request.account,ctx);
+    const classHash=await assertWalletClass(ctx,parsed.request.account);
     if (parsed.sweep) await checkSweepRecipient(parsed.sweep,parsed.request.account,classHash,ctx);
-    let signature:string[];
-    try {signature=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_signature',calldata:ownerSignatureCalldata(parsed.messageHash,parsed.execution.signature)});}
-    catch(error) {if(error instanceof RpcError && error.isType('CONTRACT_ERROR')) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE'); throw error;}
-    if (signature.length!==1 || !/^0x[0-9a-fA-F]+$/.test(signature[0]!) || BigInt(signature[0]!)!==VALID) throw new HttpError(401,'WALLET_BAD_OWNER_SIGNATURE');
-    const nonce=await ctx.provider.callContract({contractAddress:parsed.request.account,entrypoint:'is_valid_outside_execution_nonce',calldata:[parsed.nonce]});
-    if(nonce.length!==1 || !/^0x[0-9a-fA-F]+$/.test(nonce[0]!) || BigInt(nonce[0]!)!==1n) throw new HttpError(409,'WALLET_NONCE_USED');
+    await assertOwnerApproval(ctx,parsed);
     const call={contractAddress:parsed.request.account,entrypoint:'execute_from_outside_v2',calldata:parsed.request.calldata};
-    let estimate:Awaited<ReturnType<typeof ctx.relayer.estimateInvokeFee>>;
-    try {estimate=await ctx.relayer.estimateInvokeFee(call,{skipValidate:false,tip:0n});}
-    catch(error) {
-      // The account's refusal (a key already registered, an owner already gone) keeps its reason,
-      // as /sponsor answers it; nothing is debited yet, so a node failure is plain RPC_ERROR.
-      const refusal=error instanceof RpcError?relayerRefusal(error,'wallet'):null;
-      throw refusal?refusal.error:error;
-    }
+    const estimate=await estimateWalletFee(ctx,call);
     requireSignedFeeBounds(estimate);
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();
@@ -118,14 +135,15 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     });
     // No refund after this boundary: an error can conceal a paid submission.
     if (ctx.paymaster) return ctx.paymaster.execute(parsed.request.account,parsed.execution);
-    return sendWithRelayerNonce(ctx.relayer,relayerNonce,()=>ctx.relayer.execute(call,{resourceBounds:estimate.resourceBounds,tip:0n,...(relayerNonce===undefined?{}:{nonce:relayerNonce})}));
+    return sendRelayerCall(ctx.relayer,ctx.provider,ctx.chainId,relayerNonce,call,sendDetails(estimate.resourceBounds,relayerNonce),ctx.poolProbe);
   });
   } catch(error) {
-    if (!debited || !(error instanceof RpcError)) throw error;
+    if (!debited || !isRelayerAnswer(error)) throw error;
     // Past the debit only the relayer's send is left. A contract refusal keeps the account's
-    // reason; a relayer nonce the gateway refused sent nothing, so its paid nonce reservation is
-    // released for the retry; any other RPC failure may conceal a paid submission and stays debited.
-    const refusal=relayerRefusal(error,'wallet');
+    // reason; a relayer nonce the gateway refused, or a broadcast the chain does not know, sent
+    // nothing, so its paid nonce reservation is released for the retry; any other RPC failure may
+    // conceal a paid submission and stays debited.
+    const refusal=walletSendRefusal(error);
     if (!refusal) throw new HttpError(502,'WALLET_SUBMISSION_UNCERTAIN');
     if (refusal.decision==='relayer_busy' && !ctx.paymaster) {
       // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
@@ -134,6 +152,22 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     }
     throw refusal.error;
   }
+}
+
+/** The relayer's send details, with the reserved nonce when there is one. */
+type InvokeDetails = NonNullable<Parameters<Account['execute']>[1]>;
+function sendDetails(resourceBounds: InvokeDetails['resourceBounds'], nonce: bigint | undefined): InvokeDetails {
+  return { resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) };
+}
+
+/** The relayer's own answer to a send: an RPC error, or a broadcast the chain does not know. */
+function isRelayerAnswer(error: unknown): error is RpcError | RelayerSendAbsent {
+  return error instanceof RpcError || error instanceof RelayerSendAbsent;
+}
+
+/** A broadcast the chain does not know sent nothing, like a refused relayer nonce. */
+function walletSendRefusal(error: RpcError | RelayerSendAbsent) {
+  return error instanceof RelayerSendAbsent ? { error, decision: 'relayer_busy' as const } : relayerRefusal(error, 'wallet');
 }
 
 /** Fixed-label telemetry only; no owner signature, calldata, nonce or account is logged. */
