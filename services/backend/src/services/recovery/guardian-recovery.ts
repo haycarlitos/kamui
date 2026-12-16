@@ -100,6 +100,11 @@ async function attemptFailed(provider: GuardianRecoveryContext['provider'], last
  * kept private. Relayer failures, including validation of the sender, use the same codes as
  * the other sponsor routes.
  */
+/** A definite refusal at admission, or a broadcast the chain does not know: nothing entered the pool. */
+function sentNothing(error: unknown): boolean {
+  return error instanceof RelayerSendAbsent || relayerSendOutcome(error) !== 'unknown';
+}
+
 function guardianRefusal(error: unknown): unknown {
   const refusal = error instanceof RpcError ? relayerRefusal(error, 'recovery') : null;
   if (!refusal) return error;
@@ -161,7 +166,7 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
     catch (thrown) {
       // A gateway UNEXPECTED_ERROR whose hash the chain does not know sent nothing (issue #143).
       const error = await settleFailedBroadcast(ctx.relayer, relayerNonce, ctx.provider, transaction_hash, thrown, ctx.poolProbe);
-      if (error instanceof RelayerSendAbsent || relayerSendOutcome(error) !== 'unknown') {
+      if (sentNothing(error)) {
         try { await funding.forgetGuardianRelayAttempt?.({ base, attempt, transactionHash: transaction_hash, expiresAt: null }, debitId); }
         catch (forgetError) { log('error', 'guardian_attempt_forget_failed', { code: errorCode(forgetError) }); }
       }

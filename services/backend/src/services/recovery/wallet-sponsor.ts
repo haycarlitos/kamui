@@ -106,15 +106,15 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     });
     // No refund after this boundary: an error can conceal a paid submission.
     if (ctx.paymaster) return ctx.paymaster.execute(parsed.request.account,parsed.execution);
-    return sendRelayerCall(ctx.relayer,ctx.provider,ctx.chainId,relayerNonce,call,{resourceBounds:estimate.resourceBounds,tip:0n,...(relayerNonce===undefined?{}:{nonce:relayerNonce})},ctx.poolProbe);
+    return sendRelayerCall(ctx.relayer,ctx.provider,ctx.chainId,relayerNonce,call,sendDetails(estimate.resourceBounds,relayerNonce),ctx.poolProbe);
   });
   } catch(error) {
-    if (!debited || !(error instanceof RpcError || error instanceof RelayerSendAbsent)) throw error;
+    if (!debited || !isRelayerAnswer(error)) throw error;
     // Past the debit only the relayer's send is left. A contract refusal keeps the account's
     // reason; a relayer nonce the gateway refused, or a broadcast the chain does not know, sent
     // nothing, so its paid nonce reservation is released for the retry; any other RPC failure may
     // conceal a paid submission and stays debited.
-    const refusal=error instanceof RelayerSendAbsent?{error,decision:'relayer_busy' as const}:relayerRefusal(error,'wallet');
+    const refusal=walletSendRefusal(error);
     if (!refusal) throw new HttpError(502,'WALLET_SUBMISSION_UNCERTAIN');
     if (refusal.decision==='relayer_busy' && !ctx.paymaster) {
       // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
@@ -123,6 +123,22 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     }
     throw refusal.error;
   }
+}
+
+/** The relayer's send details, with the reserved nonce when there is one. */
+type InvokeDetails = NonNullable<Parameters<Account['execute']>[1]>;
+function sendDetails(resourceBounds: InvokeDetails['resourceBounds'], nonce: bigint | undefined): InvokeDetails {
+  return { resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) };
+}
+
+/** The relayer's own answer to a send: an RPC error, or a broadcast the chain does not know. */
+function isRelayerAnswer(error: unknown): error is RpcError | RelayerSendAbsent {
+  return error instanceof RpcError || error instanceof RelayerSendAbsent;
+}
+
+/** A broadcast the chain does not know sent nothing, like a refused relayer nonce. */
+function walletSendRefusal(error: RpcError | RelayerSendAbsent) {
+  return error instanceof RelayerSendAbsent ? { error, decision: 'relayer_busy' as const } : relayerRefusal(error, 'wallet');
 }
 
 /** Fixed-label telemetry only; no owner signature, calldata, nonce or account is logged. */
