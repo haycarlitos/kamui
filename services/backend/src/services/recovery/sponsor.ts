@@ -200,9 +200,9 @@ async function debitAndSend(ctx: SponsorContext, { account, execution, decide }:
     await ctx.assertPaidAvailable?.();
   });
   if (ctx.paymaster && execution) return ctx.paymaster.execute(account, execution);
-  // The chain id names the transaction hash that an unsettled broadcast is asked about.
-  const chainId = ctx.chainId ?? (typeof ctx.provider.getChainId === 'function' ? await ctx.provider.getChainId().catch(() => undefined) : undefined);
-  return sendRelayerCall(ctx.relayer, ctx.provider, chainId, nonce, call, { resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) }, ctx.poolProbe);
+  // The chain id names the transaction hash that an unsettled broadcast is asked about; without
+  // one, sendRelayerCall logs relayer_send_without_chain_id and falls back to execute().
+  return sendRelayerCall(ctx.relayer, ctx.provider, ctx.chainId, nonce, call, { resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) }, ctx.poolProbe);
 }
 
 async function handleSubmissionFailure(e: unknown, ctx: SponsorContext, attempt: string, decide: Approval['decide']): Promise<never> {

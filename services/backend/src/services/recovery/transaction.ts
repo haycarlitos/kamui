@@ -114,7 +114,10 @@ export const DEFAULT_POOL_PROBE: PoolProbe = { attempts: 4, intervalMs: 2000 };
  * minutes (issue #143). TXN_HASH_NOT_FOUND through every attempt means nothing entered the
  * pool and the nonce goes back; any status keeps the reservation, and so does an answer that is
  * not the chain's (the pool may hold the transaction after all). Call under the relayer lock,
- * so that no later reservation is made while the question is open.
+ * so that no later reservation is made while the question is open: every other relayer send
+ * waits for at most attempts x intervalMs (about 6s by default). That cost is paid only after a
+ * gateway's UNEXPECTED_ERROR (settleFailedBroadcast), never after a timeout or a dropped
+ * connection, where the reservation simply stands.
  */
 export async function settleUnknownSend(
   relayer: object, nonce: bigint | undefined, provider: Pick<RpcProvider, 'getTransactionStatus'>, transactionHash: string, probe: PoolProbe = DEFAULT_POOL_PROBE,
@@ -158,19 +161,33 @@ export async function sendRelayerCall(
   relayer: SigningRelayer, provider: BroadcastProvider, chainId: string | undefined, nonce: bigint | undefined, call: Call, details: InvokeDetails, probe?: PoolProbe,
 ): Promise<{ transaction_hash: string }> {
   const separately = typeof relayer.getSignedTransaction === 'function' && typeof provider.invokeSignedTx === 'function' && typeof provider.getTransactionStatus === 'function';
+  if (separately && nonce !== undefined && !chainId) log('warn', 'relayer_send_without_chain_id', {});
   if (!separately || !chainId || nonce === undefined) return sendWithRelayerNonce(relayer, nonce, () => relayer.execute(call, details));
   const signed = await beforeRelayerSend(relayer, nonce, () => relayer.getSignedTransaction!(call, details));
   const transactionHash = signedTransactionHash(signed, chainId);
   try { return await provider.invokeSignedTx!(signed); }
-  catch (error) {
-    const outcome = relayerSendOutcome(error);
-    if (outcome !== 'unknown') { settleRelayerNonce(relayer, nonce, outcome); throw error; }
-    const settled = await settleUnknownSend(relayer, nonce, provider as Pick<RpcProvider, 'getTransactionStatus'>, transactionHash, probe);
-    // What the gateway answered, for the operator: the code alone said nothing on 14 December 2026 (issue #143).
-    if (error instanceof RpcError) log('warn', 'relayer_send_unsettled', { settled, rpc_code: error.code, rpc_message: error.baseError?.message, rpc_data: rpcData(error) });
-    if (settled === 'absent') throw new RelayerSendAbsent(error);
-    throw error;
-  }
+  catch (error) { throw await settleFailedBroadcast(relayer, nonce, provider, transactionHash, error, probe); }
+}
+
+/**
+ * Settle the reservation of a signed relayer transaction whose broadcast failed, and return what
+ * to throw. A definite refusal settles as relayerSendOutcome says. Only the gateway's own
+ * UNEXPECTED_ERROR (63), the answer Starkscan wraps an upstream refusal in (issue #143), sends
+ * the question to the chain: a timeout or a dropped connection may still be forwarded after any
+ * probe window, so its reservation stands. Every unsettled answer is logged for the operator.
+ */
+export async function settleFailedBroadcast(
+  relayer: object, nonce: bigint | undefined, provider: Partial<Pick<RpcProvider, 'getTransactionStatus'>>, transactionHash: string, error: unknown, probe?: PoolProbe,
+): Promise<unknown> {
+  const outcome = relayerSendOutcome(error);
+  if (outcome !== 'unknown') { settleRelayerNonce(relayer, nonce, outcome); return error; }
+  const askChain = error instanceof RpcError && error.isType('UNEXPECTED_ERROR') && typeof provider.getTransactionStatus === 'function';
+  const settled = askChain ? await settleUnknownSend(relayer, nonce, provider as Pick<RpcProvider, 'getTransactionStatus'>, transactionHash, probe) : 'kept';
+  // What the gateway answered, for the operator: the code alone said nothing on 14 December 2026 (issue #143).
+  log('warn', 'relayer_send_unsettled', error instanceof RpcError
+    ? { settled, rpc_code: error.code, rpc_message: error.baseError?.message, rpc_data: rpcData(error) }
+    : { settled, error: error instanceof Error ? error.message : String(error) });
+  return settled === 'absent' ? new RelayerSendAbsent(error) : error;
 }
 
 /** Tests only: drop what is remembered for a relayer. */
@@ -252,14 +269,17 @@ export async function journaledTransaction(
       await ctx.assertPaidAvailable?.();
     });
     const proofBroadcast = kind === 'recover' && details?.proof ? ctx.proofBroadcast : undefined;
-    const response = await (proofBroadcast ?? ctx.provider).invokeSignedTx(signed).catch((error: unknown) => {
-      settleRelayerNonce(ctx.relayer, nonce, relayerSendOutcome(error));
+    const response = await (proofBroadcast ?? ctx.provider).invokeSignedTx(signed).catch(async (error: unknown) => {
       if (proofBroadcast && error instanceof RpcError && error.code === INVALID_PROOF_RPC
         && error.request.method === 'starknet_addInvokeTransaction') {
+        settleRelayerNonce(ctx.relayer, nonce, relayerSendOutcome(error));
         // The only endpoint rejected this proof during admission. This hash never entered the pool.
         throw new ConfirmedInvalidProof(transaction_hash);
       }
-      throw error;
+      // A broadcast the chain does not know hands its nonce back; the journal and the debit stay,
+      // and the job is reconciled by this hash's receipt as before.
+      const settled = await settleFailedBroadcast(ctx.relayer, nonce, ctx.provider, transaction_hash, error);
+      throw settled instanceof RelayerSendAbsent ? error : settled;
     });
     if (!('transaction_hash' in response) || BigInt(response.transaction_hash) !== BigInt(transaction_hash)) throw new Error('TRANSACTION_HASH_MISMATCH');
     return transaction_hash;
