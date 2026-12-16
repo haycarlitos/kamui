@@ -115,15 +115,8 @@ async function main(): Promise<void> {
   const once = process.argv.includes('--once');
   const provider = makeProvider();
   const { chain, confirmed } = await resolveChain(provider, process.env.CHAIN_ID, once ? 5_000 : undefined);
-  if (once) {
-    // A one-shot job must not report success without knowing which chain it read.
-    try { await confirmChainWithin(confirmed, ONCE_CHAIN_CONFIRM_MS); }
-    catch (e) {
-      const unconfirmed = e instanceof Error && e.message === 'CHAIN_UNCONFIRMED';
-      log('error', unconfirmed ? 'watcher_chain_unconfirmed' : 'wrong_chain', unconfirmed ? { timeout_ms: ONCE_CHAIN_CONFIRM_MS } : { detail: e instanceof Error ? e.message : 'UNKNOWN' });
-      process.exit(unconfirmed ? 2 : 1);
-    }
-  } else exitOnWrongChain(confirmed);
+  if (once) await confirmChainOrExit(confirmed);
+  else exitOnWrongChain(confirmed);
   const deps: WatcherDeps = {
     provider,
     registryAddress: env(`${chain}_REGISTRY_ADDRESS`),
@@ -138,6 +131,16 @@ async function main(): Promise<void> {
     process.exit(code);
   }
   await watchForever(deps, Number(process.env.WATCHER_POLL_SECONDS ?? 60) * 1000);
+}
+
+/** A one-shot job must not report success without knowing which chain it read. */
+async function confirmChainOrExit(confirmed: Promise<void>): Promise<void> {
+  try { await confirmChainWithin(confirmed, ONCE_CHAIN_CONFIRM_MS); }
+  catch (e) {
+    const unconfirmed = e instanceof Error && e.message === 'CHAIN_UNCONFIRMED';
+    log('error', unconfirmed ? 'watcher_chain_unconfirmed' : 'wrong_chain', unconfirmed ? { timeout_ms: ONCE_CHAIN_CONFIRM_MS } : { detail: e instanceof Error ? e.message : 'UNKNOWN' });
+    process.exit(unconfirmed ? 2 : 1);
+  }
 }
 
 if (import.meta.main) void main().catch((e) => {
