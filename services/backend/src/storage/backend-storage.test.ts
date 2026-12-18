@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { SQL } from 'bun';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { openBackendStorage } from './backend-storage';
+import { openBackendStorage, sameBinding } from './backend-storage';
 import { setLogSink } from '../log';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -123,4 +123,11 @@ describe.skipIf(!url)('PostgreSQL backend storage factory (explicit disposable d
       await admin.close();
     }
   });
+});
+
+test('bindings compare the class as a felt, so a legacy hash written with other padding or case still rebinds', () => {
+  expect(sameBinding('0x534e5f4d41494e:0x0abc', '0x534e5f4d41494e:0xABC')).toBe(true);
+  expect(sameBinding('0x534e5f4d41494e:0xabc', '0x534e5f5345504f4c4941:0xabc')).toBe(false);
+  expect(sameBinding('0x534e5f4d41494e:0xabc', '0x534e5f4d41494e:0xabd')).toBe(false);
+  expect(sameBinding('not-a-binding', 'not-a-binding')).toBe(true);
 });

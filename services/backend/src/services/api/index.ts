@@ -29,7 +29,7 @@ import { openBackendStorage, recoveryBinding } from '../../storage/backend-stora
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
 import { sameClass, sweepTokens, type AccountClasses } from '@kamui/shared/account-classes';
-import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
+import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
 import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
@@ -72,15 +72,21 @@ function loadPresetsFor(policy: FundingPolicy, chain: string): SponsoredPresets 
  * hold would accept sign-ins that never prove. Each exits.
  */
 function exitOnMainnetClassRefusal(chain: string, classes: AccountClasses) {
-  // Every class served, legacy ones included: a legacy account's proofs go against its own
-  // class's registry, so that class must be known here too.
-  for (const classHash of classes.known) {
-    const refusal = mainnetStartupRefusal(classHash, {
-      SN_MAIN_REGISTRY_ADDRESS: process.env.SN_MAIN_REGISTRY_ADDRESS,
-      SN_MAIN_PINNED_REGISTRY_ADDRESS: process.env.SN_MAIN_PINNED_REGISTRY_ADDRESS,
-    });
+  const settings = {
+    SN_MAIN_REGISTRY_ADDRESS: process.env.SN_MAIN_REGISTRY_ADDRESS,
+    SN_MAIN_PINNED_REGISTRY_ADDRESS: process.env.SN_MAIN_PINNED_REGISTRY_ADDRESS,
+  };
+  const refusals: [string, 'current' | 'legacy', ReturnType<typeof mainnetStartupRefusal>][] = [
+    // The registry settings describe the current class's registry: they must agree with it.
+    [classes.current, 'current', mainnetStartupRefusal(classes.current, settings)],
+    // A legacy class proves against the registry its own entry pins, not the configured one; it
+    // only has to be in the table. The proof class 0x10af trusts the test registry, and listing
+    // it as legacy must not stop a deployment whose current class trusts the Foundation's.
+    ...classes.legacy.map((classHash): [string, 'legacy', ReturnType<typeof mainnetStartupRefusal>] => [classHash, 'legacy', mainnetLegacyClassRefusal(classHash)]),
+  ];
+  for (const [classHash, role, refusal] of refusals) {
     if (refusal) {
-      log('error', refusal.event, { ...('setting' in refusal ? { setting: refusal.setting } : {}), chain, class: classHash, role: sameClass(classHash, classes.current) ? 'current' : 'legacy' });
+      log('error', refusal.event, { ...('setting' in refusal ? { setting: refusal.setting } : {}), chain, class: classHash, role });
       process.exit(1);
     }
   }

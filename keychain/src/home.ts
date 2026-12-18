@@ -14,7 +14,7 @@ import type { Call } from 'starknet';
 import { accountActions, accountChangesPaid, guardianCandidates, readAccount, refuseGuardian, type HomeAccount } from './home-controller';
 import { addPasskey } from './passkey-registration';
 import { ownerSubmission } from './owner-submission';
-import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
+import { confirmRecoveryFileSaved, dismissRecoveryNotice, forget, loadGuardianCandidates, loadPrevious, saveGuardianCandidates, type AccountRecord, type GuardianCandidate } from './vault';
 import { config, presets, provider, signInServices } from './context';
 import { scopeNodes } from './presets';
 import { isSameOwner, type Signing } from './owner';
@@ -23,7 +23,7 @@ import { MAX_GUARDIANS, RECOVERY_DAYS, ethereumWalletGuardian, everyWeightOne, g
 import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { movingSection } from './migration';
-import { addressCode, ask, button, copyable, el, noteDone, sameFelt, show, status, table, takeDone } from './ui';
+import { addressCode, ask, button, copyable, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
 import { localTime, plural } from './time';
 
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
@@ -475,6 +475,11 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     : '';
   // Forgetting removes the account record, and with it the recovery file this device holds.
   const fileWarning = record.pepperFile ? ' The recovery file stored on this device is deleted too; download it first if you have no copy.' : '';
+  // During a move, the previous account's login goes with it (src/migration.ts offers to sign in to it again).
+  const previous = record.movingFrom ? await loadPrevious() : null;
+  const previousWarning = record.movingFrom && previous && sameFelt(previous.account.account, record.movingFrom.account)
+    ? ` This device is also signed in to the account this one replaces, ${short(record.movingFrom.account)}; signing out forgets that key here too, and you can sign in to it again from this page.`
+    : '';
   nodes.push(
     el('h2', 'Sign out'),
     el('p', passkeyHere
@@ -483,7 +488,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     button('Sign out', async () => {
       const question = passkeyHere
         ? 'Sign out on this device? Kamui forgets your account here; the passkey stays where it was made and stays an owner of your account, and can be removed from the owners list on a device that is still signed in.' + fileWarning
-        : 'Sign out on this device? Kamui forgets this device\'s key here; the key stays an owner of your account until you remove it from another device.' + fileWarning + keyOnlyWarning;
+        : 'Sign out on this device? Kamui forgets this device\'s key here; the key stays an owner of your account until you remove it from another device.' + fileWarning + keyOnlyWarning + previousWarning;
       if (!(await ask(question, 'Yes, sign out'))) return false;
       await forget();
       await resume();

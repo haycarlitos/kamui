@@ -6,6 +6,7 @@ import { RecoveryJobs, type RecoveryJobsService } from '../services/recovery/job
 import { PostgresRecoveryJobs } from '../services/recovery/postgres-store';
 import { acquirePostgresWriterLockWithRetry, initializePostgres, storageBackend } from './postgres';
 import { log } from '../log';
+export { sameBinding } from './binding';
 import type { AccountClasses } from '@kamui/shared/account-classes';
 
 /**

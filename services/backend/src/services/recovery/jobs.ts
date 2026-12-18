@@ -8,6 +8,7 @@ import type { RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
 import { log } from '../../log';
 import { metrics } from '../../metrics';
+import { sameBinding } from '../../storage/binding';
 import { configureSqlite } from '../../storage/sqlite';
 import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow as Row, type Awaitable, type RecoveryWork, type RecoveryFailure, type DropCheckProvider } from './job-runner';
 import type { RecoverResult } from './recover';
@@ -66,9 +67,9 @@ export class RecoveryJobs {
     this.db.exec('CREATE TABLE IF NOT EXISTS recovery_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     if (options.binding) {
       const binding = this.db.query("SELECT value FROM recovery_meta WHERE key = 'binding'").get() as { value: string } | null;
-      if (binding && binding.value !== options.binding) {
+      if (binding && !sameBinding(binding.value, options.binding)) {
         // A store from before a class change follows the deployment to the current class, once.
-        if (!options.legacyBindings?.includes(binding.value)) { this.db.close(); throw new Error('RECOVERY_DB_NETWORK_MISMATCH'); }
+        if (!options.legacyBindings?.some((legacy) => sameBinding(legacy, binding.value))) { this.db.close(); throw new Error('RECOVERY_DB_NETWORK_MISMATCH'); }
         this.db.query("UPDATE recovery_meta SET value = ? WHERE key = 'binding'").run(options.binding);
         log('info', 'recovery_db_rebound', { from: binding.value, to: options.binding });
       }

@@ -60,10 +60,12 @@ export type KindOwner = { kind: string; pubkey: string[] };
 
 export type World = {
   deployed: boolean;
-  /** Whether the Google user's account on the legacy class exists. It shares the owner state below with the other accounts. */
+  /** Whether the Google user's account on the legacy class exists. It has its own Stark owners (`legacyOwners`) and anchor. */
   legacyDeployed: boolean;
-  /** The legacy account's owners anchor. It shares the owner list, but is its own contract: a fresh account on the current class starts at anchor 0 whatever happened to it. */
+  /** The legacy account's owners anchor. It is its own contract: a fresh account on the current class starts at anchor 0 whatever happened to it. */
   legacyAnchor: bigint;
+  /** The legacy account's Stark device keys: its own list, so a key added to one account is not an owner of the other. */
+  legacyOwners: string[];
   /** Token balances: by token address, then by holder. `balance_of` answers from here and `transfer` moves within it. */
   balances: Map<bigint, Map<bigint, bigint>>;
   /** Stark device keys, as `get_owners` lists them. */
@@ -168,7 +170,7 @@ function startRecovery(world: World, body: any): void {
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [] };
+  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [] };
 }
 
 function ownersChanged(world: World) {
@@ -192,7 +194,15 @@ function token(nonce: string, claims: { iss: string; aud: string; sub: string } 
 /** The fake chain has one account's state, reachable at the Google, the Apple and the legacy-class address. */
 const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT) || same(contract, LEGACY_ACCOUNT);
 /** Whether the account at `contract` exists on the fake chain. */
-const deployedAt = (world: World, contract: string) => same(contract, LEGACY_ACCOUNT) ? world.legacyDeployed : world.deployed;
+/**
+ * Whether a contract exists: the legacy account by its own flag; the Google and Apple accounts and
+ * the wallet contracts by `deployed`; any other address, such as a sign-in's address under a class
+ * it never used, does not, as on a real chain.
+ */
+const deployedAt = (world: World, contract: string) => {
+  if (same(contract, LEGACY_ACCOUNT)) return world.legacyDeployed;
+  return (isAccount(contract) || world.walletContracts.has(BigInt(contract))) && world.deployed;
+};
 const balanceOf = (world: World, token: bigint, holder: bigint) => world.balances.get(token)?.get(holder) ?? 0n;
 /** The owners anchor of the account at `contract`. */
 export const anchorOf = (world: World, contract: string) => same(contract, LEGACY_ACCOUNT) ? world.legacyAnchor : world.anchor;
@@ -211,9 +221,13 @@ export function signedBy(messageHash: string, r: string, s: string, publicKey: s
   return false;
 }
 
+/** The Stark owner keys of the account at `contract`: the legacy account keeps its own list. */
+const starkOwnersOf = (world: World, contract?: string) => (contract && same(contract, LEGACY_ACCOUNT) ? world.legacyOwners : world.owners);
+
 /** Every owner by slot: Stark keys first, then the other kinds, as the fake account fills its slots. */
-function slots(world: World): { kind: string; pubkey: string[] }[] {
-  return [...world.owners.map((key) => ({ kind: OWNER_KINDS.STARK, pubkey: [key] })), ...world.kindOwners];
+function slots(world: World, contract?: string): { kind: string; pubkey: string[] }[] {
+  const legacy = !!contract && same(contract, LEGACY_ACCOUNT);
+  return [...starkOwnersOf(world, contract).map((key) => ({ kind: OWNER_KINDS.STARK, pubkey: [key] })), ...(legacy ? [] : world.kindOwners)];
 }
 
 /** Cairo's ByteArray felts back to bytes. */
@@ -280,12 +294,12 @@ function otherContractCall(world: World, contract: string, entry: bigint, callda
 }
 
 /** Owner signatures, as the real account checks them: `[r, s]` by any owner key, or an owner envelope. */
-function isValidSignature(world: World, calldata: string[]): string[] {
+function isValidSignature(world: World, calldata: string[], contract?: string): string[] {
   const [messageHash, length, ...signature] = calldata as [string, string, ...string[]];
   world.signatureChecks.push({ hash: messageHash, signature });
   if (BigInt(length) !== BigInt(signature.length)) throw new Error('signature length prefix does not match');
   const valid = signature.length === 2
-    ? world.owners.some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner))
+    ? starkOwnersOf(world, contract).some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner))
     : envelopeSigned(world, messageHash, signature);
   return [valid ? '0x56414c4944' : '0x0']; // 'VALID'
 }
@@ -312,17 +326,17 @@ function spendingPolicy(world: World, calldata: string[]): string[] {
   return [...u256(policy.maxPerCall), ...u256(policy.maxPerWindow), hex(policy.windowSeconds), '0x0', '0x0', '0x0'];
 }
 
-/** The account's view entry points, by selector. The third argument is the address called: the Google, Apple and legacy-class accounts share one owner state but differ in identity and anchor. */
+/** The account's view entry points, by selector. The third argument is the address called: the Google and Apple accounts share one owner state and differ in identity; the legacy-class account has its own Stark owners and anchor. */
 const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: string) => string[]][] = [
   ['identity', (_world, _calldata, contract) => [identity(same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
-  ['is_owner', (world, calldata) => [slots(world).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
+  ['is_owner', (world, calldata, contract) => [slots(world, contract).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
   ['is_valid_signature', isValidSignature],
-  ['get_owners', (world) => {
-    const all = slots(world).map((o) => ownerKey(o.kind, o.pubkey));
+  ['get_owners', (world, _calldata, contract) => {
+    const all = slots(world, contract).map((o) => ownerKey(o.kind, o.pubkey));
     return [hex(all.length), ...all];
   }],
-  ['get_owner_at', (world, calldata) => {
-    const owner = slots(world)[Number(BigInt(calldata[0]!))];
+  ['get_owner_at', (world, calldata, contract) => {
+    const owner = slots(world, contract)[Number(BigInt(calldata[0]!))];
     return owner ? [owner.kind, hex(owner.pubkey.length), ...owner.pubkey] : ['0x0', '0x0'];
   }],
   ['get_verifier_class', verifierClass],
@@ -686,7 +700,8 @@ export async function installFakes(context: BrowserContext, world: World) {
     const request = route.request().postDataJSON();
     world.recoverRequests.push(request);
     // The same key may already own the account (a move keeps the device key): no second slot.
-    if (!world.owners.some((owner) => same(owner, request.newPubkey))) world.owners.push(request.newPubkey);
+    const owners = starkOwnersOf(world, String(request.account));
+    if (!owners.some((owner) => same(owner, request.newPubkey))) owners.push(request.newPubkey);
     if (same(String(request.account), LEGACY_ACCOUNT)) {
       world.legacyDeployed = true;
       world.legacyAnchor += 1n;

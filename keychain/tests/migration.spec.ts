@@ -2,7 +2,7 @@
 // server serves two classes: the current one (CLASS_HASH) and a legacy one it no longer creates
 // (LEGACY_CLASS_HASH, KAMUI_LEGACY_ACCOUNT_CLASS_HASHES in playwright.config.ts).
 import { expect, test, type Page } from '@playwright/test';
-import { ACCOUNT, ETH, LEGACY_ACCOUNT, STRK, installFakes, newWorld, selectorOf, signingIn, type World } from './fakes';
+import { ACCOUNT, ETH, KEYCHAIN, LEGACY_ACCOUNT, STRK, installFakes, newWorld, selectorOf, signingIn, type World } from './fakes';
 
 const MOVE_HEADING = 'Move to your new Kamui account';
 /** 1.5 STRK, 18 decimals. */
@@ -119,6 +119,82 @@ test.describe('moving to a new account', () => {
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
     await expect(shownAddress(page)).toHaveText(ACCOUNT);
     await expect(page.getByRole('heading', { name: MOVE_HEADING })).toHaveCount(0);
+  });
+
+  test('a move interrupted while its submission was in flight is finished on the next visit, with the same key', async ({
+    page,
+    context,
+  }) => {
+    const world = legacyWorld();
+    await installFakes(context, world);
+    await signInWithGoogle(page);
+    // The deploy goes through; the relay lands (the fake lists the key at once) but its status
+    // never comes back, and the page is reloaded while it still says "Submitting your proof".
+    await context.route(`${KEYCHAIN}/api/recover/status`, (route) =>
+      route.fulfill({ json: world.recoverRequests.length > 1 ? { status: 'running' } : { status: 'succeeded', result: { transaction_hash: '0xaaa' } } }),
+    );
+    page.on('dialog', (dialog) => void dialog.accept()); // the leave warning, if the browser shows it
+    await page.locator('#move-account ~ ul').getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.locator('#status')).toHaveText(/Submitting your proof/, signingIn);
+    expect(world.deployed).toBe(true);
+    expect(world.recoverRequests).toHaveLength(2);
+    await page.reload();
+
+    // The next visit finds the key an owner of the new account: the move's first step is done,
+    // the previous login is kept, and no second trip to Google or second key was needed.
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(
+      page.getByText('An earlier sign-in on this device had finished after all: your new account exists', { exact: false }),
+    ).toBeVisible();
+    await expect(shownAddress(page)).toHaveText(ACCOUNT);
+    await expect(page.getByText('1.5 STRK are still in the previous account', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Move everything to the new account' })).toBeVisible();
+    expect(world.recoverRequests.map((request) => request.account)).toEqual([LEGACY_ACCOUNT, ACCOUNT]);
+    expect(BigInt(world.recoverRequests[1].newPubkey)).toBe(BigInt(world.recoverRequests[0].newPubkey));
+    expect(world.issuerVisits).toBe(2);
+  });
+
+  test('from another browser, the sign-in opens the new account and signs in to the previous one from there to move the funds', async ({
+    page,
+    context,
+  }) => {
+    // Step 1 was done elsewhere: the new account exists, owned by a key this browser does not hold.
+    const world = legacyWorld();
+    world.deployed = true;
+    await installFakes(context, world);
+    await signInWithGoogle(page);
+    // The sign-in found accounts on both classes: it opened the current one, added this device
+    // to it, and remembered the legacy one; nothing asked, nothing created.
+    expect(world.recoverRequests.map((request) => request.account)).toEqual([ACCOUNT]);
+    await expect(shownAddress(page)).toHaveText(ACCOUNT);
+    await expect(page.getByRole('heading', { name: MOVE_HEADING })).toBeVisible();
+    await expect(page.getByText('this device is not signed in to that account', { exact: false })).toBeVisible();
+    await expect(page.getByRole('cell', { name: '1.5 STRK' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Move everything to the new account' })).toHaveCount(0);
+
+    // Signing in to the previous account adds this device's key to it; the new account stays signed in.
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByText('Signed in to your previous account too', { exact: false })).toBeVisible(signingIn);
+    expect(world.recoverRequests.map((request) => request.account)).toEqual([ACCOUNT, LEGACY_ACCOUNT]);
+    expect(BigInt(world.recoverRequests[1].newPubkey)).toBe(BigInt(world.recoverRequests[0].newPubkey));
+    await expect(shownAddress(page)).toHaveText(ACCOUNT);
+    await expect(page.getByText('1.5 STRK are still in the previous account', { exact: false })).toBeVisible();
+
+    // The move itself is the same one transaction.
+    await page.getByRole('button', { name: 'Move everything to the new account' }).click();
+    await confirm(page);
+    await expect(page.getByText('Moved 1.5 STRK to this account.', { exact: false })).toBeVisible(signingIn);
+    expect(world.sponsorRequests).toHaveLength(1);
+    expect(BigInt(world.sponsorRequests[0]!.account)).toBe(BigInt(LEGACY_ACCOUNT));
+    expect(world.balances.get(BigInt(STRK))!.get(BigInt(ACCOUNT))).toBe(ONE_AND_A_HALF);
+    expect(world.issuerVisits).toBe(2);
+
+    // A reload keeps the new account, with the funds shown as moved; signing out is warned about the previous key.
+    await page.reload();
+    await expect(page.getByText('Your funds were moved to this account.')).toBeVisible();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText('also signed in to the account this one replaces');
+    await page.getByRole('alertdialog').getByRole('button', { name: /^No|Cancel|Keep/ }).click().catch(() => {});
   });
 
   test('a move the backend refuses is explained, and nothing is marked moved', async ({ page, context }) => {

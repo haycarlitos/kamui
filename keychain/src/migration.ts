@@ -12,7 +12,7 @@ import { isLegacyClass, sweepTokenList } from './account-classes';
 import { readBalances, type Balance } from './balances';
 import { config, signInServices } from './context';
 import type { HomeAccount } from './home-controller';
-import { startMovingLogin } from './login';
+import { startMovingLogin, startPreviousLogin } from './login';
 import { signingFor } from './owner';
 import { ownerSubmission } from './owner-submission';
 import { tokenCell } from './tokens';
@@ -103,27 +103,65 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
       if (!(await finishMoving(record))) throw new Error('The account changed in another tab. Reload this page.');
       await resume();
     });
-  if (!previous || !sameFelt(previous.account.account, from.account)) {
-    return [
-      heading,
-      el(
-        'p',
-        `This account was created to replace ${short(from.account)}, but that account is no longer signed in on this device, so its funds cannot be moved from here. Sign in to it where it still is, and move them from there.`,
-        'warn',
-      ),
-      finish(
-        'Finish without moving',
-        'Finish the move without moving any funds? This page then shows only the new account.',
-      ),
-    ];
-  }
-
   status('Reading the balances of your previous account…');
   const balances = await readBalances(from.account, sweepTokenList());
   status('');
   const toMove = balances.filter((entry) => entry.balance > 0n);
   const unreadable = balances.filter((entry) => entry.unreadable);
   const inWords = (entries: Balance[]) => entries.map((entry) => describeAmount(entry.balance, entry.info)).join(', ');
+
+  // The previous login is not on this device (another device, or site data cleared): with funds
+  // still there, the user signs in to the previous account from here first; with none, there is
+  // nothing to sign in for.
+  const previousHere = !!previous && sameFelt(previous.account.account, from.account);
+  if (!previousHere && toMove.length) {
+    const nodes: Node[] = [
+      heading,
+      el(
+        'p',
+        `This account replaces ${short(from.account)}, which still holds ${inWords(toMove)}, but this device is not signed in to that account, so its funds cannot be moved from here yet.`,
+        'warn',
+      ),
+    ];
+    if (config.browserProving === false) {
+      nodes.push(
+        el(
+          'p',
+          `Moving them needs a ${signInServices()} sign-in to the previous account, which is not available on this network yet. A device that is still signed in to it can move them.`,
+          'warn',
+        ),
+      );
+    } else {
+      const start = (via: LoginProvider) => async () => {
+        await startPreviousLogin(via, resume);
+      };
+      const actions = el('p');
+      actions.append(button('Continue with Google', start('google'), true));
+      if (config.appleClientId) actions.append(' ', button('Continue with Apple', start('apple'), true));
+      nodes.push(
+        el(
+          'p',
+          'Sign in to the previous account with the same sign-in you used for it. The key this device signs with is added to that account, this account stays signed in, and the funds can then be moved from this page.',
+          'note',
+        ),
+        actions,
+      );
+    }
+    nodes.push(
+      table(
+        ['Token', 'In the previous account'],
+        balances.map((entry) => [
+          tokenCell(entry.info),
+          entry.unreadable ? 'could not be read' : describeAmount(entry.balance, entry.info),
+        ]),
+      ),
+      finish(
+        'Finish without moving',
+        `Finish the move without moving ${inWords(toMove)}? They stay in ${short(from.account)}, and this page then shows only the new account.`,
+      ),
+    );
+    return nodes;
+  }
 
   const list = el('ul', '', 'checklist');
   const move = toMove.length
@@ -183,7 +221,7 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
           )
             return false;
           status('Moving your funds…');
-          const submit = ownerSubmission(signingFor(previous.owner, previous.account), () =>
+          const submit = ownerSubmission(signingFor(previous!.owner, previous!.account), () =>
             status('Waiting for Starknet…'),
           );
           const calls: Call[] = toMove.map((entry) => ({

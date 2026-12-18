@@ -236,10 +236,17 @@ export async function saveLogin(owner: StoredOwner, account: AccountRecord, { co
   }
   await put('account', await seal({ ...account, loginId: crypto.randomUUID() }));
   // Only the OAuth sign-in that keeps the pending key as its owner can consume it.
-  if (consumePending) {
-    await remove('pending-device');
-    await remove('pending-account');
-  }
+  if (consumePending) await consumePendingLogin();
+}
+
+/** Forgets the key and account of a sign-in in progress, once that sign-in has been stored (as the login or as the previous one). */
+export async function consumePending(): Promise<void> {
+  await consumePendingLogin();
+}
+
+async function consumePendingLogin(): Promise<void> {
+  await remove('pending-device');
+  await remove('pending-account');
 }
 
 export async function savePrevious(login: PreviousLogin): Promise<void> {
