@@ -13,6 +13,7 @@
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
 import type { StoredOwner } from './owner';
 import { noteAlso } from './ui';
+import type { KnownSignIn } from './returning';
 import { restoreRecovery, storedRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
 
 const DATABASE = 'kamui-keychain';
@@ -45,6 +46,8 @@ export type AccountRecord = {
    * `previous`, so this device can still sign for it.
    */
   movingFrom?: { account: string; classHash: string; movedAt?: number };
+  /** The sign-in's hashed issuer and subject (`returning.ts`), so a login resumed after a reload is remembered too. */
+  signInSubject?: string;
 };
 
 /** The login this device replaced by creating an account on the current class. */
@@ -319,6 +322,16 @@ export async function loadKnownPasskeys(): Promise<KnownPasskey[]> {
 export async function saveKnownPasskeys(passkeys: KnownPasskey[]): Promise<void> {
   if (passkeys.length) await put('passkeys', await seal(passkeys));
   else await remove('passkeys');
+}
+
+/** Which account each sign-in last opened on this device (`returning.ts`). Kept by `forget`. */
+export async function loadKnownSignIns(): Promise<KnownSignIn[]> {
+  return (await unseal<KnownSignIn[]>(await get<Sealed>('sign-ins'))) ?? [];
+}
+
+export async function saveKnownSignIns(signIns: KnownSignIn[]): Promise<void> {
+  if (signIns.length) await put('sign-ins', await seal(signIns));
+  else await remove('sign-ins');
 }
 
 /**

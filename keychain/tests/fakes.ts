@@ -106,6 +106,10 @@ export type World = {
   issuerIsolatesOpener?: boolean;
   /** The pepper service answers 503. */
   pepperDown?: boolean;
+  /** What the pepper service answers instead of PEPPER, as after a change of its key. */
+  pepper?: string;
+  /** When set, only this address is deployed; every other address is "Contract not found". */
+  onlyDeployed?: string;
   /** The session registry's records, by session key (hex without leading zeros). */
   registry: Map<string, any>;
   /** Every request the registry got, accepted or not. */
@@ -384,7 +388,7 @@ function rpc(world: World, method: string, params: any): unknown {
       return 100;
     case 'starknet_getClassHashAt': {
       const address = String(params.contract_address ?? params[1] ?? params[0]);
-      if (!deployedAt(world, address)) throw { code: 20, message: 'Contract not found' };
+      if (!deployedAt(world, address) || (world.onlyDeployed && BigInt(address) !== BigInt(world.onlyDeployed))) throw { code: 20, message: 'Contract not found' };
       return same(address, LEGACY_ACCOUNT) ? LEGACY_CLASS_HASH : CLASS_HASH;
     }
     case 'starknet_call': {
@@ -667,7 +671,7 @@ export async function installFakes(context: BrowserContext, world: World) {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     world.pepperRequests.push(route.request().postDataJSON());
     if (world.pepperDown) return json(route, { error: 'unavailable' }, 503, cors);
-    return json(route, { pepper: PEPPER, key_version: 1 }, 200, cors);
+    return json(route, { pepper: world.pepper ?? PEPPER, key_version: 1 }, 200, cors);
   });
 
   await context.route(`${KEYCHAIN}/api/deploy/authenticated`, async route => {
