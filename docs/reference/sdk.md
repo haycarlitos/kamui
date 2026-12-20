@@ -93,7 +93,7 @@ Which answer the app is waiting for. Call it before `finishConnect`/`finishExecu
 
 ### `unmeteredSpendingEntrypoints(scope): ScopedCall[]`
 
-The entries of a session scope whose entry point is one of `UNMETERED_SPENDING_ENTRYPOINTS` (`transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`): calls that move or release tokens and that no spending limit counts, since the account meters `SPENDING_ENTRYPOINTS` only. For an `entrypoints` scope the entries come back with `to: '*'`; a scope of kind `any` is `[{ to: '*', entrypoint: '*' }]`. See [What a spending limit covers](/guide/sessions#what-a-spending-limit-covers).
+The entries of a session scope whose entry point is one of `UNMETERED_SPENDING_ENTRYPOINTS` (`transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`): calls that move or release tokens and that no spending limit counts, since the account meters `SPENDING_ENTRYPOINTS` only. For an `entrypoints` scope the entries come back with `to: '*'`; a scope of kind `any` is `[{ to: '*', entrypoint: '*' }]`. See [Entry points a limit does not meter](/guide/sessions#entry-points-a-limit-does-not-meter).
 
 ## Sending
 
