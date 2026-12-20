@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVER_ASSETS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
   expect(keychainOrigin({ port: 5173 })).toEqual({ origin: 'http://localhost:5173', redirectUri: 'http://localhost:5173/callback' });
@@ -57,6 +57,54 @@ test('served callback stays pinned when Host and forwarding headers are spoofed'
     expect(config.appleClientId).toBe('test-apple-client');
     const frameResponse = await fetch(`http://127.0.0.1:${port}/frame`);
     expect(frameResponse.status).toBe(404);
+    // An unknown path is answered with the same security headers as a page, and no HSTS unless asked.
+    for (const unknown of [frameResponse, await fetch(`http://127.0.0.1:${port}${PROVER_ASSETS}nope.wasm`)]) {
+      expect([404, 503]).toContain(unknown.status);
+      expect(unknown.headers.get('content-security-policy')).toBe(response.headers.get('content-security-policy'));
+      expect(unknown.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(unknown.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(unknown.headers.get('cache-control')).toBe('no-store');
+      expect(unknown.headers.get('strict-transport-security')).toBeNull();
+    }
+    expect(response.headers.get('strict-transport-security')).toBeNull();
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+}, 10_000);
+
+test('KEYCHAIN_HSTS: off unless true, one year with subdomains and no preload when on', () => {
+  expect(hstsHeader(undefined)).toBeNull();
+  expect(hstsHeader('')).toBeNull();
+  expect(hstsHeader('false')).toBeNull();
+  expect(hstsHeader('true')).toBe('max-age=31536000; includeSubDomains');
+  for (const bad of ['yes', '1', 'TRUE', ' true']) expect(() => hstsHeader(bad)).toThrow(/KEYCHAIN_HSTS/);
+});
+
+test('KEYCHAIN_HSTS=true puts Strict-Transport-Security on every response, 404s included', async () => {
+  const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('reserved') });
+  const port = reservation.port!;
+  reservation.stop(true);
+  const child = Bun.spawn([process.execPath, 'server.ts'], {
+    cwd: import.meta.dir,
+    env: { ...process.env, PORT: String(port), KEYCHAIN_PUBLIC_ORIGIN: 'https://sepolia.kamui.page', KEYCHAIN_HSTS: 'true',
+      GOOGLE_CLIENT_ID: 'test-google-client', RPC_URL: 'https://rpc.example.test', PEPPER_URL: 'https://pepper.example.test',
+      KAMUI_ACCOUNT_CLASS_HASH: '0x1', API_URL: 'http://127.0.0.1:5195' },
+    stdout: 'ignore', stderr: 'ignore',
+  });
+  try {
+    let ready = false;
+    for (let i = 0; i < 100 && !ready; i++) {
+      try { ready = (await fetch(`http://127.0.0.1:${port}/live`)).ok; } catch { await Bun.sleep(20); }
+    }
+    if (!ready) throw new Error('Test keychain server did not become ready');
+    const hsts = 'max-age=31536000; includeSubDomains';
+    for (const [path, statuses] of [['/', [200]], ['/config.json', [200]], ['/main.js', [200]], ['/live', [200]], ['/nope', [404]], ['/api/metrics', [404]], [`${PROVER_ASSETS}nope.wasm`, [404, 503]]] as const) {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`);
+      expect(statuses).toContain(response.status);
+      expect(response.headers.get('strict-transport-security')).toBe(hsts);
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    }
   } finally {
     child.kill();
     await child.exited;

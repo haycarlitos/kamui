@@ -25,19 +25,25 @@ export function withSignIn(known: KnownSignIn[], entry: KnownSignIn): KnownSignI
   return [...others, entry].slice(-KNOWN_SIGN_INS_MAX);
 }
 
+/** The sign-in `entry` is for, as this device last saw it on the same network, or null. */
+export function lastSignIn(known: KnownSignIn[], entry: KnownSignIn): KnownSignIn | null {
+  return known.find((k) => k.subject === entry.subject && sameFelt(k.chainId, entry.chainId)) ?? null;
+}
+
 /**
  * The account to warn about before creating `account`, or null. Only when this sign-in last opened
  * another account on this network, `account` is not deployed (the sign-in is about to create it)
- * and the other one is (so there is something to go back to). A failed read counts as deployed for
- * `account` and as missing for the other: no warning then, the sign-in goes on as before.
+ * and the other one is (so there is something to go back to). A read that fails throws: a failed
+ * read must never pass for "no account there", or an outage would hand a returning user a new,
+ * empty account without a word. The caller says the check could not be made, and offers a retry.
  */
 export async function accountLeftBehind(
   known: KnownSignIn[],
   entry: KnownSignIn,
   isDeployed: (account: string) => Promise<boolean>,
 ): Promise<string | null> {
-  const last = known.find((k) => k.subject === entry.subject && sameFelt(k.chainId, entry.chainId));
+  const last = lastSignIn(known, entry);
   if (!last || sameFelt(last.account, entry.account)) return null;
-  if (await isDeployed(entry.account).catch(() => true)) return null;
-  return (await isDeployed(last.account).catch(() => false)) ? last.account : null;
+  if (await isDeployed(entry.account)) return null;
+  return (await isDeployed(last.account)) ? last.account : null;
 }

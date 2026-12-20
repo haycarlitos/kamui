@@ -174,6 +174,12 @@ const DOM_EXCEPTIONS: Record<string, Explained> = {
 
 const sentence = (title: string, raw: string, detail?: string): Explained => (detail ? { title, detail, raw } : { title, raw });
 
+/** The name of an error that says the user declined a confirmation the keychain asked. */
+export const DECLINED = 'Declined';
+
+/** An error for a confirmation the user said no to: the page shows `message` under "cancelled", not "went wrong". */
+export const declined = (message: string): Error => Object.assign(new Error(message), { name: DECLINED });
+
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** A reverted call's reason, in the user's terms, if the text names one the account gives. */
@@ -417,6 +423,9 @@ function explainMessage(error: unknown, name: string, message: string): Explaine
   if (/^(Failed to fetch|Load failed|NetworkError|network error|fetch failed|ECONN\w*)/i.test(message)) return sentence('Kamui could not reach its service. Check your connection and try again.', message);
   if (/^\d{3}$/.test(message)) return sentence(codeSentence(message)!, message);
   if (/^[A-Z][A-Z0-9_]{2,40}$/.test(message)) return sentence(codeSentence(message) ?? `Kamui could not finish this. ${TRY_LATER}`, message);
+
+  // A confirmation the user declined (`declined` in login.ts): their choice, not a failure.
+  if (name === DECLINED && message) return { title: message, raw: message, cancelled: true };
 
   // A sentence the keychain wrote for the user passes through.
   if (message && isSentence(message)) return ownSentence(error, message);

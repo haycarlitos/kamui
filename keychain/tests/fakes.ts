@@ -7,7 +7,7 @@ import { installProverFake } from './prover-fake';
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
+import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
 
 export const KEYCHAIN = 'http://localhost:5183';
 export const RPC = 'http://localhost:5184';
@@ -96,6 +96,10 @@ export type World = {
   pepper?: string;
   /** When set, only this address is deployed; every other address is "Contract not found". */
   onlyDeployed?: string;
+  /** The node cannot say whether any address is deployed: `starknet_getClassHashAt` fails with an error that is not "Contract not found". */
+  classHashUnreadable?: boolean;
+  /** The node cannot read the account's owners: `get_owners` and `get_owner_at` fail. */
+  ownersUnreadable?: boolean;
   /** The session registry's records, by session key (hex without leading zeros). */
   registry: Map<string, any>;
   /** Every request the registry got, accepted or not. */
@@ -297,10 +301,12 @@ const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[]) => string[]][
   ['is_owner', (world, calldata) => [slots(world).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
   ['is_valid_signature', isValidSignature],
   ['get_owners', (world) => {
+    if (world.ownersUnreadable) throw new Error('fake chain: the owners cannot be read');
     const all = slots(world).map((o) => ownerKey(o.kind, o.pubkey));
     return [hex(all.length), ...all];
   }],
   ['get_owner_at', (world, calldata) => {
+    if (world.ownersUnreadable) throw new Error('fake chain: the owners cannot be read');
     const owner = slots(world)[Number(BigInt(calldata[0]!))];
     return owner ? [owner.kind, hex(owner.pubkey.length), ...owner.pubkey] : ['0x0', '0x0'];
   }],
@@ -367,6 +373,7 @@ function rpc(world: World, method: string, params: any): unknown {
       return 100;
     case 'starknet_getClassHashAt': {
       const address = params.contract_address ?? params[1];
+      if (world.classHashUnreadable) throw { code: -32000, message: 'fake chain: the node is unavailable' };
       if (!world.deployed || (world.onlyDeployed && BigInt(address) !== BigInt(world.onlyDeployed))) throw { code: 20, message: 'Contract not found' };
       return CLASS_HASH;
     }
@@ -642,6 +649,11 @@ export async function installFakes(context: BrowserContext, world: World) {
     const request = route.request().postDataJSON();
     world.recoverRequests.push(request);
     world.deployed = true;
+    // A full set: the account replaces the owner `get_owners` lists first (`_add` in owners.cairo).
+    if (slots(world).length >= MAX_OWNERS) {
+      if (world.owners.length) world.owners.shift();
+      else world.kindOwners.shift();
+    }
     world.owners.push(request.newPubkey);
     ownersChanged(world);
     return json(route, { jobId: request.jobId }, 202);
