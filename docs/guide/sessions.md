@@ -39,6 +39,17 @@ The keychain refuses these requests whatever the user clicks:
 | The scope names at least one contract and at most 64 entries. | No wildcard sessions from apps. |
 | `validUntil` is in the future, `maxCalls` is a positive integer. | |
 
+### Entry points a limit does not meter
+
+On chain, a limit counts only `transfer`, `approve`, `increase_allowance` and `increaseAllowance` on the token it names (`is_spending_selector` in `contracts/src/session/spending.cairo`). A scope that lists `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from` or `safeTransferFrom` on a token lets the session move whatever an allowance permits with no limit. `unmeteredSpendingEntrypoints(scope)` lists those entries, so you can leave them out of the scope, or show them for what they are:
+
+```ts
+import { unmeteredSpendingEntrypoints } from '@starknetfoundation/kamui-sdk';
+
+const uncovered = unmeteredSpendingEntrypoints({ kind: 'contracts', calls });
+// e.g. [{ to: TOKEN, entrypoint: 'transfer_from' }]: no limit on TOKEN bounds this entry
+```
+
 ## How many calls
 
 `maxCalls` is counted separately on each payment path: a session may send up to `maxCalls` **sponsored** transactions and up to `maxCalls` **self-paid** ones.
@@ -59,6 +70,33 @@ if (!prepared) {
 Prepare one call at a time per connection: two `sessionCall`s running at once get the same nonce, and the second transaction is refused. A call you prepared and never sent leaves its nonce free; `sessionCall` finds such leftovers once the rest of the range is used, at the cost of one read per nonce, once.
 
 When the range is used up, `sessionCall` returns `null`.
+
+## How long a signed call stays valid
+
+A call `sessionCall` signs is a bearer object: whoever holds it (your sponsor route, a proxy, a log that kept the request body) can submit it at any moment inside its time window, in any order relative to your other calls. Its nonce stops it from being sent twice; nothing else bounds when. So the window is short by default: a call is valid for 600 seconds from when it is signed, or until the session's `validUntil` if that comes first, and may be submitted by anyone.
+
+`sessionCall` and `KamuiWallet.execute` take the same options to change that:
+
+```ts
+await sessionCall(connection, calls, provider, { validFor: 60 }); // one minute
+await sessionCall(connection, calls, provider, { executeBefore: connection.session.validUntil }); // as long as the session lives
+await sessionCall(connection, calls, provider, { executeAfter: startsAt, caller: RELAYER }); // not before a time, only from one address
+await wallet.execute(calls, { validFor: 60 });
+new KamuiWallet({ keychainUrl, provider, session, sponsor, window: { validFor: 60 } }); // for every call of the wallet
+```
+
+| Option | |
+|---|---|
+| `validFor` | Seconds from now (default 600). Never past the session's `validUntil`. |
+| `executeBefore` | The end of the window, unix seconds, taken as is; `validFor` is then ignored. |
+| `executeAfter` | The start of the window, unix seconds (default 0: none). |
+| `caller` | The only address that may submit the call (default anyone). Kamui's backend refuses a named caller with `PAYMASTER_CALLER_MUST_BE_ANY` when it sends through its external paymaster. |
+
+What to know:
+
+- The account checks the window against block time: `execute_after < block timestamp < execute_before`. Block time can run a little behind your device's clock, so leave `executeAfter` at 0 unless you need it, and do not sign with a window of a few seconds.
+- Sign right before you send. A call prepared early and sent after its window closed is refused by the account; its nonce stays free, like that of any call that was never sent (above).
+- Kamui's sponsor route accepts any window whose end comes after its start; it neither shortens nor extends it.
 
 ## Renewing a session
 

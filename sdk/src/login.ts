@@ -15,7 +15,7 @@
 import { hash, type ProviderInterface } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
 import { signNewOwner } from './owners.js';
-import { pepperFileMatchesLogin, type PepperFile } from './pepper.js';
+import { MAX_PEPPER, pepperFileMatchesLogin, type PepperFile } from './pepper.js';
 import { KamuiServiceError, serviceRefusal } from './service-error.js';
 import { KamuiReader } from './reader.js';
 import { type KeyPair, randomFelt, sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
@@ -133,24 +133,60 @@ export type Pepper = { pepper: string; keyVersion: number };
 
 type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<Response>;
 
-/** Asks the pepper service for this user's pepper. Never falls back to pepper 0. */
+/** Settles with `work`, or rejects with `onTimeout()` after `ms`, even if `work` never settles. */
+async function within<T>(ms: number, work: (signal: AbortSignal) => Promise<T>, onTimeout: () => Error): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(onTimeout());
+    }, ms);
+  });
+  try {
+    return await Promise.race([timedOut, work(controller.signal)]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
+/**
+ * Asks the pepper service for this user's pepper. Never falls back to pepper 0, and refuses a
+ * pepper above 2^250 - 1 (`MAX_PEPPER`), which no recovery file could hold. The request and the
+ * reading of the answer are bounded by `timeoutMs` (default 15 s): past it the result is a
+ * `KamuiServiceError` with code `TIMEOUT`.
+ */
 export async function fetchPepper(args: {
   serviceUrl: string;
   idToken: string;
   attempt: LoginAttempt;
   device: KeyPair;
   fetch?: Fetch;
+  timeoutMs?: number;
 }): Promise<Pepper> {
   const send = args.fetch ?? ((url, init) => fetch(url, init));
-  const response = await send(`${args.serviceUrl.replace(/\/$/, '')}/v1/pepper`, {
+  const timeoutMs = args.timeoutMs ?? 15_000;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new KamuiServiceError('pepper', 'INVALID_TIMEOUT', 0, { message: 'pepper service: timeoutMs must be a positive number' });
+  const request = {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ jwt: args.idToken, ...keyProof(args.attempt, args.device) }),
-  });
-  const body = (await response.json().catch(() => ({}))) as { pepper?: unknown; key_version?: unknown; error?: unknown };
+  };
+  const { response, body } = await within(
+    timeoutMs,
+    async (signal) => {
+      const response = await send(`${args.serviceUrl.replace(/\/$/, '')}/v1/pepper`, { ...request, signal });
+      const body = (await response.json().catch(() => ({}))) as { pepper?: unknown; key_version?: unknown; error?: unknown };
+      return { response, body };
+    },
+    () => new KamuiServiceError('pepper', 'TIMEOUT', 0, { message: `pepper service: no answer within ${timeoutMs} ms` }),
+  );
   if (!response.ok) throw serviceRefusal('pepper', response, body?.error);
   if (typeof body?.pepper !== 'string' || !/^0x[0-9a-f]{1,64}$/.test(body.pepper) || BigInt(body.pepper) === 0n) {
     throw new KamuiServiceError('pepper', 'INVALID_PEPPER', response.status, { message: 'pepper service: no usable pepper in the answer' });
+  }
+  if (BigInt(body.pepper) > MAX_PEPPER) {
+    throw new KamuiServiceError('pepper', 'INVALID_PEPPER', response.status, { message: 'pepper service: the pepper is out of range (above 2^250 - 1); a recovery file could not hold it' });
   }
   if (typeof body.key_version !== 'number') throw new KamuiServiceError('pepper', 'MISSING_KEY_VERSION', response.status, { message: 'pepper service: no key version in the answer' });
   return { pepper: body.pepper, keyVersion: body.key_version };
@@ -329,6 +365,9 @@ export type LoginResult = {
   keyVersion: number;
 };
 
+/** How long `completeLogin` waits for the recovery transaction to be accepted (5 minutes). */
+export const DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS = 5 * 60_000;
+
 /**
  * Step 5: makes this device an owner of the user's account, if it is not one already.
  *
@@ -336,6 +375,11 @@ export type LoginResult = {
  * proof: the recovery adapter deploys if needed, proves the token and submits `recover`,
  * which adds the device key. If the account already has the maximum number of owners, the
  * oldest key is replaced.
+ *
+ * The wait for the recovery transaction is bounded by `confirmTimeoutMs` (default
+ * `DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS`): past it the login fails with `login: the recovery
+ * transaction <hash> was sent but not confirmed within ...`. The transaction may still land;
+ * a later login on the same device then finds the key already an owner and sends nothing.
  */
 export async function completeLogin(args: {
   provider: ProviderInterface;
@@ -346,7 +390,10 @@ export async function completeLogin(args: {
   attempt: LoginAttempt;
   device: KeyPair;
   pepper: Pepper;
+  confirmTimeoutMs?: number;
 }): Promise<LoginResult> {
+  const confirmTimeoutMs = args.confirmTimeoutMs ?? DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS;
+  if (!Number.isFinite(confirmTimeoutMs) || confirmTimeoutMs <= 0) throw new Error('login: confirmTimeoutMs must be a positive number');
   const claims = decodeIdToken(args.idToken);
   if (claims.nonce !== args.attempt.nonce) throw new Error('login: the token was issued for another nonce');
   if (!sameFelt(loginNonce(args.device.publicKey, args.attempt.blinding), args.attempt.nonce)) {
@@ -386,7 +433,13 @@ export async function completeLogin(args: {
     keyProof: keyProof(args.attempt, args.device).signature,
     override: false,
   });
-  await args.provider.waitForTransaction(transaction_hash);
+  // starknet.js polls until the node reports a terminal state, which a dropped transaction or a
+  // stalled sequencer never does; the deadline turns that into an error the caller can show.
+  await within(
+    confirmTimeoutMs,
+    () => args.provider.waitForTransaction(transaction_hash),
+    () => new Error(`login: the recovery transaction ${transaction_hash} was sent but not confirmed within ${Math.round(confirmTimeoutMs / 1000)} s; it may still land, sign in again later`),
+  );
   if (!(await reader.isOwner(args.device.publicKey))) {
     throw new Error('login: the recovery was sent but this device is not an owner of the account');
   }
