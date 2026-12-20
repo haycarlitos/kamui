@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { hash } from 'starknet';
 import { validateManagementCall } from './index';
+import { DEFAULT_SESSION_CEILINGS, sessionCeilings } from './sessions';
 
 const now = 100;
 const account = 0x123n;
@@ -45,4 +46,56 @@ for (const [name, valid, invalid] of cases) {
 test('an unrelated selector cannot use session-shaped calldata', () => {
   expect(() => validateManagementCall(account, String(ping), [...session, 0n].map(String), now))
     .toThrow('WALLET_CALL_NOT_ALLOWED');
+});
+
+test('session grants are bounded by the operator ceilings: lifetime, calls and fee', () => {
+  const grant = (validUntil: bigint, maxCalls: bigint, maxFee: bigint) => [1n, validUntil, maxCalls, maxFee, 0n].map(String);
+  const selector = hash.getSelectorFromName('add_or_update_session_key');
+  const validate = (data: string[], ceilings = DEFAULT_SESSION_CEILINGS) =>
+    validateManagementCall(account, selector, data, now, ceilings);
+  const lifetime = BigInt(DEFAULT_SESSION_CEILINGS.maxLifetimeSeconds);
+  const calls = BigInt(DEFAULT_SESSION_CEILINGS.maxCalls);
+  const fee = DEFAULT_SESSION_CEILINGS.maxFeeFri;
+  // At the ceilings: allowed. A zero fee (paymaster only) always is.
+  expect(() => validate(grant(BigInt(now) + lifetime, calls, fee))).not.toThrow();
+  expect(() => validate(grant(BigInt(now) + lifetime, calls, 0n))).not.toThrow();
+  expect(() => validate(grant(BigInt(now) + lifetime + 1n, 1n, 0n))).toThrow('WALLET_SESSION_TOO_LONG');
+  expect(() => validate(grant(101n, calls + 1n, 0n))).toThrow('WALLET_SESSION_TOO_MANY_CALLS');
+  expect(() => validate(grant(101n, 1n, fee + 1n))).toThrow('WALLET_SESSION_FEE_TOO_HIGH');
+  // Shape refusals keep their code: zero calls and a fee past u128 are not ceilings.
+  expect(() => validate(grant(101n, 0n, 0n))).toThrow('WALLET_CALL_NOT_ALLOWED');
+  expect(() => validate(grant(101n, 1n, 1n << 128n))).toThrow('WALLET_CALL_NOT_ALLOWED');
+  // Operator ceilings replace the defaults, on the scoped entrypoint too.
+  const tight = { maxLifetimeSeconds: 10, maxFeeFri: 7n, maxCalls: 3 };
+  expect(() => validate(grant(110n, 3n, 7n), tight)).not.toThrow();
+  expect(() => validate(grant(111n, 3n, 7n), tight)).toThrow('WALLET_SESSION_TOO_LONG');
+  expect(() => validate(grant(110n, 4n, 7n), tight)).toThrow('WALLET_SESSION_TOO_MANY_CALLS');
+  expect(() => validate(grant(110n, 3n, 8n), tight)).toThrow('WALLET_SESSION_FEE_TOO_HIGH');
+  const scoped = hash.getSelectorFromName('add_or_update_scoped_session_key');
+  const scopedGrant = [1n, 111n, 1n, 0n, 1n, 2n, ping].map(String);
+  expect(() => validateManagementCall(account, scoped, scopedGrant, now, tight)).toThrow('WALLET_SESSION_TOO_LONG');
+  // Shape before magnitude: a blocked selector in an over-long grant is still WALLET_CALL_NOT_ALLOWED.
+  const blocked = [1n, 111n, 1n, 0n, 1n, BigInt(hash.getSelectorFromName('upgrade'))].map(String);
+  expect(() => validate(blocked, tight)).toThrow('WALLET_CALL_NOT_ALLOWED');
+});
+
+test('session ceilings come from the environment, with defaults and startup refusals', () => {
+  expect(DEFAULT_SESSION_CEILINGS).toEqual({ maxLifetimeSeconds: 2_592_000, maxFeeFri: 5_000_000_000_000_000_000n, maxCalls: 10_000 });
+  expect(sessionCeilings({})).toEqual(DEFAULT_SESSION_CEILINGS);
+  const empty = { WALLET_SESSION_MAX_LIFETIME_SECONDS: '', WALLET_SESSION_MAX_FEE_FRI: '', WALLET_SESSION_MAX_CALLS: '' };
+  expect(sessionCeilings(empty)).toEqual(DEFAULT_SESSION_CEILINGS);
+  const set = { WALLET_SESSION_MAX_LIFETIME_SECONDS: '86400', WALLET_SESSION_MAX_FEE_FRI: '0x1', WALLET_SESSION_MAX_CALLS: '500' };
+  expect(sessionCeilings(set)).toEqual({ maxLifetimeSeconds: 86_400, maxFeeFri: 1n, maxCalls: 500 });
+  expect(sessionCeilings({ WALLET_SESSION_MAX_FEE_FRI: '0' }).maxFeeFri).toBe(0n);
+  expect(sessionCeilings({ WALLET_SESSION_MAX_FEE_FRI: `0x${'f'.repeat(32)}` }).maxFeeFri).toBe((1n << 128n) - 1n);
+  const bad = [
+    { WALLET_SESSION_MAX_LIFETIME_SECONDS: '0' },
+    { WALLET_SESSION_MAX_LIFETIME_SECONDS: '-1' },
+    { WALLET_SESSION_MAX_LIFETIME_SECONDS: '1.5' },
+    { WALLET_SESSION_MAX_CALLS: '0' },
+    { WALLET_SESSION_MAX_CALLS: String(1n << 32n) },
+    { WALLET_SESSION_MAX_FEE_FRI: 'five' },
+    { WALLET_SESSION_MAX_FEE_FRI: `0x${'f'.repeat(33)}` },
+  ];
+  for (const vars of bad) expect(() => sessionCeilings(vars)).toThrow(/^WALLET_SESSION_/);
 });

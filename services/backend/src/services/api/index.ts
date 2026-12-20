@@ -33,6 +33,8 @@ import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPo
 import { type RecoverContext } from '../recovery/recover';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
 import { loadSponsoredPresets, type SponsoredPresets } from '../sponsor/presets';
+import { walletFeeMargins } from '../recovery/fees';
+import { sessionCeilings } from '../recovery/management/sessions';
 import { buildApp, metricsResponse, parseLimits } from './app';
 import { gcpKmsRelayerSigner, parseRelayerSigner, relayerStartupEvent } from '../../kms/relayer-signer';
 
@@ -182,7 +184,8 @@ async function main(): Promise<void> {
     admissionGuard: () => assertRestoreReady(process.env),
     chain,
     ctx,
-    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId },
+    // /wallet/sponsor: the session grant ceilings and fee margins (WALLET_SESSION_*, WALLET_FEE_MARGIN_*) are read once here; a bad value stops startup.
+    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId, sessionCeilings: sessionCeilings(process.env), feeMargins: walletFeeMargins(process.env) },
     registry: { provider, classHash: ctx.classHash, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),

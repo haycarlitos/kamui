@@ -8,8 +8,9 @@ import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paym
 import type { FundingController } from '../sponsor/funding';
 import { isOwnerSignature, ownerSignatureCalldata } from '../owner-signature';
 import { validateManagementCall } from './management';
+import { DEFAULT_SESSION_CEILINGS, type SessionCeilings } from './management/sessions';
 import { CONTRACT_BOUND, bad } from './management/shapes';
-import { maxFee, requireSignedFeeBounds } from './fees';
+import { DEFAULT_WALLET_FEE_MARGINS, maxFee, requireSignedFeeBounds, withFeeMargins, type FeeMargins } from './fees';
 import { relayerRefusal, parseSponsorRequest, type SponsorRequest, type SponsorResult } from './sponsor';
 import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
 import { shortStringFelt } from '../../short-string';
@@ -26,6 +27,10 @@ export type WalletSponsorContext = {
   assertPaidAvailable?: () => void | Promise<void>;
   /** Unix seconds; tests may inject a clock. */
   now?: () => number;
+  /** Operator ceilings on the session grants this route pays for (management/sessions.ts); the defaults when absent. */
+  sessionCeilings?: SessionCeilings;
+  /** What the relayer signs over the node's estimate (fees.ts); the defaults when absent. */
+  feeMargins?: FeeMargins;
 };
 export const MAX_WALLET_CALLS = 33;
 export const MAX_WALLET_OUTSIDE_SECONDS = 900;
@@ -39,7 +44,7 @@ function assertWindow(execution: ReturnType<typeof decodeOutsideExecution>, now:
 }
 
 /** Pure shape/allow-list checks happen before any RPC, signing or budget debit. */
-export function parseWalletManagement(body: SponsorRequest, chainId: string, now: number) {
+export function parseWalletManagement(body: SponsorRequest, chainId: string, now: number, ceilings: SessionCeilings = DEFAULT_SESSION_CEILINGS) {
   const request=parseSponsorRequest(body);
   if (BigInt(request.account) === 0n || BigInt(request.account) >= CONTRACT_BOUND) throw new HttpError(400,'BAD_ACCOUNT');
   const execution=decodeOutsideExecution(request.calldata,chainId);
@@ -51,7 +56,7 @@ export function parseWalletManagement(body: SponsorRequest, chainId: string, now
   if (!calls.length || calls.length>MAX_WALLET_CALLS) bad();
   for (const call of calls) {
     if (BigInt(call.To) !== BigInt(request.account)) bad();
-    validateManagementCall(BigInt(request.account),call.Selector,call.Calldata,now);
+    validateManagementCall(BigInt(request.account),call.Selector,call.Calldata,now,ceilings);
   }
   const messageHash=typedData.getMessageHash(execution.typedData,request.account);
   // One paid attempt for an account/nonce, even if a signer changes calls or signature.
@@ -94,7 +99,7 @@ async function estimateWalletFee(ctx: WalletSponsorContext, call: Parameters<Wal
 
 async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorContext): Promise<SponsorResult> {
   const now=ctx.now ?? (()=>Math.floor(Date.now()/1000));
-  const parsed=parseWalletManagement(body,ctx.chainId,now());
+  const parsed=parseWalletManagement(body,ctx.chainId,now(),ctx.sessionCeilings);
   if (!ctx.funding || ctx.funding.durable === false) throw new HttpError(503,'DURABLE_FUNDING_REQUIRED');
   await ctx.assertPaidAvailable?.();
   let debited=false;
@@ -105,7 +110,11 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
     await assertWalletClass(ctx,parsed.request.account);
     await assertOwnerApproval(ctx,parsed);
     const call={contractAddress:parsed.request.account,entrypoint:'execute_from_outside_v2',calldata:parsed.request.calldata};
-    const estimate=await estimateWalletFee(ctx,call);
+    const estimated=await estimateWalletFee(ctx,call);
+    requireSignedFeeBounds(estimated);
+    // The node's estimate carries starknet.js's 50 percent margins; the relayer signs, the ceiling
+    // is checked and the budget is debited with the wallet route's own (fees.ts).
+    const estimate=withFeeMargins(estimated,ctx.feeMargins ?? DEFAULT_WALLET_FEE_MARGINS);
     requireSignedFeeBounds(estimate);
     assertWindow(parsed.execution,now());
     await ctx.assertPaidAvailable?.();

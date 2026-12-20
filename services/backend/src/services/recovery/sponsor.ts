@@ -21,7 +21,8 @@ import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
 import { decodeOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
-import { maxFee, requireSignedFeeBounds } from './fees';
+import { maxFee, requireSignedFeeBounds, type FeeMargins } from './fees';
+import type { SessionCeilings } from './management/sessions';
 import { type RecoverContext } from './recover';
 import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
 import type { FundingController, FundingDebit } from '../sponsor/funding';
@@ -37,6 +38,9 @@ export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'clas
   chainId?: string;
   /** How the chain is asked about a broadcast whose answer settled nothing (tests shorten it). */
   poolProbe?: PoolProbe;
+  /** `/wallet/sponsor` is served from this same context (wallet-sponsor.ts): its session grant ceilings and fee margins. */
+  sessionCeilings?: SessionCeilings;
+  feeMargins?: FeeMargins;
 };
 
 /**

@@ -94,6 +94,7 @@ Each renewal costs the user a trip to the keychain, so ask for enough to make it
 
 - **`maxCalls`**: your expected number of sponsored transactions until `validUntil`, with headroom (two to three times). A large number costs nothing on chain: the range is reserved, not stored. It is shown to the user as is.
 - **`validUntil`**: as long as a user would expect to stay signed in to your app on this device. Days to weeks for a game; hours for anything that moves value.
+- **Ceilings.** Kamui's backend pays to register a session only within its operator's limits: by default `validUntil` at most 30 days ahead, `maxCalls` at most 10,000 and `maxFeePerTx` at most 5 STRK (0, every transaction sponsored, always passes). A request above them is refused before anything is paid, with `WALLET_SESSION_TOO_LONG`, `WALLET_SESSION_TOO_MANY_CALLS` or `WALLET_SESSION_FEE_TOO_HIGH` (see [Errors](/reference/errors)).
 - **Spending limits** are what bound the damage, not `maxCalls`. Keep them tight and the other two generous.
 - **Renew ahead of time**, at a moment that suits the user: when fewer than about 10% of the calls or of the time are left, and never in the middle of an action. `prepared.offset + 1` is how many calls are used when nonces are used in order; `connection.session.validUntil` is the deadline.
 
