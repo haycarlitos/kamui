@@ -343,7 +343,7 @@ This belongs to the `kamui-offchain` repository (the "Kamui offchain" session). 
 
 ### The risk that remains
 
-Anyone who controls the rotator (its code, its image, its service identity or its KMS key), or what it reads from Google (DNS, TLS, or the JWKS response), can write a forged key under a new kid. **That key works at once**, for every account: with it, an attacker can mint Google tokens for any user and use them as that user's Kamui accounts accept them (sign-in, and recovery within the account's own delays), until the watcher alerts and the revoker removes the key. The watcher, the revoker's response time and the account's own recovery delays are what bound the damage; the no-overwrite rule only stops existing keys from being replaced. The manual KMS key writer carries the same risk for whoever controls its key, but it only signs when an operator approves each transaction.
+Anyone who controls the rotator (its code, its image, its service identity or its KMS key), or what it reads from Google (DNS, TLS, or the JWKS response), can write a forged key under a new kid. **That key works at once**, for every account: with it, an attacker can mint Google tokens for any user and use them as that user's Kamui accounts accept them, until the watcher alerts and the revoker removes the key. For a token under the account's own audience that means an owner added at once, with no delay and no owner veto (`social/component.cairo`, the non-override branch of `recover`); only a token under another whitelisted audience waits the account's 7-day override delay. The attacker also needs the victim's pepper, which the pepper service (run by the same operator) returns to whoever presents a valid token. The watcher, the revoker's response time and the account's own recovery delays are what bound the damage; the no-overwrite rule only stops existing keys from being replaced. The manual KMS key writer carries the same risk for whoever controls its key, but it only signs when an operator approves each transaction.
 
 ## Signing C1 and C2 with Cloud KMS
 
@@ -509,7 +509,7 @@ The class is marked production in `packages/shared/src/class-registry.ts`, with 
 
 The mainnet services went live on kamui `c11ce95` at 20:48 UTC, and sign-up opened at 21:02 UTC. The service facts below are as Kamui offchain reported them; the transactions were read on chain afterwards.
 
-- **Funding policy** v2, with `DEPLOYS_PER_HOUR=5`. The wallet budget (owner changes through `/wallet/sponsor`) and the sponsor budget (apps through `/sponsor`) are zero, by Adrien's decision.
+- **Funding policy** v2, with `DEPLOYS_PER_HOUR=5` (the code also caps `/deploy/authenticated` at 3 per client address per hour, `authenticated-deploy.ts`). At go-live the wallet budget (owner changes through `/wallet/sponsor`) and the sponsor budget (apps through `/sponsor`) were zero, by Adrien's decision. The wallet budget was turned on on 16 December 2026, sized by the operator in the mainnet funding policy (kamui-offchain; the numbers are not in this repository): `GET /api/health/api` on `keychain.kamui.page` reports `wallet: true`. The sponsor budget is still zero (`sponsor: false`): no app is registered on mainnet.
 - **Checks after the deploy:** the `X-Forwarded-For` spoofing checks passed on both hosts. The alert test notification is still open.
 
 The first account, `0x7569d6ab1fee1f9c78959157a282bbd1aabf66e7ce9fa24e8b0b6133ea6b9f9`, is of the Foundation class `0x3d42ef38…edc7`. Both transactions came from the relayer:
@@ -521,7 +521,7 @@ The first account, `0x7569d6ab1fee1f9c78959157a282bbd1aabf66e7ce9fa24e8b0b6133ea
 
 After these two the relayer's nonce is 3 and its balance 47.22 STRK. Right after sign-up the keychain's account page sent a change to `/wallet/sponsor` and got `403 FUNDING_DISABLED`, which is what a zero wallet budget does. Since PR #159 the API reports `wallet: false` on `GET /health/api`, and the page says before any click that account changes are refused.
 
-**Open with the wallet budget at zero:** a mainnet user cannot add a passkey, revoke a session or cancel a guardian recovery, because each is an owner change paid through `/wallet/sponsor`. A small non-zero wallet budget in the mainnet funding policy closes this.
+**While the wallet budget was zero (15 to 16 December):** a mainnet user could not add a passkey, revoke a session or cancel a guardian recovery, because each is an owner change paid through `/wallet/sponsor`. The non-zero wallet budget of 16 December closed this; the health page's `wallet` field is where to look if it is ever paused again.
 
 ### The mainnet rotator (16 December 2026)
 

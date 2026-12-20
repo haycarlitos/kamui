@@ -28,6 +28,8 @@ type SpendingLimit = {
 
 The keychain shows the user every contract and function, the expiry, the call and fee caps, and each spending limit with the token's name and exact amount. It also tells them the session can sign messages for app authentication while it lasts. With a [preset](/guide/presets), the contracts and functions are shown by the names the review gave them.
 
+Without `maxFeePerTx` the session is **sponsored only**: the request carries a fee cap of 0, the approval screen says every transaction is paid by Kamui, and the account refuses to pay a fee for the session's calls. Set `maxFeePerTx` only if your app needs [self-paid session transactions](#self-paid-session-transactions); the screen then names the cap the account may spend per transaction.
+
 ## Rules the keychain enforces
 
 The keychain refuses these requests whatever the user clicks:
@@ -38,6 +40,16 @@ The keychain refuses these requests whatever the user clicks:
 | No call to the user's account itself, and none of the blocked entry points (`upgrade`, session and owner management). | A site must never be able to change who controls the account. |
 | The scope names at least one contract and at most 64 entries. | No wildcard sessions from apps. |
 | `validUntil` is in the future, `maxCalls` is a positive integer. | |
+
+## What a spending limit covers
+
+A spending limit is keyed by the session and one token, and the account checks it when the session calls **that token** with one of four functions: `transfer`, `approve`, `increase_allowance` or `increaseAllowance`. The amount in the call's second argument is counted against the per-call and per-window amounts. Nothing else is metered:
+
+- `transfer_from` and `transferFrom` on the token, and `permit`, are not counted.
+- A contract in the session's scope that already holds an allowance from the account (a router, a game, a marketplace the user approved earlier as an owner) can pull that allowance with `transferFrom` from inside its own function, and no limit is consulted, because the session never called the token.
+- NFT contracts: `approve(to, token_id)` and `transfer_from` on an ERC-721 are not spending calls; a limit set on an NFT contract bounds nothing.
+
+So a limit bounds what the session itself moves out of the account through the token's own transfer and approval functions. Keep contracts that hold an allowance from the account out of a session's scope unless you accept that exposure, and never present a limit to users as a cap on everything the session can cost them.
 
 ## How many calls
 
@@ -94,7 +106,7 @@ Each renewal costs the user a trip to the keychain, so ask for enough to make it
 
 - **`maxCalls`**: your expected number of sponsored transactions until `validUntil`, with headroom (two to three times). A large number costs nothing on chain: the range is reserved, not stored. It is shown to the user as is.
 - **`validUntil`**: as long as a user would expect to stay signed in to your app on this device. Days to weeks for a game; hours for anything that moves value.
-- **Spending limits** are what bound the damage, not `maxCalls`. Keep them tight and the other two generous.
+- **Spending limits** bound what a stolen session key can move through the token calls they cover ([what they do not cover](#what-a-spending-limit-covers)); `maxCalls` bounds nothing of value. Keep the limits tight and the scope free of contracts that hold an allowance, and the other two generous.
 - **Renew ahead of time**, at a moment that suits the user: when fewer than about 10% of the calls or of the time are left, and never in the middle of an action. `prepared.offset + 1` is how many calls are used when nonces are used in order; `connection.session.validUntil` is the deadline.
 
 ## When a session ends

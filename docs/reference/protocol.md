@@ -146,9 +146,9 @@ Self-paid session transactions use the same four-felt signature over the transac
 
 ## Chain
 
-| | Sepolia |
-|---|---|
-| Keychain | `https://sepolia.kamui.page` |
-| Sponsor endpoint | `https://sepolia.kamui.page/api/sponsor` |
-| Chain id | `SN_SEPOLIA` (`0x534e5f5345504f4c4941`) |
-| Account class hash | Returned in each connect answer as `classHash` |
+| | Mainnet | Sepolia |
+|---|---|---|
+| Keychain | `https://keychain.kamui.page` | `https://sepolia.kamui.page` |
+| Sponsor endpoint | `https://keychain.kamui.page/api/sponsor` (no app has a budget there yet, see [Sponsorship](/guide/sponsorship#getting-approved)) | `https://sepolia.kamui.page/api/sponsor` |
+| Chain id | `SN_MAIN` (`0x534e5f4d41494e`) | `SN_SEPOLIA` (`0x534e5f5345504f4c4941`) |
+| Account class hash | Returned in each connect answer as `classHash`; each keychain also publishes it at `/config.json` | same |
