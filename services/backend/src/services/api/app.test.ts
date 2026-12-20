@@ -12,16 +12,19 @@ import { RegistryStore } from '../registry/store';
 import { DEFAULT_MAX_FEE_PER_TX, MemoryFunding, type FundingLimit, type FundingPolicy } from '../sponsor/funding';
 import { DEFAULT_LIMITS, buildApp, describeError, metricsResponse, parseLimits, type AppDeps, type RouteName } from './app';
 import { shortStringFelt } from '../../short-string';
+import { outsideExecutionCall } from '../../../../../sdk/src/outside';
 
 const CLASS = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc';
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
+const CHAIN_ID = '0x534e5f5345504f4c4941';
 const APP_KEY = 'kamui_app_test_0123456789abcdef';
 
 function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { perClient: number; global: number }>> = {}) {
   const seen = { rpc: 0, issuer: 0, sent: 0, estimateFails: false, sendFails: undefined as Error | undefined };
   const provider: any = {
     getClassHashAt: async () => (seen.rpc++, CLASS),
-    callContract: async () => (seen.rpc++, ['0x0']),
+    // The outside nonce is unused for /sponsor; every other read (an owner signature) is refused.
+    callContract: async (c: { entrypoint: string }) => (seen.rpc++, [c.entrypoint === 'is_valid_outside_execution_nonce' ? '0x1' : '0x0']),
     getBlockNumber: async () => (seen.rpc++, 1000),
     waitForTransaction: async () => ({}),
   };
@@ -55,8 +58,8 @@ function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { pe
   const built = buildApp({
     chain: 'SN_SEPOLIA',
     ctx,
-    sponsor: { ...ctx, funding },
-    registry: { provider, classHash: CLASS, chainId: '0x534e5f5345504f4c4941', store: new RegistryStore(':memory:') },
+    sponsor: { ...ctx, funding, chainId: CHAIN_ID },
+    registry: { provider, classHash: CLASS, chainId: CHAIN_ID, store: new RegistryStore(':memory:') },
     limiter,
     limits: { ...DEFAULT_LIMITS, ...limits },
     ...over,
@@ -67,13 +70,17 @@ function app(over: Partial<AppDeps> = {}, limits: Partial<Record<RouteName, { pe
   return { post, get, seen };
 }
 
+let sponsorNonces = 0;
+/** A session-signed outside execution with a fresh SNIP-9 nonce: /sponsor pays for each nonce once. */
+const sponsorBody = () => ({ account: ACCOUNT, calldata: outsideExecutionCall(ACCOUNT, [{ contractAddress: '0x456', entrypoint: 'transfer', calldata: ['0x789', '0x1', '0x0'] }], `0x${(++sponsorNonces).toString(16)}`, { executeBefore: 2_000_000_000 }, ['0x1', '0x2', '0x3', '0x4']).calldata as string[] });
+
 /** A body that passes each route's field check and then fails early in its handler. */
 const BODIES: Record<string, unknown> = {
   '/recover/status': { jobId: '0x' + 'a'.repeat(62) },
   '/recover': { jobId: '0x' + 'a'.repeat(62), jwt: 'a.b.c', account: ACCOUNT, newPubkey: '0x1', blinding: '0x2', pepper: '0x3', signature: ['0x1', '0x2'] },
   '/relay': { account: ACCOUNT, newPubkey: '0x1', proof: 'AAAA', signature: ['0x1', '0x2'], proofFacts: [] },
   '/deploy': { aud: 'not-ours', identity: '0x1' },
-  '/sponsor': { account: ACCOUNT, calldata: ['0x1'] },
+  get '/sponsor'() { return sponsorBody(); },
   '/wallet/sponsor': { account: ACCOUNT, calldata: ['0x1'] },
   '/registry/sessions': { account: ACCOUNT, timestamp: 1, nonce: '0x1', signature: ['0x1', '0x2'], session: {} },
   '/registry/sessions/list': { account: ACCOUNT, timestamp: 1, nonce: '0x1', signature: ['0x1', '0x2'] },
@@ -283,7 +290,8 @@ test('HTTP sponsorship forwards the approved server credential and never logs it
   let reads = 0, sends = 0, debits = 0;
   const sponsor: any = {
     classHash: CLASS,
-    provider: { getClassHashAt: async () => { reads++; return CLASS; } },
+    chainId: CHAIN_ID,
+    provider: { getClassHashAt: async () => { reads++; return CLASS; }, callContract: async () => ['0x1'] },
     relayer: { estimateInvokeFee: async () => ({ overall_fee: 10n, resourceBounds: { l1_gas: { max_amount: 0n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 5n }, l1_data_gas: { max_amount: 0n, max_price_per_unit: 1n } } }), execute: async () => { sends++; return { transaction_hash: '0xabc' }; } },
     funding: { durable: true, authorizeApp: (key: string, token: string) => { if (key !== APP_KEY || token !== credential) throw new HttpError(403, 'APP_AUTH_REQUIRED'); }, debit: async () => { debits++; } },
   };

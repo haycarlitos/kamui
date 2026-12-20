@@ -97,7 +97,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 |---|---|---|---|---|
 | `BAD_REQUEST` | 400 | The body is not JSON with a string `account` (and the route's other fields). The body also carries `detail` | Your route dropped or renamed a field; forward the body as `sponsor()` sends it | no |
 | `BAD_ACCOUNT`, `BAD_CALLDATA` | 400 | Malformed address or calldata: not hex, empty, more than 600 felts, or not a well-formed `execute_from_outside_v2` payload | Send what `sessionCall` gives you unchanged | no |
-| `BAD_OUTSIDE_WINDOW` | 400 | The outside execution's `Execute Before` is not after `Execute After`, or out of range (checked when the payload is decoded: external paymaster, or an app with a preset) | Sign a fresh call | no |
+| `BAD_OUTSIDE_WINDOW` | 400 | The outside execution's `Execute Before` is not after `Execute After`, or out of range (the payload is decoded for every request, before anything is read from the chain) | Sign a fresh call | no |
 | `PAYMASTER_CALLER_MUST_BE_ANY` | 400 | The backend sends through an external paymaster, and the call names a specific caller | Sign the outside execution for any caller | no |
 | `NOT_FOUND` | 404 | Unknown path | Check the URL you pass to `sponsor()` and your server's route | no |
 | `METHOD_NOT_ALLOWED` | 405 | Not a POST | `sponsor()` sends POST; your route or proxy must accept it | no |
@@ -118,7 +118,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `FUNDING_DISABLED` | 403 | A funding bound has a zero field (global, the `sponsor` operation, or your app) | Ask the Kamui team | no |
 | `SPENDING_PAUSED` | 503 | The operator paused all paid work | Retry later | no |
 | `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | 403 | The backend uses an external paymaster and the policy does not allow it | An operator setting | no |
-| `FUNDING_ALREADY_DEBITED` | 409 | The same attempt was paid for before (not expected on `/sponsor`, whose attempts have their own ids) | Check the chain before sending again | yes |
+| `SPONSOR_NONCE_IN_FLIGHT` | 409 | This outside execution's nonce was already paid for on this network and account: the first request is in the pool, or its send was refused or lost. The attempt id is derived from the chain, the account and the SNIP-9 nonce, so a changed signature or call list does not buy another attempt | Do not send it again. Look the first transaction up on chain; sign a fresh call with the next nonce for new work | no (the first request's debit stands) |
 
 ### The account and the chain
 
@@ -126,6 +126,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 |---|---|---|---|---|
 | `ACCOUNT_NOT_DEPLOYED` | 400 | No contract at the address on this network | Connect again | no |
 | `WRONG_CLASS` | 400 | Deployed, but not the configured Kamui class: an older Kamui account or another wallet | Connect again with a Kamui account | no |
+| `SPONSOR_NONCE_USED` | 409 | The account reports the outside execution's nonce consumed (`is_valid_outside_execution_nonce` is false): an earlier send of it went through, or the session spent the nonce another way. Checked before the fee estimate | Do not send it again; read the account or the transaction instead, and sign a fresh call with the next nonce | no |
 | `REVERTED: <reason>` | 400 | The account, or a contract it called, refused. `reason` is the contract's own text when it has a Kamui prefix (`Kamui: invalid session`, `Spending: over per-call limit`, `Owners: already an owner`, `Guardians: not ready`, `Session: already expired`, `Ops: timelock not met`, `Account: unauthorized`), else `the account refused the call` | `isSessionRefusal(error)` is true for it. Call `checkSessionEnded`; see [When a call fails](/guide/sessions#when-a-call-fails) | no when the fee estimate refused (the usual case); yes when the gateway refused the send |
 | `RELAYER_BUSY` | 503 | The relayer's nonce was out of step and the gateway refused the send before the pool, or the gateway did not acknowledge the send and the chain has no such transaction; either way nothing was sent and the nonce is free again. `retry-after: 1` | Send the same call again | no, released |
 | `RELAYER_UNFUNDED` | 503 | The relayer cannot pay fees: an operator outage, logged as one | Retry later | no at the estimate; yes if the send was refused |

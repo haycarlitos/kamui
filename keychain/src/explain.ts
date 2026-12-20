@@ -49,6 +49,8 @@ const CODES: Record<string, string> = {
   FUNDING_FEE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when Starknet is quieter.',
   FEE_ABOVE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when Starknet is quieter.',
   FUNDING_ALREADY_DEBITED: ALREADY_SENT,
+  SPONSOR_NONCE_IN_FLIGHT: ALREADY_SENT,
+  SPONSOR_NONCE_USED: ALREADY_SENT,
   DURABLE_FUNDING_REQUIRED: `Kamui's service is not ready to pay for transactions right now. Nothing was sent. ${TRY_LATER}`,
   DURABLE_JOURNAL_REQUIRED: `Kamui's service is not ready to add devices right now. Nothing was sent. ${TRY_LATER}`,
   EXTERNAL_SPENDING_CONTROLS_REQUIRED: 'Kamui\'s service refused to pay for this transaction as it was sent. Nothing was sent. Reload the page and try again.',
