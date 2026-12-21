@@ -2,7 +2,7 @@
 
 The M2 flows (a passkey as owner, an Ethereum wallet as owner, a session approved with the passkey, a move signed with the session key) run end to end on the Foundation's hosted keychain, `https://keychain.kamui.page`, against an account of the production `KamuiAccount` class, on 20 December 2026. The two other M2 documents exercise the same contract paths from scripts on DevAccount instances; this one exercises them through the keychain's own pages, its backend and the Foundation's relayer, the way a user would.
 
-The steps that change the account went through `POST /wallet/sponsor` under the run-day funding policy of 20 December (7.5 STRK signed per transaction, 10 transactions and 25 STRK per account per 24 hours, 30 STRK per day overall), each as its own transaction. None was refused. Fees are what the relayer paid; "signed" is the maximum the relayer's signature allowed (the sum of each resource bound's amount times its price).
+The steps that change the account went through `POST /wallet/sponsor` under the mainnet funding policy in force on 20 December (set by the operator in kamui-offchain; the numbers are not in this repository), each as its own transaction. None was refused. Fees are what the relayer paid; "signed" is the maximum the relayer's signature allowed (the sum of each resource bound's amount times its price).
 
 ## Classes and addresses
 
@@ -42,7 +42,7 @@ Screenshots, a video and the run record (hashes, fees, timings) were kept outsid
 
 ## Observations
 
-- Signed max fee ran about 2.5 times the actual fee on the wallet route, from the fee margins starknet.js applies to an estimate (50 percent on amounts and 50 percent on prices). Under the normal 2 STRK per transaction cap, steps 1 and 3 would have been refused; PR #169 brings the wallet route's margins to 15 and 25 percent.
+- Signed max fee ran about 2.5 times the actual fee on the wallet route, from the fee margins starknet.js applies to an estimate (50 percent on amounts and 50 percent on prices). A per-transaction cap is compared with that signed maximum, not with the fee, so a cap sized near the fees above would refuse steps 1 and 3; PR #169 brings the wallet route's margins to 15 and 25 percent, about 1.44 times the estimate.
 - A session the keychain approves carries `maxFeePerTx = 0`, the SDK default, so the account refuses a self-paid session transaction at its fee cap check (the first attempt at step 4 failed at `starknet_estimateFee` with `__validate__` returning 0). Session moves need a relayer or an app sponsor budget; this is the documented behaviour.
 - A browser that signs in and is then abandoned leaves its device key as an owner. The account under test carries one such key from the first attempt of the run. With five owners, the next sign-in replaces the oldest owner of any kind; PR #171 makes the keychain say so before it happens.
 
