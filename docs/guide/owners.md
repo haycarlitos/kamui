@@ -2,7 +2,7 @@
 
 An owner is who may act as the account: send its transactions, approve and revoke sessions, add and remove other owners, sign messages in its name. An account has up to five owners. A Google or Apple sign-in on a new device adds that device's key, and when the account already has five owners it replaces the oldest one, whatever its kind; the keychain reads the owners first, names the one that would go and asks before the device is added. Each one is a pair `(kind, pubkey)`: the kind says which verifier class checks its signatures, the key is what that verifier checks them against. Any change of owners revokes every session on the account; your app learns about it as described in [Sessions](/guide/sessions#being-told-when-it-ends).
 
-When all five slots are taken, a sign-in on a new device or a completed guardian recovery replaces the owner that was added first, whatever its kind; adding a passkey or a wallet from the keychain's account page is refused instead, until an owner is removed. Users should remove the device keys they no longer use.
+When all five slots are taken, a completed guardian recovery also replaces the owner that was added first, whatever its kind, and the keychain does not ask first, because anyone can finalize a recovery; adding a passkey or a wallet from the keychain's account page is refused instead, until an owner is removed. Users should remove the device keys they no longer use.
 
 Most apps never touch owners: they hold a session key and let the keychain deal with the rest. Read on if you show who owns an account, verify owner-signed messages, or let a user act as an owner from your own page (a passkey, a Starknet wallet).
 
