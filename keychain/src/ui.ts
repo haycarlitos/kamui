@@ -2,6 +2,8 @@
 import { statusLine, view } from './context';
 import { explain, short } from './explain';
 import { bdi, ltr, setText, textNodes } from './bidi';
+import { t } from './i18n';
+import { OWNER_KINDS } from '../../sdk/src';
 
 export { short };
 
@@ -30,10 +32,10 @@ const EXPLORERS: Record<string, string> = {
 export function networkName(chainId: string): string {
   try {
     const value = BigInt(chainId);
-    if (value === BigInt('0x534e5f4d41494e')) return 'Starknet mainnet';
-    if (value === BigInt('0x534e5f5345504f4c4941')) return 'Starknet Sepolia (testnet)';
+    if (value === BigInt('0x534e5f4d41494e')) return t.networkMainnet;
+    if (value === BigInt('0x534e5f5345504f4c4941')) return t.networkSepolia;
   } catch { /* not a chain id */ }
-  return `Starknet (${ltr(chainId)})`;
+  return t.networkOther(ltr(chainId));
 }
 
 /**
@@ -47,12 +49,12 @@ export function transactionLink(chainId: string, hash: string): Node {
   } catch { /* not a chain id: no link */ }
   if (!explorer) {
     const node = el('span');
-    node.append('Transaction ', code(short(hash)));
+    node.append(t.transactionWord, ' ', code(short(hash)));
     node.title = hash;
     return node;
   }
   const link = el('a');
-  link.append('Transaction ', bdi(short(hash)));
+  link.append(t.transactionWord, ' ', bdi(short(hash)));
   link.href = `${explorer}${hash}`;
   link.target = '_blank';
   link.rel = 'noreferrer';
@@ -76,9 +78,9 @@ export function guardLeaving(): () => void {
 /** The full value in a code element, with a button that copies it. For the account's address. */
 export function copyable(value: string): Node {
   const cell = el('span');
-  const copy = button('Copy', async (): Promise<false> => {
+  const copy = button(t.copy, async (): Promise<false> => {
     await navigator.clipboard.writeText(value);
-    status('Address copied.');
+    status(t.addressCopied);
     return false;
   });
   cell.append(code(value), ' ', copy);
@@ -123,7 +125,7 @@ export function errorNode(error: unknown): HTMLElement {
   if (explained.detail) box.append(el('p', explained.detail, 'note'));
   if (explained.raw && explained.raw !== explained.title) {
     const details = el('details');
-    details.append(el('summary', 'Details'), code(explained.raw));
+    details.append(el('summary', t.details), code(explained.raw));
     box.append(details);
   }
   return box;
@@ -190,12 +192,12 @@ export function ask(question: string, yes: string): Promise<boolean> {
   const asker = document.activeElement instanceof HTMLButtonElement && view.contains(document.activeElement) ? document.activeElement : null;
   const box = el('div', '', 'confirm');
   box.setAttribute('role', 'alertdialog');
-  box.setAttribute('aria-label', 'Confirm');
+  box.setAttribute('aria-label', t.confirm);
   const text = el('p', question);
   text.id = 'confirm-question';
   box.setAttribute('aria-describedby', text.id);
   const accept = el('button', yes, 'primary');
-  const cancel = el('button', 'Cancel');
+  const cancel = el('button', t.cancel);
   box.append(text, accept, cancel);
   if (asker) asker.after(box);
   else view.append(box);
@@ -251,3 +253,12 @@ export function addressCode(felt: string): HTMLElement {
   return node;
 }
 export const sameFelt = (a: string, b: string) => BigInt(a) === BigInt(b);
+
+/** A kind of owner as the pages name it: "device key", "passkey", "Starknet wallet", "Ethereum wallet". */
+export function ownerKindWords(kind: string): string {
+  if (sameFelt(kind, OWNER_KINDS.STARK)) return t.kindDeviceKey;
+  if (sameFelt(kind, OWNER_KINDS.WEBAUTHN_P256)) return t.kindPasskey;
+  if (sameFelt(kind, OWNER_KINDS.STARK_SNIP12)) return t.kindStarknetWallet;
+  if (sameFelt(kind, OWNER_KINDS.EIP191_SECP256K1)) return t.kindEthereumWallet;
+  return t.kindUnknown;
+}

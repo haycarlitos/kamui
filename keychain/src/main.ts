@@ -29,6 +29,7 @@ import { showApproval, showMessage, showTransaction } from './approval';
 import { showHome } from './home';
 import { button, el, errorNode, show, status } from './ui';
 import { explain } from './explain';
+import { t } from './i18n';
 
 //
 // Routing
@@ -36,7 +37,7 @@ import { explain } from './explain';
 
 /** Shows the right page for where things stand: sign in, a pending request, or home. */
 async function resume() {
-  status('Loading…');
+  status(t.loading);
   const login = await loadLogin();
   if (!login) {
     // A sign-in interrupted during its submission may have landed since: then this device is signed in.
@@ -51,8 +52,8 @@ async function resume() {
   const signing = signingFor(login.owner, login.account, (count) => void saveSignCount(count).catch(() => {}));
   if (!(await signing.isOwner())) {
     return showSignIn(resume, login.owner.kind === 'STARK'
-      ? 'This device no longer has access to your account. Sign in again to add it back.'
-      : 'This passkey is no longer an owner of your account. Sign in another way, or with a passkey that still is.');
+      ? t.deviceLostAccess
+      : t.passkeyNoLongerOwner);
   }
   const pending = pendingRequest();
   if (pending?.kind === 'connect') return showApproval(pending.request, signing, login.account);
@@ -93,10 +94,10 @@ async function main() {
 function fail(error: unknown) {
   status('');
   const explained = explain(error);
-  const nodes: Node[] = [el('h2', explained.cancelled ? 'Sign-in cancelled' : 'Something went wrong'), errorNode(error)];
+  const nodes: Node[] = [el('h2', explained.cancelled ? t.signInCancelled : t.somethingWentWrong), errorNode(error)];
   const pending = pendingRequest();
-  if (pending) nodes.push(button('Go back to the site', () => answer(pending.request, { ok: false, error: 'the keychain could not complete the request' }), true));
-  nodes.push(button('Start again', () => location.assign('/')));
+  if (pending) nodes.push(button(t.goBackToSite, () => answer(pending.request, { ok: false, error: 'the keychain could not complete the request' }), true));
+  nodes.push(button(t.startAgain, () => location.assign('/')));
   show(...nodes);
 }
 

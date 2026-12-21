@@ -1,6 +1,7 @@
 // Times and counts as the pages say them: a moment is relative and absolute at once ("in 48 hours
 // (Sat 13 Dec, 14:05)"), a period is in the largest unit that divides it, and a count agrees
-// with its noun.
+// with its noun. The words come from the string table (i18n/), each with the count it agrees with.
+import { t } from './i18n';
 
 /** The language numbers are written in. English until the page chooses one. */
 const numberLocale = () => 'en';
@@ -24,9 +25,6 @@ export function formatAmount(amount: string): string {
   return fraction === undefined ? grouped : `${grouped}${decimal}${fraction}`;
 }
 
-/** "1 permission", "2 permissions". */
-export const plural = (count: number, noun: string, plural = `${noun}s`) => `${formatNumber(count)} ${count === 1 ? noun : plural}`;
-
 const absoluteFormat = (seconds: number): Intl.DateTimeFormatOptions => ({
   weekday: 'short',
   day: 'numeric',
@@ -42,35 +40,40 @@ export const localTime = (seconds: number) => new Date(seconds * 1000).toLocaleS
 /** A moment with its time zone, for an expiry: "Sat 13 Dec, 14:05 CST". */
 export const localTimeWithZone = (seconds: number) => new Date(seconds * 1000).toLocaleString(undefined, { ...absoluteFormat(seconds), timeZoneName: 'short' });
 
+/** A count with its noun, from the table: `count(2, t.sessionCount)` is "2 sessions". */
+export const count = (n: number, words: (count: number, digits: string) => string) => words(n, formatNumber(n));
+
+/** Whether a moment has been reached. */
+export const reached = (seconds: number) => seconds - Math.floor(Date.now() / 1000) <= 0;
+
 /** How far off a moment is: "in 3 minutes", "in 48 hours", "in 7 days", or "now" once reached. */
 export function relative(seconds: number): string {
   const left = seconds - Math.floor(Date.now() / 1000);
-  if (left <= 0) return 'now';
-  if (left < 3600) return `in ${plural(Math.max(1, Math.ceil(left / 60)), 'minute')}`;
-  if (left < 72 * 3600) return `in ${plural(Math.ceil(left / 3600), 'hour')}`;
-  return `in ${plural(Math.round(left / 86_400), 'day')}`;
+  if (left <= 0) return t.now;
+  if (left < 3600) return count(Math.max(1, Math.ceil(left / 60)), t.inMinutes);
+  if (left < 72 * 3600) return count(Math.ceil(left / 3600), t.inHours);
+  return count(Math.round(left / 86_400), t.inDays);
 }
 
 /** "in 48 hours (Sat 13 Dec, 14:05)", or "now" once the moment has passed. */
 export function inWords(seconds: number): string {
-  const words = relative(seconds);
-  return words === 'now' ? words : `${words} (${localTime(seconds)})`;
+  return reached(seconds) ? t.now : t.momentWithTime(relative(seconds), localTime(seconds));
 }
 
 /** A period in words: "hour", "2 hours", "24 hours", "7 days", "90 seconds". Said after "every". */
 export function durationWords(seconds: number): string {
-  if (seconds >= 2 * 86_400 && seconds % 86_400 === 0) return plural(seconds / 86_400, 'day');
-  if (seconds % 3600 === 0) return seconds === 3600 ? 'hour' : plural(seconds / 3600, 'hour');
-  if (seconds % 60 === 0) return seconds === 60 ? 'minute' : plural(seconds / 60, 'minute');
-  return plural(seconds, 'second');
+  if (seconds >= 2 * 86_400 && seconds % 86_400 === 0) return count(seconds / 86_400, t.days);
+  if (seconds % 3600 === 0) return seconds === 3600 ? t.oneHour : count(seconds / 3600, t.hours);
+  if (seconds % 60 === 0) return seconds === 60 ? t.oneMinute : count(seconds / 60, t.minutes);
+  return count(seconds, t.seconds);
 }
 
 /** A span so far, in its two largest units: "5 s", "1 min 20 s", "12 min", "1 h 5 min". */
 export function elapsedWords(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 60) return t.elapsedSeconds(formatNumber(seconds));
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return seconds % 60 ? `${minutes} min ${seconds % 60} s` : `${minutes} min`;
+  if (minutes < 60) return seconds % 60 ? t.elapsedMinutesSeconds(formatNumber(minutes), formatNumber(seconds % 60)) : t.elapsedMinutes(formatNumber(minutes));
   const hours = Math.floor(minutes / 60);
-  return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+  return minutes % 60 ? t.elapsedHoursMinutes(formatNumber(hours), formatNumber(minutes % 60)) : t.elapsedHours(formatNumber(hours));
 }

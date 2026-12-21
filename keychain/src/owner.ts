@@ -23,6 +23,7 @@ import {
 import type { Call, TypedData } from 'starknet';
 import { config, provider } from './context';
 import type { AccountRecord } from './vault';
+import { t } from './i18n';
 
 /** How long the keychain waits for the session registry to answer a signed request. */
 export const REGISTRY_TIMEOUT_MS = 5000;
@@ -104,7 +105,7 @@ export function signingFor(owner: StoredOwner, record: AccountRecord, onSignCoun
   // The slot is read right before signing: the owner set may have changed since the page was drawn.
   const slot = async () => {
     const found = await reader.ownerSlot(signer.kind, signer.pubkey);
-    if (found === null) throw new Error('This passkey is no longer an owner of your account. Sign in again.');
+    if (found === null) throw new Error(t.passkeyRemovedSignIn);
     return found;
   };
   return {

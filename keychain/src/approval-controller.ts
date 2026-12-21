@@ -21,6 +21,7 @@ import {
 import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
 import type { lookUpTokens } from './tokens';
+import { t } from './i18n';
 
 /**
  * Sends the calls at most once for this request (submissions.ts). `transaction` is null when it
@@ -76,7 +77,7 @@ export async function sessionApproval(
     const recorded: RegistrySession = { ...session, origin, ...(request.appName ? { appName: request.appName } : {}) };
     const { markAnswered } = await deps.submit(calls, '/wallet/sponsor', recorded);
     const stored = await deps.readSession(session.publicKey);
-    if (!stored.exists) throw new Error('The session was sent but the account does not show it.');
+    if (!stored.exists) throw new Error(t.sessionNotShown);
     await deps.recordSession(recorded);
     await markAnswered();
     // With a preset, the site learns what the session covers: it did not choose it.
@@ -151,7 +152,7 @@ export function messageApproval(
     const signature = await signing.typedData(request.typedData);
     // Check exactly what the site's verifier will ask the account before returning the signature.
     if (!(await verify(signature))) {
-      throw new Error("Your account does not accept this device's signature. Sign in again and retry.");
+      throw new Error(t.signatureNotAccepted);
     }
     return { ok: true as const, account: record.account, chainId: record.chainId, signature };
   }

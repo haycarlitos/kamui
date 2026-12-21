@@ -3,6 +3,7 @@ import { CallData, byteArray, hash, RpcProvider, num } from 'starknet';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { MAINNET_PROVER_RPC, PROVER_ASSETS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, type ClientProver } from '../../sdk/src';
+import { t } from './i18n';
 
 export { PROVER_ASSETS };
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
@@ -113,7 +114,7 @@ function signatureWitness(header: string, payload: string, signature: string, mo
 function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelled: () => string, onStatus: (text: string) => void) {
   if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
   else if (s.kind === 'cancelled') fail(cancelled());
-  else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? 'Verifying your sign-in in this browser. Keep this page open…' : 'Preparing your sign-in in this browser…');
+  else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? t.statusVerifying : t.statusPreparingSignIn);
 }
 
 /** The proof and its output preimage, once the receipt is a proof of the expected profile. */
@@ -164,7 +165,7 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
       check();
       const [header, payload, signature] = request.jwt.split('.');
       const kid = loginTokenKid(header!);
-      args.onStatus('Preparing the browser proof…');
+      args.onStatus(t.statusPreparingProof);
       const limbs = await provider.callContract({ contractAddress: args.registry, entrypoint: 'get_key', calldata: CallData.compile([byteArray.byteArrayFromString(claims.iss), byteArray.byteArrayFromString(kid)]) }, block.block_hash);
       check();
       const modulus = registeredModulus(limbs);
@@ -187,7 +188,7 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
-        args.onStatus('Loading the verifier (about 98 MiB on first use)…');
+        args.onStatus(t.statusLoadingVerifier);
         controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } });
       });
       check();

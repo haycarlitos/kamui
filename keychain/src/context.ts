@@ -3,6 +3,8 @@
 import { RpcProvider } from 'starknet';
 import { loadPresetRegistry, type PresetRegistry } from '../../sdk/src';
 import { explain } from './explain';
+import { t } from './i18n';
+import { textNodes } from './bidi';
 
 type Config = {
   /** SN_SEPOLIA or SN_MAIN, as the server was configured. */
@@ -46,7 +48,7 @@ async function loadConfig(): Promise<Config> {
   const explained = explain(failure);
   const text = (tag: string, content: string, className = '') => {
     const node = document.createElement(tag);
-    node.textContent = content;
+    node.append(...textNodes(content));
     if (className) node.className = className;
     return node;
   };
@@ -57,18 +59,18 @@ async function loadConfig(): Promise<Config> {
     const details = text('details', '');
     const raw = text('code', explained.raw);
     raw.dir = 'ltr';
-    details.append(text('summary', 'Details'), raw);
+    details.append(text('summary', t.details), raw);
     box.append(details);
   }
-  const reload = text('button', 'Reload', 'primary') as HTMLButtonElement;
+  const reload = text('button', t.reload, 'primary') as HTMLButtonElement;
   reload.onclick = () => location.reload();
-  view.replaceChildren(text('h2', 'Something went wrong'), box, reload);
+  view.replaceChildren(text('h2', t.somethingWentWrong), box, reload);
   throw failure;
 }
 export const config = await loadConfig();
 
 /** The sign-in services this site offers, for sentences that name them: "Google" or "Google or Apple". */
-export const signInServices = () => (config.appleClientId ? 'Google or Apple' : 'Google');
+export const signInServices = () => (config.appleClientId ? t.googleOrApple : 'Google');
 /**
  * The reviewed presets (presets/README.md). A registry that fails the SDK's rules is treated as
  * empty: every request that names a preset is then refused as unknown, which is visible, while

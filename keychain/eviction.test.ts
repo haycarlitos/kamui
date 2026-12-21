@@ -1,15 +1,19 @@
 import { expect, test } from 'bun:test';
 import { MAX_OWNERS, OWNER_KINDS, ownerKey, type OwnerRecord } from '../sdk/src';
+import { plainText } from './src/bidi';
 import {
-  EVICTION_REFUSED,
-  OWNERS_UNCHECKED,
-  OWNERS_UNREADABLE,
-  evictedOwnerWords,
-  evictionQuestion,
+  evictedOwnerWords as words,
+  evictionQuestion as question,
   ownerEvictedBySignIn,
+  type Eviction,
   type OwnersReader,
 } from './src/eviction';
 import { short } from './src/explain';
+import { t } from './src/i18n';
+
+// The sentences carry isolation marks around the key (src/bidi.ts); the reader sees them without.
+const evictedOwnerWords = (eviction: Eviction) => plainText(words(eviction));
+const evictionQuestion = (eviction: Eviction) => plainText(question(eviction));
 
 const DEVICE = '0x5151';
 const passkey: OwnerRecord = { slot: 0, kind: OWNER_KINDS.WEBAUTHN_P256, pubkey: ['0x1', '0x2', '0x3', '0x4'] };
@@ -95,9 +99,9 @@ test('a read that fails is passed on, never taken for a free slot', async () => 
 });
 
 test('the sentences for the user say what did not happen and what to do', () => {
-  expect(EVICTION_REFUSED).toBe(
+  expect(t.evictionRefused).toBe(
     'Nothing was changed: this device was not added and no owner was removed. To make room, open Kamui on a device that is signed in, remove an owner you no longer use, then sign in here again.',
   );
-  expect(OWNERS_UNREADABLE).toMatch(/^Kamui could not read the owners of your account/);
-  expect(OWNERS_UNCHECKED).toMatch(/^Nothing was changed: this device was not added\./);
+  expect(t.ownersUnreadable).toMatch(/^Kamui could not read the owners of your account/);
+  expect(t.ownersUnchecked).toMatch(/^Nothing was changed: this device was not added\./);
 });

@@ -13,6 +13,7 @@
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
 import type { StoredOwner } from './owner';
 import { noteAlso } from './ui';
+import { t } from './i18n';
 import type { KnownSignIn } from './returning';
 import { restoreRecovery, storedRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
 
@@ -454,7 +455,6 @@ export async function forget(): Promise<void> {
   await remove('guardian-candidates');
 }
 
-const STORAGE_HINT = 'This browser has not promised to keep Kamui\'s data for this site. A private window drops it when it closes, and clearing site data removes it; either signs this device out until you sign in again.';
 
 /**
  * Asks the browser to keep this site's storage, now that this device holds a key worth keeping.
@@ -468,5 +468,5 @@ export async function askToKeepStorage(): Promise<void> {
     const storage = navigator.storage;
     kept = Boolean(storage && ((await storage.persisted()) || (await storage.persist())));
   } catch { /* not available here: the hint says so */ }
-  if (!kept) noteAlso(STORAGE_HINT);
+  if (!kept) noteAlso(t.storageHint);
 }

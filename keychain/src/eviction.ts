@@ -5,6 +5,9 @@
 import { MAX_OWNERS, OWNER_KINDS, ownerKey, type KamuiReader, type OwnerRecord } from '../../sdk/src';
 import { sameFelt } from '../../sdk/src/utils';
 import { short } from './explain';
+import { ltr } from './bidi';
+import { formatNumber } from './time';
+import { t } from './i18n';
 
 /** The owner a sign-in would replace: its kind, the key the account lists it under, and how many owners there are. */
 export type Eviction = { kind: string; key: string; count: number };
@@ -32,32 +35,24 @@ export async function ownerEvictedBySignIn(reader: OwnersReader, deviceKey: stri
 }
 
 /** Each kind of owner as the question names it, in the words the pages use (vocabulary.md). */
-const KIND_WORDS: [string, string][] = [
-  [OWNER_KINDS.STARK, 'the key of another device'],
-  [OWNER_KINDS.WEBAUTHN_P256, 'the passkey'],
-  [OWNER_KINDS.STARK_SNIP12, 'the Starknet wallet'],
-  [OWNER_KINDS.EIP191_SECP256K1, 'the Ethereum wallet'],
+const kindWords = (): [string, string][] => [
+  [OWNER_KINDS.STARK, t.evictKeyOfAnotherDevice],
+  [OWNER_KINDS.WEBAUTHN_P256, t.evictPasskey],
+  [OWNER_KINDS.STARK_SNIP12, t.evictStarknetWallet],
+  [OWNER_KINDS.EIP191_SECP256K1, t.evictEthereumWallet],
 ];
 
 /** The owner as the question names it: its kind in words, and the short form of its key. */
 export function evictedOwnerWords(eviction: Eviction): string {
-  const what = (eviction.kind && KIND_WORDS.find(([kind]) => sameFelt(kind, eviction.kind))?.[1]) || 'the owner';
-  return `${what} ${short(eviction.key)}`;
+  const what = (eviction.kind && kindWords().find(([kind]) => sameFelt(kind, eviction.kind))?.[1]) || t.evictTheOwner;
+  return t.evictedOwner(what, ltr(short(eviction.key)));
 }
 
 /** The question asked before a sign-in replaces an owner. */
 export function evictionQuestion(eviction: Eviction): string {
-  return `Your account already has ${eviction.count} owners, the most it can hold. Signing in here removes the oldest one, ${evictedOwnerWords(eviction)}, and ends every session on your account. Continue?`;
+  return t.evictionQuestion(formatNumber(eviction.count), evictedOwnerWords(eviction));
 }
 
-/** What the page says when the user does not want the owner removed. */
-export const EVICTION_REFUSED =
-  'Nothing was changed: this device was not added and no owner was removed. To make room, open Kamui on a device that is signed in, remove an owner you no longer use, then sign in here again.';
-
-/** What the page asks when the owners could not be read. */
-export const OWNERS_UNREADABLE =
-  'Kamui could not read the owners of your account on Starknet, so it cannot tell whether signing in here would remove one of them. Nothing was changed.';
-
-/** What the page says when the user gives up on reading the owners. */
-export const OWNERS_UNCHECKED =
-  'Nothing was changed: this device was not added. Sign in again when Starknet can be reached.';
+// What the page says when the user does not want the owner removed (t.evictionRefused), asks when
+// the owners could not be read (t.ownersUnreadable), and says when the user gives up on reading
+// them (t.ownersUnchecked) are in the string table.

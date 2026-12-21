@@ -15,6 +15,8 @@ import type { Submit } from './owner-submission';
 import type { GuardianState } from './guardians';
 import type { Signing } from './owner';
 import type { AccountRecord, GuardianCandidate } from './vault';
+import { isolate, ltr } from './bidi';
+import { t } from './i18n';
 
 type EthereumSupport = 'supported' | 'unavailable' | 'lookup-failed';
 
@@ -67,9 +69,8 @@ export function accountActions(
   }
 
   async function revoke(key: string, origin: string) {
-    await send([revokeSessionCall(account, key)], `Session for ${origin} revoked.`, async () => {
-      if ((await reader.session(key)).exists)
-        throw new Error('The revocation was sent but the account still shows the session.');
+    await send([revokeSessionCall(account, key)], t.sessionRevoked(ltr(origin)), async () => {
+      if ((await reader.session(key)).exists) throw new Error(t.revocationNotShown);
     });
     // The refreshed account page also prunes the revisions it observes dead.
     await removeFromRegistry(key).catch(() => {});
@@ -78,9 +79,7 @@ export function accountActions(
   function addWallet(signer: Identity, call: Call, done: string) {
     return send([call], done, async () => {
       if ((await reader.ownerSlot(signer.kind, signer.pubkey)) === null) {
-        throw new Error(
-          'The wallet was sent but the account does not show it. If another device changed your account meanwhile, try again.',
-        );
+        throw new Error(t.walletNotShown);
       }
     });
   }
@@ -89,9 +88,8 @@ export function accountActions(
     send,
     revoke,
     addWallet,
-    revokeAll: () => send([revokeAllSessionsCall(account)], 'Every session on your account revoked.'),
-    removeOwner: (key: string) =>
-      send([removeOwnerCall(account, key)], 'Owner removed. Every session on your account has ended.'),
+    revokeAll: () => send([revokeAllSessionsCall(account)], t.allSessionsRevoked),
+    removeOwner: (key: string) => send([removeOwnerCall(account, key)], t.ownerRemoved),
   };
 }
 
@@ -109,11 +107,20 @@ const matches = (a: Identity, b: Identity) => sameFelt(ownerKey(a.kind, a.pubkey
 export function refuseGuardian(guardians: Identity[]) {
   return (signer: Identity) => {
     if (guardians.some((g) => matches(g, signer))) {
-      throw new Error(
-        'This wallet is a guardian of your account. A guardian cannot also be an owner: choose another wallet.',
-      );
+      throw new Error(t.walletIsGuardian);
     }
   };
+}
+
+/**
+ * A guardian candidate's label as the page says it. The label is stored with the proposal in
+ * English ("Braavos (Starknet wallet)", "Ethereum wallet") and compared as stored, so only its
+ * display is translated; the wallet's own name keeps its direction.
+ */
+export function candidateLabel(label: string): string {
+  if (label === 'Ethereum wallet') return t.kindEthereumWallet;
+  const starknet = /^(.*) \(Starknet wallet\)$/.exec(label);
+  return starknet ? t.walletLabel(isolate(starknet[1]!)) : isolate(label);
 }
 
 // A stored candidate identifies a pending proposal after reload. Retain the key
@@ -131,11 +138,9 @@ export async function guardianCandidates(
   return {
     alreadyListed: (label: string) => isPending(label) || remembered.some((c) => c.label === label && isGuardian(c)),
     async remember(candidate: GuardianCandidate, onProposing: () => void) {
-      if (isGuardian(candidate)) throw new Error(`This ${candidate.label} is already a guardian.`);
+      if (isGuardian(candidate)) throw new Error(t.candidateAlreadyGuardian(candidateLabel(candidate.label)));
       if (owners.some((o) => matches(o, candidate))) {
-        throw new Error(
-          `This ${candidate.label} is an owner of your account. An owner cannot also be a guardian: choose another wallet.`,
-        );
+        throw new Error(t.candidateIsOwner(candidateLabel(candidate.label)));
       }
       onProposing();
       await save([...remembered.filter((p) => !matches(p, candidate)), candidate]);
