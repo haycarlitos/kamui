@@ -6,12 +6,13 @@
 // imported it reads the chosen language. Read it when drawing, never at module load: a module
 // evaluated before `setLocale` would keep English.
 import { en } from './en';
+import { es } from './es';
 import type { Strings } from './strings';
 
 export type { Strings };
 
 /** The tables the keychain has, by BCP 47 tag. Adding a language is one file and one line here. */
-const TABLES: Record<string, Strings> = { en };
+const TABLES: Record<string, Strings> = { en, es };
 
 /** The languages the keychain speaks, as /config.json lists them (`locales`). */
 export const LOCALES: readonly string[] = Object.keys(TABLES);

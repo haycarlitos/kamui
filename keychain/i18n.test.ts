@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { directionFor, pickLocale } from './src/i18n';
 import { en } from './src/i18n/en';
+import { es } from './src/i18n/es';
 import type { Strings } from './src/i18n/strings';
 
 // Each value as a reader would see it: a function is called with a sample for every parameter.
@@ -43,4 +44,52 @@ test('Arabic, Hebrew, Persian and Urdu are written right to left, in any region'
   for (const tag of ['ar', 'ar-EG', 'he', 'he-IL', 'fa', 'fa-IR', 'ur', 'ur-PK', 'AR'])
     expect(directionFor(tag)).toBe('rtl');
   for (const tag of ['en', 'es-MX', 'th', 'vi', 'xx', '', 'arn', 'heb']) expect(directionFor(tag)).toBe('ltr');
+});
+
+const TABLES: [string, Strings][] = [
+  ['en', en],
+  ['es', es],
+];
+
+test('every table is complete: a non-empty string or a function for every key of en', () => {
+  for (const [locale, table] of TABLES) {
+    expect(Object.keys(table).sort(), locale).toEqual(Object.keys(en).sort());
+    for (const [key, text] of rendered(table)) {
+      expect(typeof text, `${locale}.${key}`).toBe('string');
+      expect((text as string).trim().length > 0, `${locale}.${key}`).toBe(true);
+    }
+  }
+});
+
+// The parameters a function declares, from its source: `count` takes a number, `unidentified` a
+// flag, and every other one a marker that must come out in the sentence.
+const parameters = (value: (...args: unknown[]) => unknown) =>
+  (/^\(([^)]*)\)/.exec(value.toString())?.[1] ?? '')
+    .split(',')
+    .map((part) => part.split(':')[0]!.trim())
+    .filter(Boolean);
+
+test('every translation keeps every value it is given', () => {
+  for (const [locale, table] of TABLES) {
+    for (const [key, value] of Object.entries(table)) {
+      if (typeof value !== 'function') continue;
+      const names = parameters(value);
+      const args = names.map((name, index) => (name === 'count' ? 2 : name === 'unidentified' ? false : `<${index}>`));
+      const text = (value as (...args: unknown[]) => string)(...args);
+      names.forEach((name, index) => {
+        if (name !== 'count' && name !== 'unidentified')
+          expect(text.includes(`<${index}>`), `${locale}.${key} ${name}`).toBe(true);
+      });
+    }
+  }
+});
+
+test('Spanish follows the house rules: no dashes, no exclamation marks, tú and never usted', () => {
+  for (const [key, text] of rendered(es)) {
+    expect(/[\u2013\u2014!\u00a1]/.test(text as string), key).toBe(false);
+    expect(/\busted(es)?\b/i.test(text as string), key).toBe(false);
+  }
+  // A question opens with its mark, as Spanish writes it.
+  for (const [key, text] of rendered(es))
+    if ((text as string).endsWith('?')) expect((text as string).includes('¿'), key).toBe(true);
 });

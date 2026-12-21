@@ -371,6 +371,7 @@ test('/config.json lists the languages the page has a complete table for, Englis
   const { LOCALES, setLocale, currentLocale } = await import('./src/i18n');
   const locales = keychainLocales();
   expect(locales[0]).toBe('en');
+  expect(locales).toContain('es');
   expect(locales).toEqual([...LOCALES]);
   for (const locale of locales) {
     setLocale(locale);

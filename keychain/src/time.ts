@@ -1,10 +1,19 @@
 // Times and counts as the pages say them: a moment is relative and absolute at once ("in 48 hours
 // (Sat 13 Dec, 14:05)"), a period is in the largest unit that divides it, and a count agrees
 // with its noun. The words come from the string table (i18n/), each with the count it agrees with.
-import { t } from './i18n';
+import { currentLocale, t } from './i18n';
 
-/** The language numbers are written in. English until the page chooses one. */
-const numberLocale = () => 'en';
+/**
+ * The language numbers and dates are written in: the page's (i18n/index.ts), in the browser's
+ * regional variant when the browser has one ("es-MX" for a Mexican browser reading Spanish, "en-GB"
+ * for a British one reading English), so a date reads the way the reader is used to.
+ */
+export function formattingLocale(): string {
+  const page = currentLocale();
+  const languages = typeof navigator === 'undefined' ? [] : (navigator.languages ?? []);
+  return languages.find((tag) => tag.toLowerCase().split('-')[0] === page.toLowerCase().split('-')[0]) ?? page;
+}
+const numberLocale = formattingLocale;
 
 /**
  * A count or a raw integer in the page's language: its digits, without grouping ("2000", which
@@ -35,10 +44,10 @@ const absoluteFormat = (seconds: number): Intl.DateTimeFormatOptions => ({
 });
 
 /** A moment in the user's local time: "Sat 13 Dec, 14:05" (with the year when it is not this one). */
-export const localTime = (seconds: number) => new Date(seconds * 1000).toLocaleString(undefined, absoluteFormat(seconds));
+export const localTime = (seconds: number) => new Date(seconds * 1000).toLocaleString(formattingLocale(), absoluteFormat(seconds));
 
 /** A moment with its time zone, for an expiry: "Sat 13 Dec, 14:05 CST". */
-export const localTimeWithZone = (seconds: number) => new Date(seconds * 1000).toLocaleString(undefined, { ...absoluteFormat(seconds), timeZoneName: 'short' });
+export const localTimeWithZone = (seconds: number) => new Date(seconds * 1000).toLocaleString(formattingLocale(), { ...absoluteFormat(seconds), timeZoneName: 'short' });
 
 /** A count with its noun, from the table: `count(2, t.sessionCount)` is "2 sessions". */
 export const count = (n: number, words: (count: number, digits: string) => string) => words(n, formatNumber(n));

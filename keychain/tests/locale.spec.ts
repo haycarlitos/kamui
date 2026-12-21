@@ -2,7 +2,7 @@
 // says it in `lang` and `dir`, and machine values stay left to right inside a right-to-left page.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
-import { KEYCHAIN, installApp, installFakes, newWorld } from './fakes';
+import { KEYCHAIN, installApp, installFakes, newWorld, signingIn } from './fakes';
 
 const APP = 'http://localhost:5199';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
@@ -45,6 +45,17 @@ async function connectFrom(page: Page, options: Partial<ConnectOptions> = {}) {
 test.describe('an English browser', () => {
   test.use({ locale: 'en-US' });
 
+  test('the app asking for Spanish wins over the browser', async ({ page, context }) => {
+    await setup(context);
+    await connectFrom(page, { lang: 'es' });
+    await expect(page.getByRole('heading', { name: 'Iniciar sesión' })).toBeVisible();
+    await expect(page.locator('p.origin')).toHaveText(`${APP} quiere conectarse. Primero inicia sesión.`);
+    await expect(page.getByRole('button', { name: 'Continuar con Google' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cancelar' })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  });
+
   test('a language the keychain does not have falls back to English', async ({ page, context }) => {
     await setup(context);
     await connectFrom(page, { lang: 'xx' });
@@ -69,5 +80,38 @@ test.describe('an English browser', () => {
     await expect(page.locator('p.origin')).toHaveText(`${APP} wants to connect. Sign in first.`);
     expect(await origin.evaluate((node) => getComputedStyle(node).direction)).toBe('ltr');
     expect(await page.locator('main').evaluate((node) => getComputedStyle(node).direction)).toBe('rtl');
+  });
+});
+
+test.describe('a browser in Mexican Spanish', () => {
+  test.use({ locale: 'es-MX' });
+
+  test('the account page and the connect screen are in Spanish', async ({ page, context }) => {
+    await setup(context);
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+    await expect(page.getByRole('heading', { name: 'Iniciar sesión' })).toBeVisible();
+    await page.getByRole('button', { name: 'Continuar con Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Tu cuenta' })).toBeVisible(signingIn);
+    await expect(page.getByRole('heading', { name: 'Protege esta cuenta', exact: true })).toBeVisible();
+
+    await connectFrom(page);
+    await expect(page.getByRole('heading', { name: 'Solicitud de conexión' })).toBeVisible();
+    await expect(
+      page.getByText('Se presenta como "Example Game". Confía en la dirección de arriba, no en el nombre.'),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        'Pide un permiso de sesión: permiso para actuar por tu cuenta sin preguntarte cada vez, dentro de estos límites.',
+      ),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Qué puede llamar' })).toBeVisible();
+    await expect(page.getByText('hasta 20, todas pagadas por Kamui')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Aprobar' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Rechazar' })).toBeVisible();
+    // The address stays left to right, in its own element, inside the Spanish table.
+    await expect(page.locator('code[dir="ltr"]').first()).toBeVisible();
+    // Dates are Mexican Spanish ("dom 21 dic, 14:05"), counted words agree ("en 60 minutos").
+    await expect(page.getByText(/\(en (\d+ minutos|1 hora)\)/)).toBeVisible();
   });
 });
