@@ -83,7 +83,7 @@ The npm SDK at version 0.2.0 throws a plain error with the sponsor refusal in it
 | `status` | The HTTP status; `0` for `NETWORK` |
 | `retryAfterMs` | From the `retry-after` header when the answer sent one (429 and 503 do). A browser reads it from another origin only if the route sends `Access-Control-Expose-Headers: retry-after`; without it, a 429 or 503 gets the backend's own defaults (1 s for `RELAYER_BUSY`, 60 s otherwise) |
 | `detail` | What followed the code (`Kamui: invalid session`), or the browser's text for `NETWORK` |
-| `message` | `sponsor: <error>` with the body's `error` as is, or `sponsor: <status>` when there was no code: the text apps matched on before the class existed |
+| `message` | `sponsor: <code>` or `sponsor: <code>: <detail>`, the text apps matched on before the class existed, or `sponsor: <status>` when there was no code or the `error` was not shaped like one (upper case, digits and underscores). The detail is cleaned of control characters and cut at 120 characters, since the route is the app's own; `code` and `detail` keep what was sent |
 
 `describeSponsorError(code)` returns `{ title, hint, retry, spent }` for every code below, and a generic answer for one it does not know (your own route can add codes). `retry` is `now` (send again, with a fresh signed call where the old one was the problem), `later` (wait, `retryAfterMs` when given), `never` (fix something first) or `check-chain` (the transaction may have been sent: look the session's nonce up before signing another call).
 

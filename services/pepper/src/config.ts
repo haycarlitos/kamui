@@ -17,6 +17,34 @@ function number(env: Env, name: string, fallback: number): number {
   return n;
 }
 
+function integer(env: Env, name: string, fallback: number): number {
+  const n = number(env, name, fallback);
+  if (!Number.isInteger(n)) throw new Error(`${name} must be a positive integer`);
+  return n;
+}
+
+/**
+ * Defaults of the limits, all per process (README.md, "Limits").
+ *
+ * - Per client address: a burst of 30, refilled at 30 per minute. Checked first, before the
+ *   body is read.
+ * - Per `(iss, sub)`: a burst of 30, refilled at 30 per hour, charged once the token has
+ *   verified and before the key proof and the key holder call. A user whose sign-in keeps
+ *   failing (proving, RPC) starts a new attempt each time, and each attempt is one request;
+ *   30 an hour leaves room for that without letting one login mint peppers by the minute.
+ * - Nonce memory: each (iss, nonce) is answered at most NONCE_MAX_USES times (2: the keychain's
+ *   lookup and the backend's confirmation before a deployment, see `replay.ts`), and at most
+ *   REPLAY_MAX_ENTRIES nonces are remembered; past that cap new requests get 503.
+ */
+export const DEFAULT_LIMITS = {
+  ipBurst: 30,
+  ipPerMinute: 30,
+  subjectBurst: 30,
+  subjectPerHour: 30,
+  nonceMaxUses: 2,
+  replayMaxEntries: 100_000,
+} as const;
+
 export function loadKey(env: Env): Uint8Array {
   const hex = env.PEPPER_KEY_HEX ?? '';
   if (!new RegExp(`^[0-9a-fA-F]{${KEY_BYTES * 2}}$`).test(hex)) throw new Error('PEPPER_KEY_HEX must be 64 hex characters');
@@ -130,10 +158,14 @@ export function loadConfig(env: Env) {
     maxTokenAgeSeconds: number(env, 'MAX_TOKEN_AGE_SECONDS', 600),
     trustedProxyHops: trustedProxyHops(env),
     limits: {
-      ipBurst: number(env, 'RATE_IP_BURST', 30),
-      ipPerMinute: number(env, 'RATE_IP_PER_MINUTE', 30),
-      subjectBurst: number(env, 'RATE_SUBJECT_BURST', 10),
-      subjectPerHour: number(env, 'RATE_SUBJECT_PER_HOUR', 10),
+      ipBurst: number(env, 'RATE_IP_BURST', DEFAULT_LIMITS.ipBurst),
+      ipPerMinute: number(env, 'RATE_IP_PER_MINUTE', DEFAULT_LIMITS.ipPerMinute),
+      subjectBurst: number(env, 'RATE_SUBJECT_BURST', DEFAULT_LIMITS.subjectBurst),
+      subjectPerHour: number(env, 'RATE_SUBJECT_PER_HOUR', DEFAULT_LIMITS.subjectPerHour),
+    },
+    replay: {
+      maxUses: integer(env, 'NONCE_MAX_USES', DEFAULT_LIMITS.nonceMaxUses),
+      maxEntries: integer(env, 'REPLAY_MAX_ENTRIES', DEFAULT_LIMITS.replayMaxEntries),
     },
   };
 }

@@ -57,5 +57,5 @@ Technical names stay in code and in the reference pages. Text a user reads never
 Kamui accounts implement SNIP-5, SNIP-6, SNIP-9 (outside execution, used for sponsorship), SNIP-12 (typed data) and SNIP-41 (session keys with spending policies). Login proofs use SNIP-36 and are made in the user's browser.
 
 ::: info
-Kamui is a development preview on **Sepolia**. Read [Status and limitations](/guide/limitations) before you build on it.
+Kamui is unaudited and opened on **Starknet mainnet** on 15 December 2026, next to its Sepolia deployment. Read [Status and limitations](/guide/limitations), and [what a Kamui account trusts](/guide/limitations#what-a-kamui-account-trusts), before you build on it.
 :::

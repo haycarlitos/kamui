@@ -102,6 +102,27 @@ describe('KamuiSponsorError', () => {
     expect([describeSponsorError('NETWORK').retry, describeSponsorError('NETWORK').spent]).toEqual(['check-chain', 'unknown']);
   });
 
+  test('the route\'s free text is not put into the message as is: the fields keep it, the message is cleaned', async () => {
+    // A route is the app's own. Text that is not a code reads as the status; the object keeps what was sent.
+    const phishing = await caught(sponsor('u', call, failing(503, { error: 'Call +1 555 0100 now to unlock your wallet' })));
+    expect(phishing.message).toBe('sponsor: 503');
+    expect([phishing.code, phishing.status, phishing.detail]).toEqual(['Call +1 555 0100 now to unlock your wallet', 503, undefined]);
+    const lower = await caught(sponsor('u', call, failing(400, { error: 'bad thing: happened' })));
+    expect([lower.message, lower.code, lower.detail]).toEqual(['sponsor: 400', 'bad thing', 'happened']);
+    // A detail after a real code is kept, with control characters removed and a bound on its length.
+    const long = 'x'.repeat(300);
+    const verbose = await caught(sponsor('u', call, failing(400, { error: `REVERTED: line one\n\u001b[31mline two\u0000 ${long}` })));
+    expect(verbose.code).toBe('REVERTED');
+    expect(verbose.detail).toBe(`line one\n\u001b[31mline two\u0000 ${long}`);
+    expect(verbose.message).toBe(`sponsor: REVERTED: line one [31mline two ${'x'.repeat(120 - 'line one [31mline two '.length)} [truncated]`);
+    expect(verbose.message).not.toContain('\n');
+    expect(verbose.message.length).toBeLessThan(160);
+    // The NETWORK detail (the browser's text) is bounded the same way.
+    const chatty = await caught(sponsor('u', call, async () => { throw new TypeError(`fetch failed ${long}`); }));
+    expect(chatty.message).toEndWith(' [truncated]');
+    expect(chatty.detail).toBe(`fetch failed ${long}`);
+  });
+
   test('misuse stays a plain Error, so it is not mistaken for the route\'s answer', async () => {
     const error = await caught(sponsor('u', { ...call, entrypoint: 'transfer' }));
     expect(error).not.toBeInstanceOf(KamuiSponsorError);

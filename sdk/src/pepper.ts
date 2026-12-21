@@ -10,8 +10,8 @@ import type { BigNumberish } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
 import { sameFelt, toHex } from './utils.js';
 
-/** Peppers are 250-bit values (services/pepper/src/derive.ts). */
-const MAX_PEPPER = (1n << 250n) - 1n;
+/** Peppers are 250-bit values (services/pepper/src/derive.ts). `fetchPepper` and the file parsers refuse anything above it. */
+export const MAX_PEPPER = (1n << 250n) - 1n;
 
 export type PepperFile = {
   kind: 'kamui-pepper';

@@ -2,7 +2,7 @@
 
 An embedded wallet for Starknet: social login, session keys, sponsored transactions, and one keychain page shared by every app that uses it.
 
-**Status: development, Sepolia only.** Nothing here is audited. Do not hold real funds with it. The current rollout covers Google sign-in only. Apple support is in the code, but its setup and live testing are deferred.
+**Status: on Starknet mainnet since 15 December 2026 (`https://keychain.kamui.page`), and on Sepolia (`https://sepolia.kamui.page`). Nothing here is audited.** A deployed account cannot change its class; keep only what you can afford to lose on one. The rollout covers Google sign-in only. Apple support is in the code, but it is not enabled: the mainnet registry holds Google's keys and audience only. What a Kamui account trusts, and what the Foundation operates, is stated in [docs/guide/limitations.md](docs/guide/limitations.md).
 
 Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) and permissively licensed components, with no Cartridge code. [PLAN.md](PLAN.md) explains why and records the design decisions. [SPIKES.md](SPIKES.md) has the research behind them.
 
@@ -20,7 +20,7 @@ Kamui is built from public standards (SNIP-5, SNIP-6, SNIP-9, SNIP-12, SNIP-41) 
 | [sdk](sdk/README.md) | TypeScript helpers on starknet.js 11: account addresses, owner keys, sessions, and sponsored calls. Published on npm as `@starknetfoundation/kamui-sdk` (0.2.0). |
 | [keychain](keychain/README.md) | The sign-in and approval page that holds the device key, with the pinned [browser prover](keychain/prover/README.md). |
 | [services/backend](services/backend/README.md) | API that authenticates deployments, relays browser-made proofs, sponsors transactions, and keeps the session registry. |
-| [services/pepper](services/pepper/README.md) | Reference pepper service. Not for mainnet accounts. |
+| [services/pepper](services/pepper/README.md) | The pepper service behind the hosted keychain (`https://pepper.kamui.page` on mainnet): turns a Google login into the pepper that fixes an account's address. |
 | [apps/demo-dapp](apps/demo-dapp/README.md) | "Ping", a demo app that connects through the keychain with a scoped session. |
 | [infra/registry-admin](infra/registry-admin/README.md) | Cloud KMS registry administrator tooling (operator-run signing). |
 | [infra/gcp](infra/gcp/README.md) | Contract between this repository's images/services and the GCP hosting in `starknet-innovation/kamui-offchain`. |
@@ -69,11 +69,11 @@ The root manifest pins Biome. Run `bun test scripts/quality.test.ts` when upgrad
 | Workflow | Runs on | What it checks |
 |---|---|---|
 | [quality](.github/workflows/quality.yml) | PRs touching TypeScript, Biome, the root manifest or lockfile | Checks formatting and cognitive complexity against the PR base |
-| [unit-tests](.github/workflows/unit-tests.yml) | PRs touching the SDK, services, shared package, registry admin, contracts, presets or workspace manifests, plus pushes to `main` | Type checks and tests for the SDK, backend (including PostgreSQL), pepper service and registry administrator |
-| [contracts](.github/workflows/contracts.yml) | PRs touching `contracts/` | `scarb fmt --check`, `scarb build` and `snforge test` |
-| [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching the keychain, SDK, shared package or workspace manifests | Type checks, unit tests and Chromium browser tests |
+| [unit-tests](.github/workflows/unit-tests.yml) | PRs touching the SDK, services, shared package, registry admin, contracts, presets or workspace manifests; on `main`, called by images before it pushes | Type checks and tests for the SDK, backend (including PostgreSQL), pepper service and registry administrator |
+| [contracts](.github/workflows/contracts.yml) | PRs and pushes to `main` touching `contracts/` | `scarb fmt --check`, `scarb build` and `snforge test` |
+| [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching the keychain, SDK, shared package or workspace manifests; on `main`, called by images before it pushes | Type checks, unit tests and Chromium browser tests |
 | [sdk-package](.github/workflows/sdk-package.yml) | PRs touching the SDK, presets, shared package or workspace manifests, plus `sdk-v*` tags | Type-checks, tests and builds the SDK, checks the packed tarball in a scratch project and publishes to npm on approved release tags |
-| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, pushes `keychain`, `backend`, `rotator` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
+| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, runs unit-tests and keychain-tests on the commit and, only if they pass, pushes `keychain`, `backend`, `rotator` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
 | [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, builds the site, and deploys it to GitHub Pages from `main` |
 
 ## Licence
