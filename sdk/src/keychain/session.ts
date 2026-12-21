@@ -1,6 +1,6 @@
 import type { Call, ProviderInterface } from 'starknet';
 import { KamuiSponsorError, serviceRefusal } from '../service-error.js';
-import { searchSessionNonce, sessionOutsideExecution } from '../outside.js';
+import { searchSessionNonce, sessionOutsideExecution, type SessionWindowOptions } from '../outside.js';
 import { KamuiReader } from '../reader.js';
 import { sameFelt } from '../utils.js';
 import { type Connection, type KeyValueStore, saveConnection } from './storage.js';
@@ -11,7 +11,7 @@ export async function isConnectionAlive(connection: Connection, provider: Provid
   return data.exists && data.validUntil >= Math.floor(Date.now() / 1000);
 }
 
-export type SessionCallOptions = {
+export type SessionCallOptions = SessionWindowOptions & {
   /** Never use an offset below this one. For apps that track offsets themselves. */
   fromOffset?: number;
   /** Where the connection is kept. When given, the nonce position is saved there too. */
@@ -28,6 +28,10 @@ export type SessionCallOptions = {
  * the next call reads the account twice: once for the session's nonce base, once to check the
  * next nonce. Without that memory it searches the range in about `2·log2(used)` reads. Do not
  * prepare two calls at once from the same connection: they would get the same nonce.
+ *
+ * The call is valid for `validFor` seconds (default 600) or until the session's `validUntil`,
+ * whichever comes first, and for any caller; `executeAfter`, `executeBefore` and `caller` set
+ * the window and the submitter exactly (`SessionWindowOptions`). Sign it right before you send it.
  */
 export async function sessionCall(
   connection: Connection,
@@ -35,7 +39,9 @@ export async function sessionCall(
   provider: ProviderInterface,
   options: number | SessionCallOptions = {},
 ): Promise<{ call: Call; offset: number } | null> {
-  const { fromOffset = 0, store, scanGaps }: SessionCallOptions = typeof options === 'number' ? { fromOffset: options } : options;
+  const { fromOffset = 0, store, scanGaps, validFor, executeAfter, executeBefore, caller }: SessionCallOptions =
+    typeof options === 'number' ? { fromOffset: options } : options;
+  const window: SessionWindowOptions = { validFor, executeAfter, executeBefore, caller };
   const session = connection.session;
   const reader = new KamuiReader(provider, connection.account);
   const base = await reader.sessionNonceBase(session.publicKey);
@@ -53,7 +59,7 @@ export async function sessionCall(
     return null;
   }
   remember(next.offset + 1);
-  const call = sessionOutsideExecution({ chainId: connection.chainId, account: connection.account, calls, session, nonce: next.nonce });
+  const call = sessionOutsideExecution({ chainId: connection.chainId, account: connection.account, calls, session, nonce: next.nonce, window });
   return { call, offset: next.offset };
 }
 

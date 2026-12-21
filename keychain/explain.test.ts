@@ -52,3 +52,18 @@ test('a confirmation the user declined is shown as their choice, with the senten
   // The same sentence as a plain error is a failure, not a cancellation.
   expect(explain(new Error(sentence)).cancelled).toBeUndefined();
 });
+
+test('a sign-in that timed out says whether to wait or to sign in again', () => {
+  const sent = new Error(
+    'login: the recovery transaction 0x1234 was sent but not confirmed within 300 s; it may still land, sign in again later',
+  );
+  expect(explain(sent).title).toBe(
+    "Kamui's service is taking too long to add this device. It may still complete: wait a few minutes, then reload the page before signing in again.",
+  );
+  const lookup = new KamuiServiceError('pepper', 'TIMEOUT', 0, {
+    message: 'pepper service: no answer within 15000 ms',
+  });
+  expect(explain(lookup).title).toBe(
+    "Kamui's account lookup did not answer in time. Nothing was changed. Sign in again. If you have a recovery file, choose it on the sign-in page and sign in again.",
+  );
+});

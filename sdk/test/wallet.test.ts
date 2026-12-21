@@ -192,6 +192,31 @@ describe('sending calls', () => {
     expect(relayed).toEqual([{ contractAddress: ACCOUNT, entrypoint: 'execute_from_outside_v2', nonce: node.nonce(0) }]);
   });
 
+  test('a sponsored call is valid for ten minutes unless the wallet or the call says otherwise', async () => {
+    const signed: string[][] = [];
+    const sponsor = async (call: { calldata?: unknown }) => {
+      signed.push(call.calldata as string[]);
+      return TX;
+    };
+    const { wallet } = await connected({ sponsor });
+    const now = Math.floor(Date.now() / 1000);
+    await wallet.execute(move);
+    expect(Number(BigInt(signed[0]![3]!))).toBeGreaterThanOrEqual(now + 600);
+    expect(Number(BigInt(signed[0]![3]!))).toBeLessThanOrEqual(now + 601);
+    expect(BigInt(signed[0]![2]!)).toBe(0n);
+    // Per call: the longest window, as before this default existed.
+    await wallet.execute(move, { executeBefore: FUTURE });
+    expect(Number(BigInt(signed[1]![3]!))).toBe(FUTURE);
+    // For every call of a wallet, with the per-call options on top.
+    const bound = await connected({ sponsor, window: { validFor: 30, executeAfter: now - 10 } });
+    await bound.wallet.execute(move);
+    await bound.wallet.execute(move, { validFor: 60 });
+    expect(Number(BigInt(signed[2]![3]!))).toBeLessThanOrEqual(now + 31);
+    expect(Number(BigInt(signed[2]![2]!))).toBe(now - 10);
+    expect(Number(BigInt(signed[3]![3]!))).toBeGreaterThanOrEqual(now + 60);
+    expect(Number(BigInt(signed[3]![2]!))).toBe(now - 10);
+  });
+
   test('each call takes the next reserved nonce, also when sent at the same time', async () => {
     const { wallet, relayed, node } = await connected();
     await Promise.all([wallet.execute(move), wallet.execute(move)]);

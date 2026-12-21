@@ -32,6 +32,7 @@ import {
   type KeyValueStore,
 } from './keychain.js';
 import { sessionSignTypedData, typedDataFelt } from './messages.js';
+import type { SessionWindowOptions } from './outside.js';
 import { connectWithPopup, executeWithPopup, extendWithPopup, type PopupOptions } from './popup.js';
 import { SessionAccount, SessionSigner, createSessionAccount } from './sessionAccount.js';
 import { sameFelt } from './utils.js';
@@ -110,6 +111,12 @@ export type KamuiWalletOptions = {
    * and STRK on the account.
    */
   sponsor?: string | ((call: Call) => Promise<string>);
+  /**
+   * How long a sponsored call stays valid once signed, and who may submit it, for every call this
+   * wallet sends (`execute` takes the same options per call). Default: 600 seconds, capped at
+   * the session's `validUntil`, any caller.
+   */
+  window?: SessionWindowOptions;
   /** Where the session key and connection are kept. Defaults to `localStorage`. */
   store?: KeyValueStore;
   /** Defaults to `browserPage()`. */
@@ -384,8 +391,12 @@ export class KamuiWallet {
    * `KamuiWalletError` before anything is sent when a call is outside the session
    * (`OUT_OF_SCOPE`), when the session has expired (`SESSION_EXPIRED`) or when it has used all
    * its sponsored calls (`SESSION_EXHAUSTED`).
+   *
+   * A sponsored call is valid for 600 seconds from signing (or until the session's `validUntil`,
+   * if sooner) and for any caller; `window` (or the wallet's `window` option) changes that. The
+   * self-paid path signs a regular transaction, which has no such window.
    */
-  async execute(calls: Call | Call[]): Promise<{ transaction_hash: string }> {
+  async execute(calls: Call | Call[], window?: SessionWindowOptions): Promise<{ transaction_hash: string }> {
     const connection = this.connected();
     const list = Array.isArray(calls) ? calls : [calls];
     if (connection.session.validUntil <= Math.floor(Date.now() / 1000)) {
@@ -416,7 +427,7 @@ export class KamuiWallet {
     const send = async () => {
       // `sessionCall` keeps its place on the connection, tied to the session's nonce base: a
       // renewed session has another base, so a place kept from before the renewal is not used.
-      const prepared = await sessionCall(connection, list, provider);
+      const prepared = await sessionCall(connection, list, provider, { ...this.options.window, ...window });
       if (!prepared) {
         saveConnection(connection, this.store);
         throw new KamuiWalletError(
