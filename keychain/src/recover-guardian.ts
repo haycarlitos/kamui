@@ -101,6 +101,9 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
   const input = el('input');
   input.id = 'recover-account';
   input.placeholder = '0x…';
+  // An address is read left to right whatever the page's direction; otherwise a right-to-left page
+  // shows the end of a long value and hides its start.
+  input.dir = 'ltr';
   const label = el('label', t.accountAddress);
   label.htmlFor = input.id;
   const result = el('div');
