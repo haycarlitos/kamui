@@ -89,7 +89,7 @@ The npm SDK at version 0.2.0 throws a plain error with the sponsor refusal in it
 
 <<< @/snippets/errors/send-sponsored.ts
 
-The budget column says whether your app's sponsorship budget was debited for the attempt. Preflight refusals never are. A send that may have reached the pool stays debited and is not refunded, whatever the answer; the one exception is `RELAYER_BUSY`, where the gateway refused the relayer's nonce before the pool, so the attempt is released.
+The budget column says whether your app's sponsorship budget was debited for the attempt. Preflight refusals never are. A send that may have reached the pool stays debited and is not refunded, whatever the answer. A send that certainly did not is released: the gateway refused it before the pool (`RELAYER_BUSY`, and `RELAYER_UNFUNDED` or `RELAYER_VALIDATION_FAILED` at the send), or the chain shows the transaction never arrived. The same signed call can then be sent again.
 
 ### The request
 
@@ -118,7 +118,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `FUNDING_DISABLED` | 403 | A funding bound has a zero field (global, the `sponsor` operation, or your app) | Ask the Kamui team | no |
 | `SPENDING_PAUSED` | 503 | The operator paused all paid work | Retry later | no |
 | `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | 403 | The backend uses an external paymaster and the policy does not allow it | An operator setting | no |
-| `SPONSOR_NONCE_IN_FLIGHT` | 409 | This outside execution's nonce was already paid for on this network and account: the first request is in the pool, or its send was refused or lost. The attempt id is derived from the chain, the account and the SNIP-9 nonce, so a changed signature or call list does not buy another attempt | Do not send it again. Look the first transaction up on chain; sign a fresh call with the next nonce for new work | no (the first request's debit stands) |
+| `SPONSOR_NONCE_IN_FLIGHT` | 409 | This outside execution's nonce was already paid for on this network and account: the first request is in the pool, or its send ended without a clear answer (a timeout or a node error after the broadcast), so it may still land. A send the gateway refused is released instead and does not cause this. The attempt id is derived from the chain, the account and the SNIP-9 nonce, so a changed signature or call list does not buy another attempt | Do not send it again. Look the first transaction up on chain; sign a fresh call with the next nonce for new work | no (the first request's debit stands) |
 
 ### The account and the chain
 
@@ -129,8 +129,8 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `SPONSOR_NONCE_USED` | 409 | The account reports the outside execution's nonce consumed (`is_valid_outside_execution_nonce` is false): an earlier send of it went through, or the session spent the nonce another way. Checked before the fee estimate | Do not send it again; read the account or the transaction instead, and sign a fresh call with the next nonce | no |
 | `REVERTED: <reason>` | 400 | The account, or a contract it called, refused. `reason` is the contract's own text when it has a Kamui prefix (`Kamui: invalid session`, `Spending: over per-call limit`, `Owners: already an owner`, `Guardians: not ready`, `Session: already expired`, `Ops: timelock not met`, `Account: unauthorized`), else `the account refused the call` | `isSessionRefusal(error)` is true for it. Call `checkSessionEnded`; see [When a call fails](/guide/sessions#when-a-call-fails) | no when the fee estimate refused (the usual case); yes when the gateway refused the send |
 | `RELAYER_BUSY` | 503 | The relayer's nonce was out of step and the gateway refused the send before the pool, or the gateway did not acknowledge the send and the chain has no such transaction; either way nothing was sent and the nonce is free again. `retry-after: 1` | Send the same call again | no, released |
-| `RELAYER_UNFUNDED` | 503 | The relayer cannot pay fees: an operator outage, logged as one | Retry later | no at the estimate; yes if the send was refused |
-| `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender. The operator should check its signer and account configuration | Retry later | no at the estimate; yes if the send was refused |
+| `RELAYER_UNFUNDED` | 503 | The relayer cannot pay fees: an operator outage, logged as one | Retry later | no at the estimate; released if the send was refused |
+| `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender. The operator should check its signer and account configuration | Retry later | no at the estimate; released if the send was refused |
 | `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | The node's estimate did not carry all three V3 resource bounds | Retry later | no |
 | `PAYMASTER_SUBMISSION_UNCERTAIN` | 502 | The external paymaster did not answer cleanly: transport failure, a non-2xx, or a malformed answer. The transaction may have been sent | Check the chain before you sign another call | yes |
 | `RPC_ERROR` | 502 | The Starknet node answered an error that is none of the above (a node 429 or 5xx, a duplicate transaction) | Before the send: retry later. After the send: the transaction may be in the pool; check the chain | no at the estimate; yes after the send |

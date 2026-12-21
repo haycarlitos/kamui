@@ -468,7 +468,7 @@ describe('the relayer\'s failures keep their causes apart', () => {
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'reverted' })).toBe(0);
   });
 
-  test('a relayer nonce the gateway refused releases the attempt\'s debit; nothing else after the debit is released', async () => {
+  test('a send the gateway certainly refused releases the attempt\'s debit; one that may be in the pool stays debited', async () => {
     resetMetrics();
     const { ctx, funding, sent } = context({ anonymous: { txPerPeriod: 3 } });
     const execute = ctx.relayer.execute;
@@ -477,25 +477,39 @@ describe('the relayer\'s failures keep their causes apart', () => {
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
     expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_busy' })).toBe(1);
-    // Sender validation failed and the attempt stays debited.
+    // Sender validation failed: the gateway refused it, nothing is in the pool, released.
     sendFails(rpc(VALIDATION_FAILED, "('Kamui: invalid session')"));
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_VALIDATION_FAILED');
-    expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
-    // A duplicate means the pool already holds it; an unexpected error may conceal acceptance: both stay debited and are the node's.
-    sendFails(rpc(DUPLICATE));
-    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toBeInstanceOf(RpcError);
-    expect(funding.used('sponsor', 3_600_000, null)).toBe(2);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
+    // An unfunded relayer is a definite refusal too: released.
     sendFails(rpc(UNFUNDED));
     const { result } = await logged(() => status(sponsorOutsideExecution(call(), null, ctx)));
     expect(result).toBe('503 RELAYER_UNFUNDED');
-    expect(funding.used('sponsor', 3_600_000, null)).toBe(3);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
+    // A duplicate means the pool already holds it; an unexpected error may conceal acceptance: both stay debited and are the node's.
+    sendFails(rpc(DUPLICATE));
+    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toBeInstanceOf(RpcError);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_validation_failed' })).toBe(1);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'failed' })).toBe(1);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_unfunded' })).toBe(1);
-    // The budget of 3 is spent by the three attempts that stayed debited, not by the released one.
+    // The budget of 3 holds only the attempt that may be in the pool.
     (ctx.relayer as any).execute = execute;
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('429 FUNDING_CAP');
-    expect(sent).toHaveLength(0);
+    expect(sent).toHaveLength(2);
+  });
+
+  test('a signed request whose send the gateway refused can be paid for again: no SPONSOR_NONCE_IN_FLIGHT', async () => {
+    const { ctx, sent } = context({ anonymous: { txPerPeriod: 5 } });
+    const request = call();
+    const execute = ctx.relayer.execute;
+    (ctx.relayer as any).execute = async () => { throw rpc(UNFUNDED); };
+    await logged(async () => expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('503 RELAYER_UNFUNDED'));
+    (ctx.relayer as any).execute = execute;
+    expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('ok');
+    expect(sent).toHaveLength(1);
   });
 
   test('a released attempt leaves room for the retry, with the same signed request', async () => {

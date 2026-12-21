@@ -14,7 +14,10 @@
 // then the request and its outside execution are parsed, the app is authorized and its preset
 // checked, the account class is read, the account is asked whether the outside nonce is still
 // unused, the fee is estimated, and the debit + transaction send run together. Preflight
-// refusals are never debited; uncertain sends stay debited.
+// refusals are never debited. After the debit, a send that certainly put nothing in the pool (the
+// gateway refused the transaction, or the chain shows it never arrived) is released, so the same
+// signed request can be paid for on a retry; an uncertain send stays debited, and the same nonce
+// answers SPONSOR_NONCE_IN_FLIGHT.
 //
 // One paid attempt per signed outside execution: the debit id is derived from the chain, the
 // account and the SNIP-9 nonce, so the same request sent twice inside its window is paid for
@@ -29,7 +32,7 @@ import { decodeOutsideExecution, parseOutsideExecution, type SponsoredPaymaster 
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
 import { maxFee, requireSignedFeeBounds } from './fees';
 import { type RecoverContext } from './recover';
-import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
+import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, relayerSendOutcome, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
 import type { FundingController, FundingDebit } from '../sponsor/funding';
 
 export type SponsorRequest = { account: string; calldata: string[] };
@@ -240,6 +243,8 @@ async function debitAndSend(ctx: SponsorContext, { account, execution, decide }:
   const nonce = ctx.paymaster ? undefined : await nextRelayerNonce(ctx.relayer);
   await beforeRelayerSend(ctx.relayer, nonce, async () => {
     await debitSponsor(ctx.funding, debit, decide);
+    // A failed check here keeps the debit on purpose: it is the restore fence, which keeps
+    // budgets conservative until the operator has reconciled the ledger (restore-fence.ts).
     await ctx.assertPaidAvailable?.();
   });
   if (ctx.paymaster && execution) return ctx.paymaster.execute(account, execution);
@@ -248,17 +253,30 @@ async function debitAndSend(ctx: SponsorContext, { account, execution, decide }:
   return sendRelayerCall(ctx.relayer, ctx.provider, ctx.chainId, nonce, call, { resourceBounds, tip: 0n, ...(nonce === undefined ? {} : { nonce }) }, ctx.poolProbe);
 }
 
+/**
+ * Whether a failed local send certainly put nothing in the pool: the chain does not know the
+ * transaction (RelayerSendAbsent), or the gateway answered with a definite refusal or a refused
+ * relayer nonce (relayerSendOutcome). A duplicate, a timeout or any other node error may hide an
+ * accepted transaction, so it is not. The external paymaster's failures are all uncertain.
+ */
+function sentNothing(e: unknown, ctx: SponsorContext): boolean {
+  if (ctx.paymaster) return false;
+  return e instanceof RelayerSendAbsent || relayerSendOutcome(e) !== 'unknown';
+}
+
 async function handleSubmissionFailure(e: unknown, ctx: SponsorContext, attempt: string, decide: Approval['decide']): Promise<never> {
-  // A node failure after the debit is rethrown as RPC_ERROR and stays debited: the
-  // transaction may be in the pool.
-  // A broadcast the chain does not know sent nothing: released and retried like a refused nonce.
-  const refusal = e instanceof RelayerSendAbsent ? { error: e, decision: 'relayer_busy' as const } : e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
-  if (!refusal) throw e;
-  if (refusal.decision === 'relayer_busy' && !ctx.paymaster) {
-    // A failed release leaves the debit, the safe side; the client still hears RELAYER_BUSY.
+  // An attempt that certainly sent nothing is released, so its nonce stays payable: otherwise
+  // the ledger would answer SPONSOR_NONCE_IN_FLIGHT to every retry of a nonce the chain still
+  // offers, and the session could not get past it. A node failure that may hide an accepted
+  // transaction stays debited and is rethrown as RPC_ERROR.
+  if (sentNothing(e, ctx)) {
+    // A failed release leaves the debit, the safe side; the client still hears the refusal.
     try { await ctx.funding.release?.({ kind: 'sponsor', id: attempt }); }
     catch (releaseError) { log('error', 'funding_release_failed', { kind: 'sponsor', code: errorCode(releaseError) }); }
   }
+  // A broadcast the chain does not know is retried like a refused nonce.
+  const refusal = e instanceof RelayerSendAbsent ? { error: e, decision: 'relayer_busy' as const } : e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
+  if (!refusal) throw e;
   decide(refusal.decision);
   throw refusal.error;
 }
