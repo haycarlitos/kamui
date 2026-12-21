@@ -24,9 +24,12 @@ export const formatNumber = (value: number | bigint) => new Intl.NumberFormat(nu
 /**
  * A token amount as the SDK's `formatTokenAmount` writes it ("1,234.5"), with the page language's
  * group and decimal separators. The digits and the rounding are the SDK's: only the separators change.
+ * A language whose digits are not ASCII (Arabic in some regions writes ١١١١١) keeps the SDK's
+ * separators, so an amount never mixes ASCII digits with another script's separators.
  */
 export function formatAmount(amount: string): string {
   const parts = new Intl.NumberFormat(numberLocale()).formatToParts(11111.5);
+  if (!/^[0-9]+$/.test(parts.find((part) => part.type === 'integer')?.value ?? '')) return amount;
   const group = parts.find((part) => part.type === 'group')?.value ?? ',';
   const decimal = parts.find((part) => part.type === 'decimal')?.value ?? '.';
   const [whole = '', fraction] = amount.split('.');

@@ -112,9 +112,13 @@ The same holds when the registry answers but refuses the record. A full registry
 
 ## Languages
 
-The keychain speaks English and Spanish. Every sentence a page shows comes from a string table in
-[`src/i18n/`](src/i18n/): `en.ts` and `es.ts`, both typed by `strings.ts`, so a table with a
-missing key, an extra key or the wrong parameters does not compile. The code never writes a
+The keychain speaks English, Spanish and Arabic. Every sentence a page shows comes from a string
+table in [`src/i18n/`](src/i18n/): `en.ts`, `es.ts` and `ar.ts`, all typed by `strings.ts`, so a
+table with a missing key, an extra key or the wrong parameters does not compile. Arabic is the
+first right-to-left table: with it the page is `lang="ar"` and `dir="rtl"`, the layout mirrors,
+and addresses, hashes and origins stay left to right in their `<bdi dir="ltr">`. The Spanish was
+reviewed by a native speaker on the team; the Arabic (Modern Standard Arabic) awaits a native
+reviewer. The code never writes a
 sentence inline; it reads `t`, the active table (`src/i18n/index.ts`).
 
 **How the language is chosen.** Before the first page is drawn (`src/context.ts`), the keychain
@@ -124,8 +128,9 @@ formed; see [the protocol](../docs/reference/protocol.md#connect)), then the bro
 (`es-MX` finds `es`); when none matches, English. The account page, with no request, follows the
 browser. The request's language survives the trip to the issuer with the pending request. The
 page sets `<html lang>` to the table it uses and `<html dir>` to the direction of the language
-the app asked for (`rtl` for Arabic, Hebrew, Persian and Urdu), so an app in a right-to-left
-language gets a right-to-left keychain even before there is a table for it. There is no language
+the app asked for (`rtl` for Arabic, Hebrew, Persian and Urdu), or of the table when the app
+names no language, so an Arabic browser gets the Arabic table right to left, and an app in Hebrew
+gets a right-to-left keychain even before there is a Hebrew table. There is no language
 switcher: the app or the browser decides. `/config.json` lists the available tables in `locales`.
 
 **Adding a language.** Copy `src/i18n/es.ts` to `src/i18n/<tag>.ts`, translate every value and
@@ -135,7 +140,8 @@ others. Follow [the vocabulary](../skills/build-on-kamui/references/vocabulary.m
 idea, not the word, say what happened and then what to do, no exclamation marks, no blame, and
 no em dash or en dash. A function value takes already formatted values; a counted one
 (`(count: number, n: string)`) gets the count for agreement and `n`, its digits in the page's
-language.
+language (`ar.ts` picks Arabic's plural forms with `Intl.PluralRules`). For a right-to-left
+language, `directionFor` in `src/i18n/index.ts` must list its base tag.
 
 **Bidi rules for values.** A machine value (an address, a felt, a hash, an amount with its token,
 an origin, a chain id, calldata) is always drawn left to right and isolated from the sentence
@@ -148,7 +154,11 @@ around it, so a right-to-left sentence never reorders its characters:
   `el()`, `status()`, `table()` and `setText()` draw those marks as `<bdi>` elements; the marks
   never reach the text a reader or a test sees.
 - Numbers go through `formatNumber()` and token amounts through `formatAmount()` (`src/time.ts`),
-  which use the page's language for digits and separators and keep the SDK's rounding. Dates
+  which use the page's language for digits and separators and keep the SDK's rounding. Counts
+  and dates in Arabic use the digits `Intl` writes for the browser's Arabic (Chrome writes `ar`
+  with Western digits, some regional variants with Arabic-Indic ones); an amount keeps the SDK's
+  ASCII digits, so where the page's digits are not ASCII it keeps ASCII separators too rather
+  than mixing the two. Dates
   use `Intl` with the page's language, in the browser's regional variant when it has one
   (`es-MX` dates for a Mexican browser reading Spanish).
 - The stylesheet uses logical properties only (`padding-inline-start`, `inset-inline-start`,

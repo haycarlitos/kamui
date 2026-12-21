@@ -33,7 +33,7 @@ Without `maxFeePerTx` the session is **sponsored only**: the request carries a f
 
 ## Language
 
-The keychain shows its screens in English or Spanish. Pass `lang`, your app's language as a BCP 47 tag (`es`, `es-MX`, `pt-BR`), and the keychain uses it when it has that language, matching the exact tag and then the base language; otherwise it follows the browser's languages, then English. A tag that is not well formed is ignored, never refused. `beginExecute`, `beginSignMessage` and their popup variants take the same `lang`, and `KamuiWallet` takes it once as an option for every request it makes. `GET {keychainUrl}/config.json` lists what the keychain speaks in `locales`. For an app in a right-to-left language (Arabic, Hebrew, Persian, Urdu) the keychain lays its screens out right to left, with addresses and amounts kept left to right.
+The keychain shows its screens in English, Spanish or Arabic. Pass `lang`, your app's language as a BCP 47 tag (`es`, `es-MX`, `pt-BR`), and the keychain uses it when it has that language, matching the exact tag and then the base language; otherwise it follows the browser's languages, then English. A tag that is not well formed is ignored, never refused. `beginExecute`, `beginSignMessage` and their popup variants take the same `lang`, and `KamuiWallet` takes it once as an option for every request it makes. `GET {keychainUrl}/config.json` lists what the keychain speaks in `locales`. For a right-to-left language (Arabic, Hebrew, Persian, Urdu) the keychain lays its screens out right to left, with addresses and amounts kept left to right; in Arabic the words are Arabic too.
 
 ## Rules the keychain enforces
 

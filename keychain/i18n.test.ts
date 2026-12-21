@@ -3,6 +3,7 @@ import { describeRequestProblem, type RequestProblem } from '../sdk/src';
 import { explainRequestProblem } from './src/approval-controller';
 import { ltr, plainText } from './src/bidi';
 import { directionFor, pickLocale, setLocale } from './src/i18n';
+import { ar } from './src/i18n/ar';
 import { en } from './src/i18n/en';
 import { es } from './src/i18n/es';
 import type { Strings } from './src/i18n/strings';
@@ -52,6 +53,7 @@ test('Arabic, Hebrew, Persian and Urdu are written right to left, in any region'
 const TABLES: [string, Strings][] = [
   ['en', en],
   ['es', es],
+  ['ar', ar],
 ];
 
 test('every table is complete: a non-empty string or a function for every key of en', () => {
@@ -124,4 +126,32 @@ test("a refused request's problems read in English exactly as the SDK describes 
   } finally {
     setLocale('en');
   }
+});
+
+test('Arabic follows the house rules: no dashes, no exclamation marks, Arabic question marks', () => {
+  for (const [key, text] of rendered(ar)) {
+    expect(/[\u2013\u2014!]/.test(text as string), key).toBe(false);
+    // A question ends with the Arabic question mark, not the Latin one.
+    expect((text as string).includes('?'), key).toBe(false);
+  }
+  // Every value has Arabic in it, except the ones that are only names, values or units.
+  const latinOnly = rendered(ar).filter(([, text]) => !/[\u0600-\u06ff]/.test(text as string));
+  expect(latinOnly.map(([key]) => key).sort()).toEqual(
+    ['evictedOwner', 'momentWithTime', 'limitUntilIn', 'networkMainnet', 'networkOther'].sort(),
+  );
+});
+
+test('Arabic counts take the plural form of their number', () => {
+  expect(ar.minutes(1, '1')).toBe('1 دقيقة');
+  expect(ar.minutes(2, '2')).toBe('2 دقيقتان');
+  expect(ar.minutes(3, '3')).toBe('3 دقائق');
+  expect(ar.minutes(11, '11')).toBe('11 دقيقة');
+  expect(ar.minutes(0, '0')).toBe('0 دقيقة');
+  expect(ar.guardianCount(5, '5')).toBe('5 أوصياء');
+});
+
+test('an Arabic browser with no language from the app gets the Arabic table, right to left', () => {
+  expect(pickLocale(undefined, ['ar-EG', 'en'], ['en', 'es', 'ar'])).toBe('ar');
+  expect(pickLocale('ar', ['en-US'], ['en', 'es', 'ar'])).toBe('ar');
+  expect(directionFor('ar')).toBe('rtl');
 });

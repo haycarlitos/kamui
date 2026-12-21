@@ -98,19 +98,18 @@ test.describe('an English browser', () => {
     expect(world.sponsorRequests).toHaveLength(0);
   });
 
-  test('a right-to-left language lays the page out right to left, and the origin stays left to right', async ({
+  test('an app asking for Arabic gets the Arabic table, right to left, and the origin stays left to right', async ({
     page,
     context,
   }) => {
     await setup(context);
     await connectFrom(page, { lang: 'ar' });
-    // There is no Arabic table yet: the words are English, the layout is the app's.
-    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'تسجيل الدخول' })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
     const origin = page.locator('p.origin bdi[dir="ltr"]');
     await expect(origin).toHaveText(APP);
-    await expect(page.locator('p.origin')).toHaveText(`${APP} wants to connect. Sign in first.`);
+    await expect(page.locator('p.origin')).toHaveText(`يريد ${APP} الاتصال. سجّل الدخول أولًا.`);
     expect(await origin.evaluate((node) => getComputedStyle(node).direction)).toBe('ltr');
     expect(await page.locator('main').evaluate((node) => getComputedStyle(node).direction)).toBe('rtl');
   });
@@ -146,5 +145,62 @@ test.describe('a browser in Mexican Spanish', () => {
     await expect(page.locator('code[dir="ltr"]').first()).toBeVisible();
     // Dates are Mexican Spanish ("dom 21 dic, 14:05"), counted words agree ("en 60 minutos").
     await expect(page.getByText(/\(en (\d+ minutos|1 hora)\)/)).toBeVisible();
+  });
+});
+
+test.describe('a browser in Arabic', () => {
+  test.use({ locale: 'ar' });
+
+  test('with no language from the app, the connect screen is in Arabic, right to left, values left to right', async ({
+    page,
+    context,
+  }) => {
+    await setup(context);
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await page.getByRole('button', { name: 'المتابعة عبر Google' }).click();
+    await expect(page.getByRole('heading', { name: 'حسابك' })).toBeVisible(signingIn);
+
+    await connectFrom(page);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'ar');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    await expect(page.getByRole('heading', { name: 'طلب اتصال' })).toBeVisible();
+    await expect(page.getByText('يقدّم نفسه باسم "Example Game". ثق بالعنوان أعلاه، لا بالاسم.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'ما يمكنه استدعاؤه' })).toBeVisible();
+    expect(await page.locator('main').evaluate((node) => getComputedStyle(node).direction)).toBe('rtl');
+
+    // The origin and the account address are machine values: ASCII, unchanged, left to right.
+    const origin = page.locator('p.origin bdi[dir="ltr"]');
+    await expect(origin).toHaveText(APP);
+    expect(await origin.evaluate((node) => getComputedStyle(node).direction)).toBe('ltr');
+    const address = page.locator(`code[dir="ltr"][title="${ACCOUNT}"]`).first();
+    await expect(address).toHaveText(/^0x[0-9a-f]+…[0-9a-f]+$/);
+    expect(await address.evaluate((node) => getComputedStyle(node).direction)).toBe('ltr');
+    expect(await address.evaluate((node) => getComputedStyle(node).fontFamily)).toMatch(/^"?JetBrains Mono/);
+
+    // Counts are written by Intl for the page's language: Chrome writes "ar" with Western digits.
+    expect(await page.evaluate(() => new Intl.NumberFormat('ar', { useGrouping: false }).format(20))).toBe('20');
+    await expect(page.getByText('بحد أقصى 20، يدفعها Kamui كلها')).toBeVisible();
+
+    // Approve is still first in the DOM: the mirroring is the stylesheet's, not the markup's.
+    const approve = page.getByRole('button', { name: 'موافقة' });
+    const deny = page.getByRole('button', { name: 'رفض' });
+    await expect(approve).toBeVisible();
+    await expect(deny).toBeVisible();
+    const order = await page
+      .locator('button')
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.textContent?.trim()).filter((text) => text === 'موافقة' || text === 'رفض'),
+      );
+    expect(order).toEqual(['موافقة', 'رفض']);
+
+    // Arabic letters fit their lines: no heading or button clips its text.
+    const clipped = await page
+      .locator('main h1, main h2, main button, main p')
+      .evaluateAll((nodes) =>
+        nodes.filter((node) => node.scrollHeight > node.clientHeight + 1).map((node) => node.textContent),
+      );
+    expect(clipped).toEqual([]);
   });
 });

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { bidiSegments, isolate, ltr, plainText, setText } from './src/bidi';
+import { setLocale } from './src/i18n';
 import { formatAmount, formatNumber } from './src/time';
 
 // The unit tests run without a browser: a document just large enough for setText.
@@ -75,4 +76,20 @@ test('numbers keep their digits and the SDK rounding; only separators follow the
   expect(formatNumber(1500000000000000000n)).toBe('1500000000000000000');
   expect(formatAmount('1,234,567.000001')).toBe('1,234,567.000001');
   expect(formatAmount('12')).toBe('12');
+});
+
+test('an amount keeps the SDK separators in a language whose digits are not ASCII', () => {
+  try {
+    setLocale('es');
+    expect(formatAmount('1,234,567.000001')).toBe('1.234.567,000001');
+    setLocale('ar');
+    // Counts are Intl's digits for Arabic, which depend on the ICU data (Arabic-Indic in Bun,
+    // Western in Chrome). An amount keeps the SDK's ASCII digits, so with Arabic-Indic digits it
+    // keeps the SDK's separators too.
+    const digits = new Intl.NumberFormat('ar', { useGrouping: false }).format(2000);
+    expect(formatNumber(2000)).toBe(digits);
+    if (digits !== '2000') expect(formatAmount('1,234,567.000001')).toBe('1,234,567.000001');
+  } finally {
+    setLocale('en');
+  }
 });
