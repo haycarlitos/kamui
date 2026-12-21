@@ -2,13 +2,20 @@
 # backend, pepper and rotator to Google Artifact Registry (the GCP hosting defined in
 # starknet-innovation/kamui-offchain), where the Sepolia deploy pipeline picks them up; a manual
 # run can also push to Artifact Registry. Pull requests only build.
+# A push waits for the tests of the same commit: this workflow calls unit-tests.yml and
+# keychain-tests.yml as reusable workflows (jobs "unit-tests" and "keychain-tests") and the build
+# job needs them, so a main commit whose tests fail gets no image and no attestation. Pull
+# requests skip those calls here: their own unit-tests, keychain-tests, contracts and quality
+# runs check them. contracts.yml runs on main through its own push trigger (no image contains
+# Cairo, so it is not a gate here).
 # All pushes go through OIDC: no cloud access key is stored in GitHub.
 #
 # On GCP the ci-<sha> images ARE what gets deployed: the kamui-offchain deploy pipeline looks up
 # <GCP_ARTIFACT_REGISTRY>/<image>:ci-<first 12 hex characters of the commit> for keychain, backend
 # and pepper, copies them into its immutable release repository and deploys them by digest. A
 # commit has a complete set exactly when the "gcp-images" job of its run succeeded: that job
-# fails if any one of the builds or pushes did, so a partial set shows as a failed run.
+# fails if the tests, or any one of the builds or pushes, did, so a partial or untested set shows
+# as a failed run.
 # Each pushed GCP digest also gets a signed SLSA build provenance attestation (Sigstore, stored by
 # GitHub). kamui-offchain's deploy promotes a digest only when its attestation verifies: signed by
 # this workflow, for that exact commit on refs/heads/main, on a GitHub-hosted runner. Each Dockerfile names its base image as a
@@ -64,7 +71,24 @@ env:
   GCP_PUSH: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push) }}
 
 jobs:
+  # The tests a push waits for. Each call runs the called workflow's jobs on this run's commit and
+  # with this run's github context (github.event_name is 'push' or 'workflow_dispatch' there).
+  # Only when this run pushes: pull requests get these checks from the workflows' own
+  # pull_request triggers, so they are not run twice. Keep the condition in step with GCP_PUSH.
+  unit-tests:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push)
+    uses: ./.github/workflows/unit-tests.yml
+
+  keychain-tests:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push)
+    uses: ./.github/workflows/keychain-tests.yml
+
   build:
+    # On a pull request the two test jobs are skipped and the build starts at once. On a push to
+    # main, or a manual run that pushes, it starts only once both succeeded: a failed or
+    # cancelled test skips the build, and gcp-images below then fails for the commit.
+    needs: [unit-tests, keychain-tests]
+    if: ${{ !cancelled() && (needs.unit-tests.result == 'success' || needs.unit-tests.result == 'skipped') && (needs.keychain-tests.result == 'success' || needs.keychain-tests.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Pushing needs the credential, so it runs in the environment Artifact Registry trusts:
@@ -291,11 +315,12 @@ jobs:
           subject-name: ${{ steps.push-gcp.outputs.name }}
           subject-digest: ${{ steps.push-gcp.outputs.digest }}
 
-  # One result for the whole GCP set: succeeds only if keychain, backend, pepper and rotator all built and
-  # pushed. The matrix result is failure if any leg failed and cancelled if any was cancelled;
-  # the deploy pipeline should require this job's success.
+  # One result for the whole GCP set: succeeds only if the tests passed and keychain, backend,
+  # pepper and rotator all built and pushed. The matrix result is failure if any leg failed and
+  # cancelled if any was cancelled; a build skipped because a test failed reads as 'skipped'.
+  # The deploy pipeline should require this job's success.
   gcp-images:
-    needs: build
+    needs: [unit-tests, keychain-tests, build]
     if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.push))
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -303,10 +328,18 @@ jobs:
     steps:
       - name: Require the complete set
         env:
+          UNIT_TESTS: ${{ needs.unit-tests.result }}
+          KEYCHAIN_TESTS: ${{ needs.keychain-tests.result }}
           RESULT: ${{ needs.build.result }}
           REPOSITORY: ${{ vars.GCP_ARTIFACT_REGISTRY }}
         run: |
           set -euo pipefail
+          for gate in "unit-tests=$UNIT_TESTS" "keychain-tests=$KEYCHAIN_TESTS"; do
+            if [[ "${gate#*=}" != success ]]; then
+              echo "::error::${gate%%=*} result is '${gate#*=}': ci-${GITHUB_SHA:0:12} was not pushed" >&2
+              exit 1
+            fi
+          done
           if [[ "$RESULT" != success ]]; then
             echo "::error::Image build/push result is '$RESULT': ci-${GITHUB_SHA:0:12} is not a complete set" >&2
             exit 1

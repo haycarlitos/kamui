@@ -8,6 +8,10 @@
 # "a disposable local PostgreSQL instance", with CREATEDB for the migration suite). The TLS
 # suites need certificates this job does not make, and stay skipped. The SDK's devnet suite
 # needs a running starknet-devnet and stays skipped.
+#
+# On main these suites run inside images.yml, which calls this file as a reusable workflow on
+# every push to main (jobs "unit-tests / <job>" of the images run) and pushes the commit's images
+# only when they pass. So this workflow has no push trigger of its own.
 
 name: unit-tests
 
@@ -27,15 +31,19 @@ on:
       # The SDK tests read the agent skill, so a change to it runs them.
       - 'skills/**'
       - '.github/workflows/unit-tests.yml'
-  push:
-    branches:
-      - main
+  # Called by images.yml before it pushes images (every push to main, and a manual run that
+  # pushes). The called jobs run on the caller's commit with the caller's github context.
+  workflow_call:
 
 permissions:
   contents: read
 
+# Pull requests: a new commit cancels the previous run. Called from images.yml: one group per
+# calling run and never cancelled, so a later main commit cannot cancel an earlier commit's
+# gate. A called workflow's group is evaluated with the caller's context and does take effect,
+# which is why the group is not keyed by ref outside pull requests.
 concurrency:
-  group: unit-tests-${{ github.ref }}
+  group: unit-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
