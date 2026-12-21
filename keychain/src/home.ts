@@ -350,6 +350,17 @@ function recoveryFileSection(record: AccountRecord, refreshChecklist: () => void
   return nodes;
 }
 
+/**
+ * For the sign-out question during a move: the previous account's login goes with it
+ * (src/migration.ts offers to sign in to it again). Empty when no previous login is held here.
+ */
+async function previousAccountWarning(record: AccountRecord): Promise<string> {
+  if (!record.movingFrom) return '';
+  const previous = await loadPrevious();
+  if (!previous || !sameFelt(previous.account.account, record.movingFrom.account)) return '';
+  return ` This device is also signed in to the account this one replaces, ${short(record.movingFrom.account)}; signing out forgets that key here too, and you can sign in to it again from this page.`;
+}
+
 export async function showHome(signing: Signing, record: AccountRecord, resume: Resume) {
   // The page before this one stays visible while the account is read; the status line says so.
   status('Reading your account…');
@@ -475,11 +486,7 @@ export async function showHome(signing: Signing, record: AccountRecord, resume: 
     : '';
   // Forgetting removes the account record, and with it the recovery file this device holds.
   const fileWarning = record.pepperFile ? ' The recovery file stored on this device is deleted too; download it first if you have no copy.' : '';
-  // During a move, the previous account's login goes with it (src/migration.ts offers to sign in to it again).
-  const previous = record.movingFrom ? await loadPrevious() : null;
-  const previousWarning = record.movingFrom && previous && sameFelt(previous.account.account, record.movingFrom.account)
-    ? ` This device is also signed in to the account this one replaces, ${short(record.movingFrom.account)}; signing out forgets that key here too, and you can sign in to it again from this page.`
-    : '';
+  const previousWarning = await previousAccountWarning(record);
   nodes.push(
     el('h2', 'Sign out'),
     el('p', passkeyHere

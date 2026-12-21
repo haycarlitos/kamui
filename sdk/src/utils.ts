@@ -52,6 +52,11 @@ export function signHash(hash: string, privateKey: string): [string, string] {
  * without trusting an error-message substring.
  */
 export function isContractNotFound(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'isType' in error &&
-    typeof error.isType === 'function' && error.isType('CONTRACT_NOT_FOUND') === true;
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'isType' in error &&
+    typeof error.isType === 'function' &&
+    error.isType('CONTRACT_NOT_FOUND') === true
+  );
 }

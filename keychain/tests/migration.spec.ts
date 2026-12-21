@@ -2,7 +2,18 @@
 // server serves two classes: the current one (CLASS_HASH) and a legacy one it no longer creates
 // (LEGACY_CLASS_HASH, KAMUI_LEGACY_ACCOUNT_CLASS_HASHES in playwright.config.ts).
 import { expect, test, type Page } from '@playwright/test';
-import { ACCOUNT, ETH, KEYCHAIN, LEGACY_ACCOUNT, STRK, installFakes, newWorld, selectorOf, signingIn, type World } from './fakes';
+import {
+  ACCOUNT,
+  ETH,
+  KEYCHAIN,
+  LEGACY_ACCOUNT,
+  STRK,
+  installFakes,
+  newWorld,
+  selectorOf,
+  signingIn,
+  type World,
+} from './fakes';
 
 const MOVE_HEADING = 'Move to your new Kamui account';
 /** 1.5 STRK, 18 decimals. */
@@ -131,7 +142,12 @@ test.describe('moving to a new account', () => {
     // The deploy goes through; the relay lands (the fake lists the key at once) but its status
     // never comes back, and the page is reloaded while it still says "Submitting your proof".
     await context.route(`${KEYCHAIN}/api/recover/status`, (route) =>
-      route.fulfill({ json: world.recoverRequests.length > 1 ? { status: 'running' } : { status: 'succeeded', result: { transaction_hash: '0xaaa' } } }),
+      route.fulfill({
+        json:
+          world.recoverRequests.length > 1
+            ? { status: 'running' }
+            : { status: 'succeeded', result: { transaction_hash: '0xaaa' } },
+      }),
     );
     page.on('dialog', (dialog) => void dialog.accept()); // the leave warning, if the browser shows it
     await page.locator('#move-account ~ ul').getByRole('button', { name: 'Continue with Google' }).click();
@@ -144,7 +160,9 @@ test.describe('moving to a new account', () => {
     // the previous login is kept, and no second trip to Google or second key was needed.
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
     await expect(
-      page.getByText('An earlier sign-in on this device had finished after all: your new account exists', { exact: false }),
+      page.getByText('An earlier sign-in on this device had finished after all: your new account exists', {
+        exact: false,
+      }),
     ).toBeVisible();
     await expect(shownAddress(page)).toHaveText(ACCOUNT);
     await expect(page.getByText('1.5 STRK are still in the previous account', { exact: false })).toBeVisible();
@@ -194,7 +212,11 @@ test.describe('moving to a new account', () => {
     await expect(page.getByText('Your funds were moved to this account.')).toBeVisible();
     await page.getByRole('button', { name: 'Sign out' }).click();
     await expect(page.getByRole('alertdialog')).toContainText('also signed in to the account this one replaces');
-    await page.getByRole('alertdialog').getByRole('button', { name: /^No|Cancel|Keep/ }).click().catch(() => {});
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: /^No|Cancel|Keep/ })
+      .click()
+      .catch(() => {});
   });
 
   test('a move the backend refuses is explained, and nothing is marked moved', async ({ page, context }) => {

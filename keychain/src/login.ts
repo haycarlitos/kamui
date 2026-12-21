@@ -24,6 +24,7 @@ import {
   webAuthnAvailable,
   pepperFromFile,
   toBase64Url,
+  type KeyPair,
   type LoginAttempt,
   type LoginProvider,
   type Pepper,
@@ -122,15 +123,7 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
     }
     if (file.aud !== clientIdOf(via)) throw new Error('This recovery file was made for another application and cannot be used here.');
   }
-  // A key left by a sign-in that did not finish is used again rather than replaced: if its
-  // submission landed after the page was left, the account already lists it and no proof is
-  // needed; if it did not, nothing is lost. A fresh key each time would leave the old one an
-  // owner nobody holds.
-  // A move keeps this browser's one device key: the key that owns the account being left
-  // becomes the first owner of the new one, so nothing new has to be kept. A device signed in
-  // with a passkey has no such key, and gets one.
-  const device = (existing?.owner.kind === 'STARK' && (target.movingFrom || target.asPrevious) ? { privateKey: existing.owner.privateKey, publicKey: existing.owner.publicKey } : null)
-    ?? (await loadPendingDevice()) ?? newKeyPair();
+  const device = await deviceKeyFor(existing, target);
   await savePendingDevice(device);
   await savePendingAccount(null);
   // The file waits in the vault, sealed like the keys, and is taken out again by `finishLogin`.
@@ -140,6 +133,22 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
   sessionStorage.setItem(ATTEMPT, JSON.stringify({ attempt, fromFile: file !== null, ...target, ...(forClass ? { forClass } : {}) } satisfies StoredAttempt));
   noteLeavingForIssuer();
   location.assign(authUrl(attempt, clientIdOf(via), config.redirectUri));
+}
+
+/**
+ * The device key a sign-in registers. A key left by a sign-in that did not finish is used again
+ * rather than replaced: if its submission landed after the page was left, the account already
+ * lists it and no proof is needed; if it did not, nothing is lost. A fresh key each time would
+ * leave the old one an owner nobody holds.
+ * A move keeps this browser's one device key: the key that owns the account being left becomes
+ * the first owner of the new one, so nothing new has to be kept. A device signed in with a
+ * passkey has no such key, and gets one.
+ */
+async function deviceKeyFor(existing: Awaited<ReturnType<typeof loadLogin>>, target: LoginTarget): Promise<KeyPair> {
+  if (existing?.owner.kind === 'STARK' && (target.movingFrom || target.asPrevious)) {
+    return { privateKey: existing.owner.privateKey, publicKey: existing.owner.publicKey };
+  }
+  return (await loadPendingDevice()) ?? newKeyPair();
 }
 
 /** The first step of a move: a sign-in pinned to the current class, from the account page of a legacy-class account. */
