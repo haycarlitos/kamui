@@ -156,7 +156,7 @@ export const es: Strings = {
     'Este inicio de sesión viene de un servicio que Kamui no acepta aquí. Inicia sesión con los botones de esta página.',
   wrongAudience: 'Este inicio de sesión se hizo para otro sitio. Inicia sesión con los botones de esta página.',
   badJwt: 'Kamui no pudo leer tu inicio de sesión.',
-  unknownKid: 'Kamui no pudo verificar el inicio de sesión que respondió tu servicio de inicio de sesión.',
+  unknownKid: 'Kamui no pudo verificar la respuesta de tu servicio de inicio de sesión.',
   jwksUnavailable: 'Kamui no pudo comunicarse con tu servicio de inicio de sesión para verificarlo.',
   originNotAllowed: 'Este sitio no tiene permitido usar el servicio de inicio de sesión de Kamui.',
   guardianRefused:
@@ -201,7 +201,7 @@ export const es: Strings = {
     'Kamui no pudo verificar tu inicio de sesión en este navegador. Inicia sesión otra vez; funciona mejor en Chrome de escritorio con memoria libre.',
   provingTokenTooShort: 'Tu inicio de sesión vencería antes de que Kamui pudiera verificarlo. Inicia sesión otra vez.',
   provingNeedsDesktop:
-    'Iniciar sesión en un dispositivo nuevo requiere Chrome o Edge reciente en una computadora con al menos 8 GB de memoria. Abre esta página ahí, o inicia sesión con una llave de acceso que ya hayas agregado.',
+    'Iniciar sesión en un dispositivo nuevo requiere un Chrome o Edge reciente en una computadora con al menos 8 GB de memoria. Abre esta página ahí, o inicia sesión con una llave de acceso que ya hayas agregado.',
   provingNotSetUp:
     'Este sitio no puede agregar dispositivos nuevos en este momento: no está configurado para verificar inicios de sesión. Avísale al sitio.',
   passkeyCancelled: 'Cancelaste, o la solicitud de la llave de acceso se agotó. Vuelve a intentarlo cuando quieras.',
@@ -494,11 +494,11 @@ export const es: Strings = {
     `Tu cuenta guarda ${permissions} para esta sesión, y Kamui conoce ${known}. Puede que pueda llamar a más de lo que se muestra. Revócala si no la reconoces.`,
   unlimitedToken: 'Esta sesión puede gastar cualquier cantidad de este token: ',
   revoke: 'Revocar',
-  revokeQuestion: (origin: string) => `¿Revocar la sesión de ${origin}? El sitio tendrá que volver a pedírtela.`,
+  revokeQuestion: (origin: string) => `¿Revocar la sesión de ${origin}? El sitio tendrá que volver a pedirte permiso.`,
   yesRevoke: 'Sí, revocar',
   revokingSession: 'Revocando la sesión…',
   revokeAll: 'Revocar todas las sesiones',
-  revokeAllQuestion: '¿Revocar todas las sesiones de tu cuenta? Cada sitio tendrá que volver a pedírtela.',
+  revokeAllQuestion: '¿Revocar todas las sesiones de tu cuenta? Cada sitio tendrá que volver a pedirte permiso.',
   yesRevokeAll: 'Sí, revocar todas',
   revokingAll: 'Revocando todas las sesiones…',
   walletsHeading: 'Billeteras',
