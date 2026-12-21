@@ -191,7 +191,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   const reader = new KamuiReader(provider, record.account);
   const send: SendOnce = (calls, endpoint) => sendOnce(record, request, signing, reader, calls, `${config.apiUrl}${endpoint}`, t.sendingTransaction, 'transaction');
   const handBack = (calls: Parameters<typeof signForSite>[4]) => signForSite(record, request, signing, reader, calls, t.signingTransaction);
-  const { problems, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send, handBack);
+  const { problems, reasons, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send, handBack);
   const earlier = await earlierNotes(record, reader, request);
 
   const nodes: Node[] = [
@@ -231,7 +231,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     nodes.push(table([], rows));
   });
 
-  if (problems.length) return showRefused(nodes, t.willNotApproveTransaction, problems, request, problems);
+  if (problems.length) return showRefused(nodes, t.willNotApproveTransaction, reasons, request, problems);
 
   if (request.send === 'app') {
     nodes.push(el('p', t.handBackNote(ltr(origin)), 'note'));
@@ -281,7 +281,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   status(t.readingRequest);
   const origin = new URL(request.redirectUri).origin;
   const data = request.typedData;
-  const { problems, approve } = messageApproval(request, record, signing,
+  const { problems, reasons, approve } = messageApproval(request, record, signing,
     (signature) => verifyMessageSignature(provider, record.account, data, signature));
   const domain = data.domain as Record<string, unknown>;
   const earlier = await earlierNotes(record, new KamuiReader(provider, record.account), request);
@@ -305,7 +305,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   raw.append(el('summary', t.fullTypedData), el('pre', JSON.stringify(data, null, 2)));
   nodes.push(raw);
 
-  if (problems.length) return showRefused(nodes, t.willNotSign, problems, request, problems);
+  if (problems.length) return showRefused(nodes, t.willNotSign, reasons, request, problems);
 
   const sign = button(t.sign, async () => {
     status(t.signing);

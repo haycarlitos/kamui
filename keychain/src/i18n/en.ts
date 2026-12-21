@@ -777,6 +777,10 @@ export const en: Strings = {
   rowHash: 'Hash',
   fullTypedData: 'Full typed data',
   willNotSign: 'Kamui will not sign this message:',
+  requestTargetsAccount: (entrypoint: string) => `'${entrypoint}' targets your account itself`,
+  requestOutsideExecution: 'it is a transaction written as a message (an outside execution)',
+  requestNoNetwork: 'it does not name a network',
+  requestOtherNetwork: "it is for another network than your account's",
   sign: 'Sign',
   signing: 'Signing…',
 

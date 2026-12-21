@@ -605,6 +605,12 @@ export type Strings = {
   rowHash: string;
   fullTypedData: string;
   willNotSign: string;
+  // A refused execute or sign request, one per RequestProblem code (sdk/src/keychain/requests.ts).
+  // The English is byte for byte the SDK's describeRequestProblem.
+  requestTargetsAccount: (entrypoint: string) => string;
+  requestOutsideExecution: string;
+  requestNoNetwork: string;
+  requestOtherNetwork: string;
   sign: string;
   signing: string;
 

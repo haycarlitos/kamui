@@ -807,6 +807,10 @@ export const es: Strings = {
   rowHash: 'Hash',
   fullTypedData: 'Datos tipados completos',
   willNotSign: 'Kamui no firmará este mensaje:',
+  requestTargetsAccount: (entrypoint: string) => `'${entrypoint}' actúa sobre tu propia cuenta`,
+  requestOutsideExecution: 'es una transacción escrita como mensaje (una ejecución externa)',
+  requestNoNetwork: 'no indica ninguna red',
+  requestOtherNetwork: 'es para una red distinta de la de tu cuenta',
   sign: 'Firmar',
   signing: 'Firmando…',
 

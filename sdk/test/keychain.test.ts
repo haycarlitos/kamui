@@ -21,11 +21,14 @@ import {
   parseSignMessageRequest,
   sessionSignTypedData,
   signMessageProblems,
+  signMessageRequestProblems,
+  describeRequestProblem,
   typedDataFields,
   typedDataHash,
   callsFromWire,
   describeCall,
   executeProblems,
+  executeRequestProblems,
   finishConnect,
   finishExecute,
   parseExecuteRequest,
@@ -336,6 +339,9 @@ describe('transaction requests', () => {
     // The address is compared as a number, whatever its formatting.
     expect(executeProblems(ACCOUNT, [{ to: '0x0' + ACCOUNT.slice(2), entrypoint: 'x', calldata: [] }])).toHaveLength(1);
     expect(executeProblems(ACCOUNT, [{ to: TOKEN, entrypoint: 'transfer', calldata: [] }])).toEqual([]);
+    // The structured form names the code and the entrypoint; the sentence is built from it.
+    expect(executeRequestProblems(ACCOUNT, toAccount('add_owner'))).toEqual([{ code: 'TARGETS_ACCOUNT', entrypoint: 'add_owner' }]);
+    expect(executeProblems(ACCOUNT, toAccount('add_owner'))).toEqual(["'add_owner' targets your account itself"]);
   });
 
   test('token calls are recognised, with the full 256-bit amount', () => {
@@ -545,6 +551,15 @@ describe('message requests', () => {
     none.types.StarknetDomain = none.types.StarknetDomain!.filter((field) => field.name !== 'chainId');
     delete (none.domain as any).chainId;
     expect(signMessageProblems(SEPOLIA, none)).toEqual(['it does not name a network']);
+    expect(signMessageRequestProblems(SEPOLIA, mainnet)).toEqual([{ code: 'OTHER_NETWORK' }]);
+    expect(signMessageRequestProblems(SEPOLIA, none)).toEqual([{ code: 'NO_NETWORK' }]);
+  });
+
+  test('every request problem has its English sentence', () => {
+    expect(describeRequestProblem({ code: 'TARGETS_ACCOUNT', entrypoint: 'add_owner' })).toBe("'add_owner' targets your account itself");
+    expect(describeRequestProblem({ code: 'OUTSIDE_EXECUTION_AS_MESSAGE' })).toBe('it is a transaction written as a message (an outside execution)');
+    expect(describeRequestProblem({ code: 'NO_NETWORK' })).toBe('it does not name a network');
+    expect(describeRequestProblem({ code: 'OTHER_NETWORK' })).toBe("it is for another network than your account's");
   });
 
   test('owner and session signatures have the shapes the account reads, over the account-bound hash', () => {

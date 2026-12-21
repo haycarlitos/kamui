@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { directionFor, pickLocale } from './src/i18n';
+import { describeRequestProblem, type RequestProblem } from '../sdk/src';
+import { explainRequestProblem } from './src/approval-controller';
+import { ltr, plainText } from './src/bidi';
+import { directionFor, pickLocale, setLocale } from './src/i18n';
 import { en } from './src/i18n/en';
 import { es } from './src/i18n/es';
 import type { Strings } from './src/i18n/strings';
@@ -92,4 +95,33 @@ test('Spanish follows the house rules: no dashes, no exclamation marks, tú and 
   // A question opens with its mark, as Spanish writes it.
   for (const [key, text] of rendered(es))
     if ((text as string).endsWith('?')) expect((text as string).includes('¿'), key).toBe(true);
+});
+
+// One sample per code: the type makes a new code in the SDK fail to compile here until it has one.
+const REQUEST_PROBLEMS: { [C in RequestProblem['code']]: Extract<RequestProblem, { code: C }> } = {
+  TARGETS_ACCOUNT: { code: 'TARGETS_ACCOUNT', entrypoint: 'add_owner' },
+  OUTSIDE_EXECUTION_AS_MESSAGE: { code: 'OUTSIDE_EXECUTION_AS_MESSAGE' },
+  NO_NETWORK: { code: 'NO_NETWORK' },
+  OTHER_NETWORK: { code: 'OTHER_NETWORK' },
+};
+
+test("a refused request's problems read in English exactly as the SDK describes them, and are translated", () => {
+  try {
+    for (const problem of Object.values(REQUEST_PROBLEMS)) {
+      setLocale('en');
+      const english = explainRequestProblem(problem);
+      expect(plainText(english), problem.code).toBe(describeRequestProblem(problem));
+      for (const [locale] of TABLES.filter(([locale]) => locale !== 'en')) {
+        setLocale(locale);
+        expect(explainRequestProblem(problem), `${locale} ${problem.code}`).not.toBe(english);
+      }
+    }
+    // The entrypoint is a machine value: marked left to right inside the sentence.
+    setLocale('en');
+    expect(explainRequestProblem(REQUEST_PROBLEMS.TARGETS_ACCOUNT)).toBe(
+      `'${ltr('add_owner')}' targets your account itself`,
+    );
+  } finally {
+    setLocale('en');
+  }
 });

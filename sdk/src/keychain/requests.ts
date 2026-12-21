@@ -167,16 +167,42 @@ export function parseExecuteRequest(fragment: string, referrer: string): Execute
 }
 
 /**
+ * Why the keychain refuses an execute or sign-message request, whatever the user clicks: a code,
+ * and the values the reason names. The keychain shows each one in the page's language;
+ * `describeRequestProblem` gives the English sentence.
+ */
+export type RequestProblem =
+  | { code: 'TARGETS_ACCOUNT'; entrypoint: string }
+  | { code: 'OUTSIDE_EXECUTION_AS_MESSAGE' }
+  | { code: 'NO_NETWORK' }
+  | { code: 'OTHER_NETWORK' };
+
+/** The English sentence for a refused request's problem, as `executeProblems` and `signMessageProblems` return it. */
+export function describeRequestProblem(problem: RequestProblem): string {
+  switch (problem.code) {
+    case 'TARGETS_ACCOUNT': return `'${problem.entrypoint}' targets your account itself`;
+    case 'OUTSIDE_EXECUTION_AS_MESSAGE': return 'it is a transaction written as a message (an outside execution)';
+    case 'NO_NETWORK': return 'it does not name a network';
+    case 'OTHER_NETWORK': return "it is for another network than your account's";
+  }
+}
+
+/**
  * Keychain side: what the keychain refuses to put in front of the user as a transaction.
  * An app may never ask for a call to the account itself: adding or removing device keys,
  * sessions and spending limits are only ever changed from the keychain's own pages.
  */
-export function executeProblems(account: string, calls: WireCall[]): string[] {
-  const problems: string[] = [];
+export function executeRequestProblems(account: string, calls: WireCall[]): RequestProblem[] {
+  const problems: RequestProblem[] = [];
   for (const call of calls) {
-    if (sameFelt(call.to, account)) problems.push(`'${call.entrypoint}' targets your account itself`);
+    if (sameFelt(call.to, account)) problems.push({ code: 'TARGETS_ACCOUNT', entrypoint: call.entrypoint });
   }
   return problems;
+}
+
+/** `executeRequestProblems`, as English sentences. */
+export function executeProblems(account: string, calls: WireCall[]): string[] {
+  return executeRequestProblems(account, calls).map(describeRequestProblem);
 }
 
 export type CallDescription =
@@ -259,15 +285,20 @@ const OUTSIDE_EXECUTION_DOMAIN = 'Account.execute_from_outside';
  * calls are shown and checked. And a message must name the account's own network, so that a
  * signature given on a test network is worth nothing elsewhere.
  */
-export function signMessageProblems(chainId: string, data: TypedData): string[] {
-  const problems: string[] = [];
+export function signMessageRequestProblems(chainId: string, data: TypedData): RequestProblem[] {
+  const problems: RequestProblem[] = [];
   const domain = data.domain as Record<string, unknown>;
   const name = typedDataFelt(domain.name);
   if (name !== null && name === typedDataFelt(OUTSIDE_EXECUTION_DOMAIN)) {
-    problems.push('it is a transaction written as a message (an outside execution)');
+    problems.push({ code: 'OUTSIDE_EXECUTION_AS_MESSAGE' });
   }
   const chain = typedDataFelt(domain.chainId);
-  if (chain === null) problems.push('it does not name a network');
-  else if (chain !== BigInt(chainId)) problems.push("it is for another network than your account's");
+  if (chain === null) problems.push({ code: 'NO_NETWORK' });
+  else if (chain !== BigInt(chainId)) problems.push({ code: 'OTHER_NETWORK' });
   return problems;
+}
+
+/** `signMessageRequestProblems`, as English sentences. */
+export function signMessageProblems(chainId: string, data: TypedData): string[] {
+  return signMessageRequestProblems(chainId, data).map(describeRequestProblem);
 }

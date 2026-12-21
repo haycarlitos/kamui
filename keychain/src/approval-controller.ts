@@ -5,16 +5,18 @@ import {
   callsFromWire,
   createSessionCalls,
   describeCall,
-  executeProblems,
+  describeRequestProblem,
+  executeRequestProblems,
   presetScope,
   resolvePreset,
   sessionFromWire,
   sessionProblems,
-  signMessageProblems,
+  signMessageRequestProblems,
   type ConnectRequest,
   type ExecuteRequest,
   type PresetRegistry,
   type RegistrySession,
+  type RequestProblem,
   type SignMessageRequest,
   type WireSession,
 } from '../../sdk/src';
@@ -22,6 +24,30 @@ import type { AccountRecord } from './vault';
 import type { Signing } from './owner';
 import type { lookUpTokens } from './tokens';
 import { t } from './i18n';
+import { ltr } from './bidi';
+
+/** A refused execute or sign request's problem, in the page's language. */
+export function explainRequestProblem(problem: RequestProblem): string {
+  switch (problem.code) {
+    case 'TARGETS_ACCOUNT':
+      return t.requestTargetsAccount(ltr(problem.entrypoint));
+    case 'OUTSIDE_EXECUTION_AS_MESSAGE':
+      return t.requestOutsideExecution;
+    case 'NO_NETWORK':
+      return t.requestNoNetwork;
+    case 'OTHER_NETWORK':
+      return t.requestOtherNetwork;
+  }
+}
+
+/**
+ * The problems of a refused request twice over: `problems` in English, as the site is told
+ * (`refused by the keychain: ...`, which apps switch on), and `reasons` in the page's language,
+ * for the person reading.
+ */
+function refusal(found: RequestProblem[]) {
+  return { problems: found.map(describeRequestProblem), reasons: found.map(explainRequestProblem) };
+}
 
 /**
  * Sends the calls at most once for this request (submissions.ts). `transaction` is null when it
@@ -113,7 +139,7 @@ export async function transactionApproval(
   submit: SendOnce,
   handBack: SignForSite,
 ) {
-  const problems = executeProblems(account, request.calls);
+  const { problems, reasons } = refusal(executeRequestProblems(account, request.calls));
   const described = request.calls.map(describeCall);
   const tokenOf = await tokens(described.flatMap((what) => (what.kind === 'other' ? [] : [what.token])));
   async function approve(): Promise<
@@ -137,7 +163,7 @@ export async function transactionApproval(
     // the person, and the site is told it was sent without one.
     return { ok: true as const, transactionHash: transaction };
   }
-  return { problems, described, tokenOf, approve };
+  return { problems, reasons, described, tokenOf, approve };
 }
 
 export function messageApproval(
@@ -146,7 +172,7 @@ export function messageApproval(
   signing: Pick<Signing, 'typedData'>,
   verify: (signature: string[]) => Promise<boolean>,
 ) {
-  const problems = signMessageProblems(record.chainId, request.typedData);
+  const { problems, reasons } = refusal(signMessageRequestProblems(record.chainId, request.typedData));
   async function approve() {
     if (problems.length) throw new Error(problems[0]);
     const signature = await signing.typedData(request.typedData);
@@ -156,5 +182,5 @@ export function messageApproval(
     }
     return { ok: true as const, account: record.account, chainId: record.chainId, signature };
   }
-  return { problems, approve };
+  return { problems, reasons, approve };
 }

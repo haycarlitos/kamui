@@ -1,8 +1,8 @@
 // The keychain's language: the app's `lang`, then the browser's languages, then English; the page
 // says it in `lang` and `dir`, and machine values stay left to right inside a right-to-left page.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { beginConnect, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
-import { KEYCHAIN, installApp, installFakes, newWorld, signingIn } from './fakes';
+import { beginConnect, beginExecute, finishExecute, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
+import { ACCOUNT, KEYCHAIN, installApp, installFakes, newWorld, signingIn } from './fakes';
 
 const APP = 'http://localhost:5199';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
@@ -63,6 +63,39 @@ test.describe('an English browser', () => {
     await expect(page.getByText(`${APP} wants to connect. Sign in first.`)).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  });
+
+  test('a refused transaction says why in the language the app asked for, and tells the site in English', async ({
+    page,
+    context,
+  }) => {
+    const world = await setup(context);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+
+    const store = memoryStore();
+    const calls = [{ contractAddress: ACCOUNT, entrypoint: 'add_owner', calldata: ['0x666', '0x2', '0x1', '0x2'] }];
+    const url = beginExecute(
+      { keychainUrl: KEYCHAIN, redirectUri: `${APP}/`, appName: 'Example Game', lang: 'es', calls },
+      store,
+    );
+    await page.goto(`${APP}/`);
+    await page.evaluate((target) => location.assign(target), url);
+    await page.waitForURL(`${KEYCHAIN}/execute`);
+
+    await expect(page.getByText('Kamui no aprobará esta solicitud.', { exact: false })).toBeVisible();
+    const reason = page.locator('.error li');
+    await expect(reason).toHaveText("'add_owner' actúa sobre tu propia cuenta");
+    await expect(reason.locator('bdi[dir="ltr"]')).toHaveText('add_owner');
+    await expect(page.getByRole('button', { name: 'Aprobar' })).toHaveCount(0);
+    await page.getByRole('link', { name: /^Volver a / }).click();
+    await page.waitForURL(`${APP}/**`);
+    // Apps switch on the reason, so it stays the SDK's English whatever the page's language.
+    expect(() => finishExecute(new URL(page.url()).hash, store)).toThrow(
+      "keychain: refused by the keychain: 'add_owner' targets your account itself",
+    );
+    expect(world.sponsorRequests).toHaveLength(0);
   });
 
   test('a right-to-left language lays the page out right to left, and the origin stays left to right', async ({
