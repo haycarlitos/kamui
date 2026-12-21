@@ -338,7 +338,9 @@ const messageOf = (error: unknown): string => {
 const isDomException = (error: unknown) => (typeof DOMException !== 'undefined' && error instanceof DOMException) || Object.prototype.hasOwnProperty.call(DOM_EXCEPTIONS, errorName(error));
 
 /** Whether a message is a sentence the keychain wrote for the user: it starts with a capital and carries no code or prefix. */
-const isSentence = (message: string) => /^[\p{Lu}¿¡\uE000\uE001]/u.test(message) && !/\b[A-Z][A-Z0-9_]{3,}\b/.test(message.replace(/\([^)]*\)/g, ''));
+// A sentence of the keychain's own starts with a capital, or with a letter of a script that has
+// no capitals (Arabic, Hebrew, Thai, CJK: \p{Lo}), or with a bidi mark around a value.
+const isSentence = (message: string) => /^[\p{Lu}\p{Lo}¿¡\uE000\uE001]/u.test(message) && !/\b[A-Z][A-Z0-9_]{3,}\b/.test(message.replace(/\([^)]*\)/g, ''));
 
 const registrySentence = (message: string) => sentence(t.registryUnreachable, message);
 
