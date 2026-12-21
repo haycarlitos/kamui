@@ -99,6 +99,16 @@ describe('fetchKeySet', () => {
     await expect(fetchKeySet(CERTS, async () => jsonResponse([]))).rejects.toThrow('JWKS_RESPONSE_REFUSED');
   });
 
+  test('skips keys it cannot use instead of refusing the set, and refuses a set with none', async () => {
+    const issuer = await makeIssuer('kid-1');
+    const ec = { kid: 'ec-1', kty: 'EC', crv: 'P-256', x: 'x', y: 'y', alg: 'ES256', use: 'sig' };
+    const noKid = { ...issuer.jwk, kid: undefined };
+    const keys = await fetchKeySet(CERTS, async () => jsonResponse({ keys: [ec, issuer.jwk, null, 'x', noKid] }));
+    expect(keys).toEqual([issuer.jwk]);
+    await expect(fetchKeySet(CERTS, async () => jsonResponse({ keys: [ec] }))).rejects.toThrow('JWKS_RESPONSE_REFUSED');
+    await expect(fetchKeySet(CERTS, async () => jsonResponse({ keys: [] }))).rejects.toThrow('JWKS_RESPONSE_REFUSED');
+  });
+
   test('gives up at the deadline and aborts the request, even if the server never answers', async () => {
     let signal: AbortSignal | undefined;
     const hang: Fetch = (_url, init) => {

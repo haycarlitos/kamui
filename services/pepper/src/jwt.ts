@@ -84,12 +84,21 @@ export async function fetchKeySet(url: string, send: Fetch = fetch, { timeoutMs 
   }
 }
 
+/**
+ * The RSA keys of a key set. A key of another type, or one missing its `kid`, `n` or `e`, is
+ * skipped rather than refusing the set: an issuer that adds an EC key next to its RSA keys must
+ * not stop sign-in (`verifyJwt` only accepts RSA keys anyway). A body with no `keys` array, or
+ * with no usable RSA key at all, is refused, so the cache keeps serving the keys it has.
+ */
 function keySet(body: unknown): Jwk[] {
   const keys = (body as { keys?: unknown } | null)?.keys;
-  if (!Array.isArray(keys) || !keys.every((k) => k && typeof k.kid === 'string' && typeof k.n === 'string' && typeof k.e === 'string')) {
-    throw new Error('JWKS_RESPONSE_REFUSED');
-  }
-  return keys as Jwk[];
+  if (!Array.isArray(keys)) throw new Error('JWKS_RESPONSE_REFUSED');
+  const usable = keys.filter(
+    (k): k is Jwk =>
+      !!k && typeof k === 'object' && k.kty === 'RSA' && typeof k.kid === 'string' && !!k.kid && typeof k.n === 'string' && typeof k.e === 'string',
+  );
+  if (usable.length === 0) throw new Error('JWKS_RESPONSE_REFUSED');
+  return usable;
 }
 
 /** The issuer's keys from its known certs URL, with the rules of `fetchKeySet`. `send` is injectable for tests. */
