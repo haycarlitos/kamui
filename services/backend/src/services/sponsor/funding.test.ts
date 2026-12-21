@@ -3,6 +3,7 @@ import { SQL } from 'bun';
 import { createHash, randomUUID } from 'node:crypto';
 import { FUNDING_SCHEMA_SQL, MemoryFunding, capRetryAfterSeconds, PostgresFunding, assertNoLegacySponsorBudgetsEnv, disabledFundingPolicy, parseFundingPolicy, releaseRejectedRecoveryDebit, type FundingLimit, type FundingPolicy } from './funding';
 import { sponsorOutsideExecution, type SponsorContext } from '../recovery/sponsor';
+import { outsideExecutionCall } from '../../../../../sdk/src/outside';
 import { journaledTransaction, signedMaxFee, signedTransactionHash } from '../recovery/transaction';
 import { sponsorGuardianRecovery } from '../recovery/guardian-recovery';
 import { RpcError } from 'starknet';
@@ -17,6 +18,8 @@ const credentialHash = createHash('sha256').update(credential).digest('hex');
 const bound = (v: Partial<FundingLimit> = {}): FundingLimit => ({ periodSeconds: 3600, txPerPeriod: 10, perAccountPerPeriod: 10, maxFeePerTx: 100n, maxFeePerPeriod: 1000n, perAccountMaxFeePerPeriod: 1000n, ...v });
 const policy = (): FundingPolicy => ({ global: bound(), operations: { sponsor: bound(), deployment: bound(), recovery: bound() }, apps: { [appKey]: { ...bound(), credentialHash } }, allowExternalPaymaster: false });
 const sponsorDebit = (over: Record<string, unknown> = {}) => ({ kind: 'sponsor' as const, account: '0x1', appKey, credential, maxFee: 10n, ...over });
+/** A session-signed outside execution from account 0x1 under the given SNIP-9 nonce. */
+const sponsorBody = (nonce = '0x1') => ({ account: '0x1', calldata: outsideExecutionCall('0x1', [{ contractAddress: '0x456', entrypoint: 'transfer', calldata: ['0x789', '0x1', '0x0'] }], nonce, { executeBefore: 2_000_000_000 }, ['0x1', '0x2', '0x3', '0x4']).calldata as string[] });
 async function withDatabase(work: (sql: SQL, other: SQL) => Promise<void>, initiallyPaused = false) {
   const schema = `kamui_funding_${randomUUID().replaceAll('-', '')}`;
   const admin = new SQL(url!);
@@ -35,8 +38,8 @@ async function withDatabase(work: (sql: SQL, other: SQL) => Promise<void>, initi
   }
 }
 function sponsorContext(sql: SQL, p: FundingPolicy, execute: () => Promise<{ transaction_hash: string }>): SponsorContext {
-  return { funding: new PostgresFunding(sql, p), classHash: '0x99',
-    provider: { getClassHashAt: async () => '0x99' },
+  return { funding: new PostgresFunding(sql, p), classHash: '0x99', chainId: fixture.chainId,
+    provider: { getClassHashAt: async () => '0x99', callContract: async () => ['0x1'] },
     relayer: { estimateInvokeFee: async () => ({ overall_fee: 10n, resourceBounds: { l1_gas: { max_amount: 0n, max_price_per_unit: 1n }, l2_gas: { max_amount: 2n, max_price_per_unit: 5n }, l1_data_gas: { max_amount: 0n, max_price_per_unit: 1n } } }), execute },
   } as unknown as SponsorContext;
 }
@@ -332,10 +335,10 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       const ctx = sponsorContext(sql, policy(), async () => { sends++; return { transaction_hash: '0x5' }; });
       ctx.provider.getClassHashAt = async () => { throw Error('AUTH_MUST_PRECEDE_RPC'); };
       for (const [key, token] of [[null, null], [appKey, null], [appKey, 'wrong'], ['other_public_app_123', credential]]) {
-        await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, key!, ctx, token)).rejects.toThrow('APP_AUTH_REQUIRED');
+        await expect(sponsorOutsideExecution(sponsorBody(), key!, ctx, token)).rejects.toThrow('APP_AUTH_REQUIRED');
       }
       ctx.provider.getClassHashAt = async () => '0x99';
-      await sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, ctx, credential);
+      await sponsorOutsideExecution(sponsorBody(), appKey, ctx, credential);
       expect(sends).toBe(1);
       const bytes = JSON.stringify(await sql`SELECT * FROM funding_debits`, (_, v) => typeof v === 'bigint' ? v.toString() : v);
       expect(bytes).not.toContain(credential); expect(bytes).not.toContain(credentialHash); expect(bytes).not.toContain(appKey);
@@ -346,8 +349,10 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       const p = policy(); p.global.txPerPeriod = 1;
       let sends = 0;
       const execute = async () => { sends++; throw Error('local socket lost after acceptance'); };
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, sponsorContext(sql, p, execute), credential)).rejects.toThrow('local socket lost');
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, sponsorContext(other, p, execute), credential)).rejects.toThrow('FUNDING_CAP');
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, sponsorContext(sql, p, execute), credential)).rejects.toThrow('local socket lost');
+      // The same signed request is its nonce's attempt, already paid; another nonce meets the spent cap.
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, sponsorContext(other, p, execute), credential)).rejects.toThrow('SPONSOR_NONCE_IN_FLIGHT');
+      await expect(sponsorOutsideExecution(sponsorBody('0x2'), appKey, sponsorContext(other, p, execute), credential)).rejects.toThrow('FUNDING_CAP');
       expect(sends).toBe(1);
     });
   });
@@ -357,12 +362,13 @@ describe.skipIf(!url)('PostgreSQL spending controls (explicit disposable databas
       let sends = 0;
       const ctx = sponsorContext(sql, p, async () => { throw Error('LOCAL_FALLBACK_FORBIDDEN'); });
       ctx.paymaster = { prepare: () => ({} as any), execute: async () => { sends++; throw Error('PAYMASTER_SUBMISSION_UNCERTAIN'); } };
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, ctx, credential)).rejects.toThrow('EXTERNAL_SPENDING_CONTROLS_REQUIRED');
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, ctx, credential)).rejects.toThrow('EXTERNAL_SPENDING_CONTROLS_REQUIRED');
       expect(sends).toBe(0);
       p.allowExternalPaymaster = true;
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, ctx, credential)).rejects.toThrow('PAYMASTER_SUBMISSION_UNCERTAIN');
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, ctx, credential)).rejects.toThrow('PAYMASTER_SUBMISSION_UNCERTAIN');
       ctx.funding = new PostgresFunding(other, p);
-      await expect(sponsorOutsideExecution({ account: '0x1', calldata: ['0x1'] }, appKey, ctx, credential)).rejects.toThrow('FUNDING_CAP');
+      await expect(sponsorOutsideExecution(sponsorBody('0x1'), appKey, ctx, credential)).rejects.toThrow('SPONSOR_NONCE_IN_FLIGHT');
+      await expect(sponsorOutsideExecution(sponsorBody('0x2'), appKey, ctx, credential)).rejects.toThrow('FUNDING_CAP');
       expect(sends).toBe(1);
       expect((await sql`SELECT external FROM funding_debits`)[0].external).toBe(true);
     });
