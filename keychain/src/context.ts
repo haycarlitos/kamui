@@ -33,6 +33,7 @@ type Config = {
 
 // The language, before anything is drawn: the app's, then the browser's (i18n/index.ts).
 applyLocale(requestedLanguage(), navigator.languages ?? []);
+for (const span of document.querySelectorAll('footer.on-starknet span')) span.textContent = t.footerOnStarknet;
 
 export const view = document.getElementById('view')!;
 export const statusLine = document.getElementById('status')!;

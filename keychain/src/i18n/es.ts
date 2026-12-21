@@ -974,4 +974,5 @@ export const es: Strings = {
   yesGiveUp: 'Sí, abandonarla',
   recoveryCompletedKept:
     'La recuperación está completa: la clave creada aquí ahora es propietaria de la cuenta, así que se conserva. Abre la cuenta para iniciar sesión con ella.',
+  footerOnStarknet: 'Tu cuenta en Starknet',
 };

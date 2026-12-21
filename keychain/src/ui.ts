@@ -249,6 +249,7 @@ export function code(text: string): HTMLElement {
 /** An address or key as the pages show it: short, with the full value as its title. */
 export function addressCode(felt: string): HTMLElement {
   const node = code(short(felt));
+  node.classList.add('short');
   node.title = felt;
   return node;
 }

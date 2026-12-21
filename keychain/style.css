@@ -118,9 +118,13 @@ code {
   padding: 1px 6px;
   border-radius: 6px;
 }
+/* A shortened value (addressCode) stays on one line; only full values break anywhere. */
+code.short { white-space: nowrap; word-break: normal; }
+/* A machine value inside a sentence (bidi.ts) breaks rather than widening the page. */
+bdi { overflow-wrap: anywhere; }
 pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); white-space: pre-wrap; word-break: break-all; margin: 8px 0; color: var(--k-mute); }
 
-.origin { font: var(--k-weight-display) 20px/1.35 var(--k-font-display-all); letter-spacing: var(--k-tracking-display); word-break: break-all; }
+.origin { font: var(--k-weight-display) 20px/1.35 var(--k-font-display-all); letter-spacing: var(--k-tracking-display); overflow-wrap: anywhere; }
 .note { color: var(--k-mute); font-size: 14px; }
 .warn, .error, .reviewed, .done, .confirm { padding: 12px 14px; border-radius: var(--k-radius-m); margin: 12px 0; border: 1px solid; }
 .warn { background: var(--k-warn-bg); border-color: var(--k-warn-line); }
@@ -131,6 +135,7 @@ pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); 
 .reviewed::before { content: '✓  '; color: var(--k-ok); font-weight: 700; }
 .contract { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
 .contract-name { margin: 0 0 4px; font-weight: 600; }
+#status:empty { background: transparent; }
 #status {
   color: var(--k-mute);
   min-height: 1.5em;

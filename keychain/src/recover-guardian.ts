@@ -24,7 +24,7 @@ import {
 import { hash, num, type TypedData } from 'starknet';
 import { config, provider, signInServices } from './context';
 import { storedStarkOwner } from './owner';
-import { ask, button, code, el, errorNode, guardLeaving, noteDone, ownerKindWords, sameFelt, short, show, status } from './ui';
+import { ask, button, clearErrors, code, el, errorNode, guardLeaving, noteDone, ownerKindWords, sameFelt, short, show, status } from './ui';
 import { askToKeepStorage, clearPendingGuardianRecovery, loadPendingGuardianRecovery, observePendingGuardianRecovery, saveLogin, savePendingGuardianRecovery } from './vault';
 import { matchesRecovery, recoveryStatus, type PendingGuardianRecoveryRecord, type RecoveryStatus } from './guardian-recovery-state';
 import { count, formatNumber, relative } from './time';
@@ -112,6 +112,7 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
     button(t.findGuardians, async (): Promise<false | void> => {
       const account = input.value.trim();
       if (!HEX.test(account) || BigInt(account) === 0n) throw new Error(t.notAnAddress);
+      clearErrors();
       status(t.readingTheAccount);
       let classHash: string;
       try { classHash = await provider.getClassHashAt(account); } catch { throw new Error(t.noAccountAtAddress); }

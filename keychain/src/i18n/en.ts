@@ -941,4 +941,5 @@ export const en: Strings = {
   yesGiveUp: 'Yes, give it up',
   recoveryCompletedKept:
     'The recovery is complete: the key made here is now an owner of the account, so it is kept. Open the account to sign in with it.',
+  footerOnStarknet: 'Your account on Starknet',
 };

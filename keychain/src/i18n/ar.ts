@@ -922,4 +922,5 @@ export const ar: Strings = {
   yesGiveUp: 'نعم، تخلَّ عنها',
   recoveryCompletedKept:
     'الاستعادة مكتملة: المفتاح الذي أُنشئ هنا الآن مالك للحساب، لذا يُحتفظ به. افتح الحساب لتسجّل الدخول به.',
+  footerOnStarknet: 'حسابك على Starknet',
 };

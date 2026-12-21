@@ -26,7 +26,11 @@ export type Explained = {
 };
 
 /** The one short form of a felt or address: the first 10 and last 6 characters. */
-export const short = (felt: string) => (felt.length > 20 ? `${felt.slice(0, 10)}…${felt.slice(-6)}` : felt);
+/** A felt for reading: leading zeros dropped, so one value has one short form wherever it came from. */
+export const short = (felt: string) => {
+  const plain = /^0x0+[0-9a-fA-F]/.test(felt) ? `0x${felt.slice(2).replace(/^0+/, '')}` : felt;
+  return plain.length > 20 ? `${plain.slice(0, 10)}…${plain.slice(-6)}` : plain;
+};
 
 const TRY_LATER = () => t.tryLater;
 const SERVICE_SILENT = () => t.serviceSilent;
@@ -340,7 +344,7 @@ const registrySentence = (message: string) => sentence(t.registryUnreachable, me
 
 function explainService(error: KamuiServiceError): Explained {
   const { service, message, status, detail } = error;
-  const code = error.code === 'HTTP_ERROR' ? String(status) : error.code;
+  const code = error.code === 'HTTP_ERROR' || (status >= 500 && !/^[A-Z][A-Z0-9_]*$/.test(error.code)) ? String(status) : error.code;
   switch (service) {
     case 'sponsor': return sponsorSentence(code === 'REVERTED' && detail ? `REVERTED: ${detail}` : code, message);
     case 'recovery': return recoverSentence(code, message);

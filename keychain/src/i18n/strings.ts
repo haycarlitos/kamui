@@ -734,4 +734,6 @@ export type Strings = {
   giveUpQuestion: string;
   yesGiveUp: string;
   recoveryCompletedKept: string;
+  /** The footer under every page. */
+  footerOnStarknet: string;
 };
