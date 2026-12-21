@@ -8,10 +8,12 @@ Returns the pepper that goes into a Kamui account's identity, `poseidon(iss, aud
 
 `POST /v1/pepper` with an ID token and a proof of the device key behind the token's nonce. The service:
 
-1. verifies the token: RS256 against the issuer's JWKS, `iss`, `exp`, `iat`, maximum age, `aud` in the allow-list, nonce format;
-2. verifies the key proof: the nonce opens to `(public_key, blinding)` and the signature over `poseidon("kamui.pepper.v1", nonce)` is by that key;
-3. applies rate limits (per client address, per user);
-4. returns `{ "pepper": "0x…", "key_version": 1 }`, where `pepper = low 250 bits of HMAC-SHA-256(key, iss, sub)`.
+1. takes one token from the client address's bucket, before reading the body (at most 16 KiB, refused before it is buffered);
+2. verifies the token: RS256 against the issuer's JWKS, `iss`, `exp`, `iat`, maximum age, `aud` in the allow-list;
+3. takes one token from the user's `(iss, sub)` bucket;
+4. verifies the nonce format and the key proof: the nonce opens to `(public_key, blinding)` and the signature over `poseidon("kamui.pepper.v1", nonce)` is by that key;
+5. refuses a request whose `(iss, nonce)` it has already answered `NONCE_MAX_USES` times (409 `REPLAYED`);
+6. returns `{ "pepper": "0x…", "key_version": 1 }`, where `pepper = low 250 bits of HMAC-SHA-256(key, iss, sub)`.
 
 The pepper does not depend on `aud`, so override recovery gets the same value.
 
@@ -20,9 +22,10 @@ The pepper does not depend on `aud`, so override recovery gets the same value.
 | File | What it is |
 |---|---|
 | `src/derive.ts` | The derivation, as pure functions, and the `PepperDeriver` interface a KMS-backed deriver would implement. |
-| `src/jwt.ts` | Token parsing and verification, JWKS fetch and cache. Ported from social-account (MIT), see `THIRD_PARTY.md`. |
+| `src/jwt.ts` | Token parsing and verification, the strict JWKS fetch and its cache. Ported from social-account (MIT), see `THIRD_PARTY.md`. |
 | `src/keyproof.ts` | Nonce binding and the device-key signature check. |
 | `src/ratelimit.ts` | In-memory token buckets. |
+| `src/replay.ts` | In-memory nonce memory against replay of a captured request. |
 | `src/log.ts` | The closed log entry type. No field can hold a token, `sub`, pepper or key. |
 | `src/app.ts` | The HTTP handler, with every dependency injected. |
 | `src/mac.ts` | The `MacClient` interface a KMS key holder implements, and the deriver and key check built on it. |
@@ -94,15 +97,19 @@ The tests cover:
 - same pepper across two allowed `aud` values for the same user;
 - rejection of a bad signature, expired token, future or too-old token, unknown `aud`, wrong `iss`, unknown `kid`, `alg: none`, HS256, malformed input;
 - key proof: token alone, another device's proof, a signature by another key;
-- rate limits, CORS, the JWKS cache, configuration checks;
+- rate limits (and their order: client address before the body is read, user once the token verifies), CORS, configuration checks;
+- replay: a captured request is answered `NONCE_MAX_USES` times and then refused, a failed request does not burn its nonce, the memory cap, forgetting at the token's own cutoff;
+- the JWKS fetch: redirects, plain http, oversized or malformed responses and a stalled server are refused; cached keys serve past the TTL and are refused after the staleness bound;
+- an oversized body is refused by Content-Length unread, or as soon as a chunked read passes the limit;
 - logs contain no `sub`, token part, nonce, pepper, key, device key or client address;
 - identity: the returned pepper gives the same identity under upstream's `extractIdentity` and under the Cairo formula written out by hand, both of which reproduce the value pinned from the Cairo test `identity_reference`; and the override case rebuilds the original identity from a token under the recovery `aud`.
 
 ## Limits
 
 - **The Cloud KMS path (`src/gcp-kms.ts`) is tested in this repository against a fake Cloud KMS API only;** its runs against a real key are the hosted services themselves. The development mode (`PEPPER_KEY_SOURCE=env`) reads the key from an environment variable and is for development only.
-- Rate-limit state and the JWKS cache are per process. Several instances need shared limits or a limit at the edge.
-- If an issuer's JWKS endpoint is down after the cache has expired, the service keeps using the last keys it saw and retries on every request. There is no bound on how stale those keys may be and no backoff.
+- Rate-limit state, the nonce memory and the JWKS cache are per process. Several instances need shared limits (or a limit at the edge) and sticky routing or a shared nonce store; otherwise every limit is multiplied by the instance count and each instance answers a nonce `NONCE_MAX_USES` times.
+- Defaults: `RATE_IP_BURST=30` and `RATE_IP_PER_MINUTE=30` per client address, charged before the body is read; `RATE_SUBJECT_BURST=30` and `RATE_SUBJECT_PER_HOUR=30` per user, charged once the token has verified and before the key proof, so an hour of failed sign-in retries does not lock a user out; `NONCE_MAX_USES=2` (the keychain's lookup plus the backend's confirmation before a deployment; set 1 only where no backend confirms peppers against this service); `REPLAY_MAX_ENTRIES=100000`, past which new requests get 503 `REPLAY_MEMORY_FULL`. Request bodies over 16 KiB are refused before they are buffered.
+- If an issuer's JWKS endpoint is down after the cache has expired, the service keeps using the keys it last saw for up to 24 hours and retries on every request (no backoff). After 24 hours it answers 503 `JWKS_STALE` until the issuer is reachable again. The fetch itself is https only, refuses redirects, caps the response at 64 KiB and gives up after 5 s.
 - **One key version only, with no backup and no rotation.** The key is generated inside Cloud KMS and cannot leave it (DESIGN.md, "Rotation" and the decision of 2026-12-08). Losing the key version or its project ends account creation and new-device sign-in for every existing account at once; owners already on an account keep working. Whoever can call the key computes the pepper, and so the address, of any user whose `(iss, sub)` they know. The recovery file a user exports (`sdk/src/pepper.ts`) is the only copy of a pepper outside Cloud KMS.
 - No metrics, no tracing, no TLS (run it behind something that provides TLS and does not log bodies).
 - `TRUST_PROXY=true` trusts the last `X-Forwarded-For` hop. Only correct behind exactly one proxy you control that appends the address it saw. `TRUST_PROXY=<N>` takes the Nth entry from the right instead: use `2` behind a Google external Application Load Balancer, whose front end appends `<client>,<load balancer ip>`. With `true` there, every client would share the load balancer's rate-limit bucket.
