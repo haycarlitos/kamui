@@ -18,6 +18,7 @@ Send the user to `GET {keychainUrl}/connect#kamui=<payload>`:
   "id": "0x5c1e…",
   "redirectUri": "https://mygame.example/",
   "appName": "My game",
+  "lang": "es-MX",
   "preset": "my-game",
   "session": {
     "publicKey": "0x0123…",
@@ -39,6 +40,7 @@ Send the user to `GET {keychainUrl}/connect#kamui=<payload>`:
 |---|---|
 | `redirectUri` | `https:`, or `http:` with host `localhost`. No fragment. Its origin must equal the origin of the page that navigated to the keychain (`document.referrer`). |
 | `appName` | Optional, at most 60 characters. Shown as text next to the origin. |
+| `lang` | Optional. The app's language, a BCP 47 tag of at most 35 characters matching `[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*` (`es`, `es-MX`, `pt-BR`). The keychain shows its screens in that language when it has it (exact tag, then the base language), and otherwise follows the browser's languages, then English. A value that is not well formed is ignored, never refused. A right-to-left language (`ar`, `he`, `fa`, `ur`) lays the screens out right to left. `GET {keychainUrl}/config.json` lists the languages the keychain has in `locales`. The same field is accepted on [execute](#execute) and [sign](#sign-a-message) requests. |
 | `preset` | Optional. The id of a [reviewed preset](/guide/presets), `[a-z0-9][a-z0-9-]{0,39}`. When the keychain has it for the request's origin and the account's network, the preset's scope and limits replace `session.calls` and `session.limits`. A preset the keychain does not have, or that does not list the origin, refuses the request. |
 | `override` | Optional, only with `preset`. `true` asks for `session.calls` and `session.limits` as sent even where the preset has a scope; the user sees the request as unverified. |
 | `session.publicKey` | The Stark public key (x coordinate) of the session key. You keep the private key. |
@@ -73,12 +75,13 @@ Send the user to `GET {keychainUrl}/execute#kamui=<payload>`:
   "id": "0x9a0b…",
   "redirectUri": "https://mygame.example/",
   "appName": "My game",
+  "lang": "es-MX",
   "calls": [{ "to": "0x0471…", "entrypoint": "approve", "calldata": ["0x2f8c…", "0x14d1120d7b160000", "0x0"] }],
   "send": "app"
 }
 ```
 
-At most 10 calls and 100 calldata felts per call. No call may target the user's account. `send` is optional, and `"app"` is its only value.
+At most 10 calls and 100 calldata felts per call. No call may target the user's account. `send` is optional, and `"app"` is its only value. `appName` and `lang` follow the rules of the [connect request](#connect).
 
 Without `send`, the keychain sends the transaction through the backend's `/sponsor` and the answer is `{ v, id, ok: true, transactionHash }`: the transaction has been accepted by the network when the user comes back.
 
@@ -97,6 +100,7 @@ Send the user to `GET {keychainUrl}/sign#kamui=<payload>`:
   "id": "0x77d2…",
   "redirectUri": "https://mygame.example/",
   "appName": "My game",
+  "lang": "es-MX",
   "typedData": {
     "types": {
       "StarknetDomain": [

@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 // KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
+import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked, keychainLocales } from './server-config';
 import { mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
 
@@ -105,6 +105,8 @@ const config = {
   // to the current class (src/migration.ts); none is created.
   legacyClasses: chain.legacyClasses,
   sweepTokens: chain.sweepTokens,
+  // The languages the page speaks, so an app can tell whether its `lang` will be honoured.
+  locales: keychainLocales(),
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',
   apiUrl: '/api',
   redirectUri,

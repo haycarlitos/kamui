@@ -6,10 +6,13 @@ import { sameFelt } from '../utils.js';
 import {
   KEYCHAIN_PROTOCOL_VERSION, MAX_EXECUTE_CALLDATA, MAX_EXECUTE_CALLS, MAX_SIGN_MESSAGE_BYTES, MAX_SIGN_MESSAGE_FIELDS,
   type ConnectRequest, type ExecuteRequest, type SignMessageRequest, type WireCall, type WireSession,
-  fromFragment, isHex, isLoopbackHost,
+  fromFragment, isHex, isLanguageTag, isLoopbackHost,
 } from './wire.js';
 
 const isPositiveInt = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;
+
+/** The request's language, when it names a well-formed one; anything else is dropped, not refused. */
+const langOf = (data: any): { lang?: string } => (isLanguageTag(data.lang) ? { lang: data.lang } : {});
 
 /**
  * What every request must get right before the keychain looks at what it asks for: the version,
@@ -101,6 +104,7 @@ export function parseConnectRequest(fragment: string, referrer: string): Connect
     id: data.id,
     redirectUri: redirect.toString(),
     appName: data.appName,
+    ...langOf(data),
     ...(data.preset !== undefined ? { preset: data.preset } : {}),
     ...(data.override !== undefined ? { override: data.override } : {}),
     session: {
@@ -159,7 +163,7 @@ export function parseExecuteRequest(fragment: string, referrer: string): Execute
     calls.push({ to: call.to, entrypoint: call.entrypoint, calldata: [...call.calldata] });
   }
   if (data.send !== undefined && data.send !== 'app') throw new Error('keychain: bad send');
-  return { v: 1, kind: 'execute', id: data.id, redirectUri: redirect.toString(), appName: data.appName, calls, ...(data.send === 'app' ? { send: 'app' as const } : {}) };
+  return { v: 1, kind: 'execute', id: data.id, redirectUri: redirect.toString(), appName: data.appName, ...langOf(data), calls, ...(data.send === 'app' ? { send: 'app' as const } : {}) };
 }
 
 /**
@@ -241,7 +245,7 @@ export function parseSignMessageRequest(fragment: string, referrer: string): Sig
   } catch (error) {
     throw new Error(`keychain: the message cannot be signed as written (${(error as Error).message})`);
   }
-  return { v: 1, kind: 'signMessage', id: data.id, redirectUri: redirect.toString(), appName: data.appName, typedData };
+  return { v: 1, kind: 'signMessage', id: data.id, redirectUri: redirect.toString(), appName: data.appName, ...langOf(data), typedData };
 }
 
 /** The SNIP-12 domain name of SNIP-9 outside execution: a signature over it runs calls. */

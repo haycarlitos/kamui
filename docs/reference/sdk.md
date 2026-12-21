@@ -6,7 +6,7 @@ The functions an app uses, from `@starknetfoundation/kamui-sdk` ([`sdk/src/keych
 
 ### `beginConnect(options, store): string`
 
-Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for). With `preset` (see [Presets](/guide/presets)), `calls` may be left out; the SDK throws when a request has neither, and when `override` is set without `preset`.
+Creates a session key pair, stores the pending request in `store` (`kamui.pending`), and returns the keychain URL to navigate to. Options: see [Sessions](/guide/sessions#what-you-ask-for); `lang` is the app's language as a BCP 47 tag (`es`, `es-MX`), which the keychain shows its screens in when it has it ([protocol](/reference/protocol#connect)). With `preset` (see [Presets](/guide/presets)), `calls` may be left out; the SDK throws when a request has neither, and when `override` is set without `preset`.
 
 ### `finishConnect(fragment, store): Connection | null`
 
@@ -139,7 +139,7 @@ A starknet.js `Account` that signs as the session and pays its own fees (needs `
 
 ## One-off approvals
 
-### `beginExecute({ keychainUrl, redirectUri, appName?, calls, send? }, store): string`
+### `beginExecute({ keychainUrl, redirectUri, appName?, lang?, calls, send? }, store): string`
 
 Stores the pending request (`kamui.pending.execute`) and returns the keychain URL that asks the user to approve `calls` with the account's full authority. With `send: 'app'`, the keychain hands the signed transaction back instead of sending it.
 
@@ -153,7 +153,7 @@ Reads the answer. Throws if the user denied or the keychain reported an error. `
 
 Signs SNIP-12 typed data with the session key, as the connected account: `[session_pubkey, r, s, valid_until]`. No prompt and no transaction. The account's `is_valid_session_message` accepts it while the session exists and has not expired.
 
-### `beginSignMessage({ keychainUrl, redirectUri, appName?, typedData }, store): string`
+### `beginSignMessage({ keychainUrl, redirectUri, appName?, lang?, typedData }, store): string`
 
 Stores the pending request (`kamui.pending.sign`) and returns the keychain URL that asks the user to sign `typedData` with their account's owner key. Needs no session. The typed data must be SNIP-12 revision 1 and its domain must name the account's network.
 
@@ -177,9 +177,9 @@ The SNIP-12 message hash the account signs. It commits to the account address.
 
 The helpers above, behind the interface wallet libraries expect. Walkthrough: [Starknet Start](/examples/starknet-start).
 
-### `new KamuiWallet({ keychainUrl, provider, session, sponsor?, window?, store?, page?, mode?, popup? })`
+### `new KamuiWallet({ keychainUrl, provider, session, sponsor?, window?, store?, page?, mode?, popup?, lang? })`
 
-A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, `on`, `off`) for one session.
+A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, `on`, `off`) for one session. `lang` is the app's language as a BCP 47 tag: the wallet sends it with every keychain request (connect, renew, `approveInKeychain`), unless `session` names its own `lang`.
 
 | Member | |
 |---|---|
@@ -245,11 +245,11 @@ Opens the keychain's `/connect` page in a popup and resolves with the connection
 
 `beginExtend` in a popup: renews `connection`'s session under its key, and resolves with the renewed connection, also stored.
 
-### `executeWithPopup({ keychainUrl, redirectUri, appName?, calls, send? }, store, popup?): Promise<{ transactionHash } | { account, call }>`
+### `executeWithPopup({ keychainUrl, redirectUri, appName?, lang?, calls, send? }, store, popup?): Promise<{ transactionHash } | { account, call }>`
 
 The same for one approved transaction, resolving as `finishExecute` returns. Without `send` it is always `{ transactionHash }`.
 
-### `signMessageWithPopup({ keychainUrl, redirectUri, appName?, typedData }, store, popup?): Promise<{ account, chainId, signature }>`
+### `signMessageWithPopup({ keychainUrl, redirectUri, appName?, lang?, typedData }, store, popup?): Promise<{ account, chainId, signature }>`
 
 The same for one owner-signed message. Verify the signature as after `finishSignMessage`.
 

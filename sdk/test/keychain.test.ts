@@ -38,6 +38,8 @@ import {
   sessionProblems,
   sponsor,
   toFragment,
+  isLanguageTag,
+  MAX_LANGUAGE_TAG_LENGTH,
   type ConnectOptions,
   type ConnectRequest,
   type KeyValueStore,
@@ -167,6 +169,44 @@ describe('what the keychain refuses to read', () => {
     bad((r) => (r.session.limits = [{ token: TOKEN }]), /spending limit/);
     bad((r) => (r.appName = 'x'.repeat(61)), /app name/);
     expect(() => parseConnectRequest('#kamui=%%%', `${APP}/`)).toThrow(/cannot be read/);
+  });
+
+  test('a language is a preference: a well-formed tag is passed on, anything else is dropped, never refused', () => {
+    const lang = (value: unknown) => parseConnectRequest(withRequest((r) => (r.lang = value)), `${APP}/`)!;
+    expect(lang('es').lang).toBe('es');
+    expect(lang('es-MX').lang).toBe('es-MX');
+    expect(lang('zh-Hant-TW').lang).toBe('zh-Hant-TW');
+    for (const value of ['', 'e', 'español', 'es_MX', 'es-', '-es', 'es-M', 'es-abcdefghi', `es${'-abcd'.repeat(7)}`, 42, null, { tag: 'es' }]) {
+      expect(lang(value)).not.toHaveProperty('lang');
+    }
+    expect(isLanguageTag(`ab${'-abcdefgh'.repeat(3)}-abcde`)).toBe(true);
+    expect(isLanguageTag(`ab${'-abcdefgh'.repeat(3)}-abcdef`)).toBe(false);
+    expect(MAX_LANGUAGE_TAG_LENGTH).toBe(35);
+  });
+
+  test('every request carries the app language it was given, and none when it was given none', () => {
+    const store = memoryStore();
+    expect(requestFrom(store, { lang: 'es-MX' }).request.lang).toBe('es-MX');
+    expect(requestFrom(store).request).not.toHaveProperty('lang');
+    const transfer = { contractAddress: TOKEN, entrypoint: 'transfer', calldata: [GAME, '0x64', '0x0'] };
+    const execute = new URL(beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, lang: 'vi', calls: [transfer] }, store));
+    expect(parseExecuteRequest(execute.hash, `${APP}/`)!.lang).toBe('vi');
+    const typedData: TypedData = {
+      types: {
+        StarknetDomain: [
+          { name: 'name', type: 'shortstring' },
+          { name: 'version', type: 'shortstring' },
+          { name: 'chainId', type: 'shortstring' },
+          { name: 'revision', type: 'shortstring' },
+        ],
+        Hello: [{ name: 'text', type: 'shortstring' }],
+      },
+      primaryType: 'Hello',
+      domain: { name: 'Game', version: '1', chainId: 'SN_SEPOLIA', revision: '1' },
+      message: { text: 'hi' },
+    };
+    const sign = new URL(beginSignMessage({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, lang: 'th', typedData }, store));
+    expect(parseSignMessageRequest(sign.hash, `${APP}/`)!.lang).toBe('th');
   });
 
   test('unknown fields are dropped, not passed on', () => {

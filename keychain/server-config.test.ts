@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVER_ASSETS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainLocales, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVER_ASSETS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
 import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
@@ -365,4 +365,16 @@ test('chunked yields every byte once, in views of the given size, and closes on 
   expect(await read(chunked(new Uint8Array(10), 4))).toEqual([4, 4, 2]);
   expect(await read(chunked(new Uint8Array(8), 4))).toEqual([4, 4]);
   expect(await read(chunked(new Uint8Array(0), 4))).toEqual([]);
+});
+
+test('/config.json lists the languages the page has a complete table for, English first', async () => {
+  const { LOCALES, setLocale, currentLocale } = await import('./src/i18n');
+  const locales = keychainLocales();
+  expect(locales[0]).toBe('en');
+  expect(locales).toEqual([...LOCALES]);
+  for (const locale of locales) {
+    setLocale(locale);
+    expect(currentLocale()).toBe(locale);
+  }
+  setLocale('en');
 });

@@ -3,7 +3,8 @@
 import { RpcProvider } from 'starknet';
 import { loadPresetRegistry, type PresetRegistry } from '../../sdk/src';
 import { explain } from './explain';
-import { t } from './i18n';
+import { applyLocale, t } from './i18n';
+import { requestedLanguage } from './request';
 import { textNodes } from './bidi';
 
 type Config = {
@@ -25,8 +26,13 @@ type Config = {
   legacyClasses?: { classHash: string; jwkRegistry: string; proverExecutor: string }[];
   /** The tokens "Move to your new account" moves. Absent in an older server's answer: STRK alone. */
   sweepTokens?: string[];
+  /** The languages the page has a string table for (src/i18n). Absent in an older server's answer. */
+  locales?: string[];
   /** The reviewed session presets, by file name, as the server read them. Checked below. */
   presets?: Record<string, unknown> };
+
+// The language, before anything is drawn: the app's, then the browser's (i18n/index.ts).
+applyLocale(requestedLanguage(), navigator.languages ?? []);
 
 export const view = document.getElementById('view')!;
 export const statusLine = document.getElementById('status')!;

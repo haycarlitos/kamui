@@ -1,5 +1,9 @@
 import { legacyAccountClassHashes, sweepTokens, sameClass } from '@kamui/shared/account-classes';
+import { LOCALES } from './src/i18n';
 import { assertMainnetRegistryMatchesClass, mainnetClassExecutor, mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '@kamui/shared/class-registry';
+/** The languages the page has a string table for (src/i18n), as /config.json lists them for apps. */
+export const keychainLocales = (): string[] => [...LOCALES];
+
 /** Public OAuth origin is configured by the operator, never inferred from request headers. */
 export function keychainOrigin(settings: { port: number; publicOrigin?: string }): { origin: string; redirectUri: string } {
   if (!Number.isInteger(settings.port) || settings.port < 1 || settings.port > 65535) throw new Error('PORT must be an integer from 1 to 65535');

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Added:
+
+- `lang`, the app's language as a BCP 47 tag (`es`, `es-MX`), on the connect, execute and sign-message requests: `ConnectOptions.lang`, and `lang` on `beginExecute`, `beginSignMessage`, `executeWithPopup` and `signMessageWithPopup`. `KamuiWallet` takes a `lang` option and sends it with every keychain request it makes, unless the session request names its own. The keychain shows its screens in that language when it has it, and otherwise follows the browser. `isLanguageTag(value)` and `MAX_LANGUAGE_TAG_LENGTH` (35) say what is accepted; the keychain's parsers drop any other value instead of refusing the request.
+
 ## 0.3.0 (2026-12-21)
 
 Added:
