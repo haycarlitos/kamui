@@ -55,7 +55,7 @@ const SESSION = {
 location.assign(beginConnect(SESSION, localStorage));
 ```
 
-`beginConnect` creates the session key, stores it under `kamui.*` keys in the store you pass, and returns the keychain URL.
+`beginConnect` creates the session key, stores it under `kamui.*` keys in the store you pass, and returns the keychain URL. If your game is not in English, add `lang` (for example `lang: 'es'`) and the keychain shows its screens in that language when it has it ([Language](/guide/sessions#language)).
 
 ## 4. Read the answer
 

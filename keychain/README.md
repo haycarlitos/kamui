@@ -110,6 +110,57 @@ The same holds when the registry answers but refuses the record. A full registry
 | `/callback` | Where the issuer returns after a sign-in. |
 | `/` | Sign-in, with Google or Apple and optionally a recovery file. Then the account: device keys with removal, sessions with revocation, the recovery file, and "forget this device". |
 
+## Languages
+
+The keychain speaks English and Spanish. Every sentence a page shows comes from a string table in
+[`src/i18n/`](src/i18n/): `en.ts` and `es.ts`, both typed by `strings.ts`, so a table with a
+missing key, an extra key or the wrong parameters does not compile. The code never writes a
+sentence inline; it reads `t`, the active table (`src/i18n/index.ts`).
+
+**How the language is chosen.** Before the first page is drawn (`src/context.ts`), the keychain
+takes the app's `lang` from the request (BCP 47, at most 35 characters, ignored when not well
+formed; see [the protocol](../docs/reference/protocol.md#connect)), then the browser's
+`navigator.languages` in order. Each is matched by its exact tag, then by its base language
+(`es-MX` finds `es`); when none matches, English. The account page, with no request, follows the
+browser. The request's language survives the trip to the issuer with the pending request. The
+page sets `<html lang>` to the table it uses and `<html dir>` to the direction of the language
+the app asked for (`rtl` for Arabic, Hebrew, Persian and Urdu), so an app in a right-to-left
+language gets a right-to-left keychain even before there is a table for it. There is no language
+switcher: the app or the browser decides. `/config.json` lists the available tables in `locales`.
+
+**Adding a language.** Copy `src/i18n/es.ts` to `src/i18n/<tag>.ts`, translate every value and
+keep every parameter, then add the table to `TABLES` in `src/i18n/index.ts`. That is all: the
+typecheck finds anything missing, `/config.json` lists it, and `i18n.test.ts` checks it like the
+others. Follow [the vocabulary](../skills/build-on-kamui/references/vocabulary.md): translate the
+idea, not the word, say what happened and then what to do, no exclamation marks, no blame, and
+no em dash or en dash. A function value takes already formatted values; a counted one
+(`(count: number, n: string)`) gets the count for agreement and `n`, its digits in the page's
+language.
+
+**Bidi rules for values.** A machine value (an address, a felt, a hash, an amount with its token,
+an origin, a chain id, calldata) is always drawn left to right and isolated from the sentence
+around it, so a right-to-left sentence never reorders its characters:
+
+- In an element, use `code()`, `addressCode()`, `copyable()` or `transactionLink()` from
+  `src/ui.ts`; a `code` element is `dir="ltr"` with `unicode-bidi: isolate`.
+- Inside a sentence, pass it through `ltr()` from `src/bidi.ts` before it goes into the table's
+  function, and a name a site or a wallet chose through `isolate()` (its own direction).
+  `el()`, `status()`, `table()` and `setText()` draw those marks as `<bdi>` elements; the marks
+  never reach the text a reader or a test sees.
+- Numbers go through `formatNumber()` and token amounts through `formatAmount()` (`src/time.ts`),
+  which use the page's language for digits and separators and keep the SDK's rounding. Dates
+  use `Intl` with the page's language, in the browser's regional variant when it has one
+  (`es-MX` dates for a Mexican browser reading Spanish).
+- The stylesheet uses logical properties only (`padding-inline-start`, `inset-inline-start`,
+  `text-align: start`), so the layout mirrors with `dir="rtl"`. Fonts fall back to Noto Sans
+  (Arabic, Hebrew, Thai) and the system font after the theme's, and lines are tall enough for
+  Vietnamese stacked diacritics.
+
+Two kinds of English stay in the code on purpose: the protocol reasons a site receives (`denied by
+the user`, `refused by the keychain: ...`), which apps switch on, and a few English messages that
+`src/explain.ts` matches as codes (the prover's `Browser proving ...` errors), which it turns into
+a sentence from the table.
+
 ## Theme
 
 How the keychain looks is a theme folder: `theme/tokens.css` (custom properties, the only thing

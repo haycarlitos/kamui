@@ -9,6 +9,7 @@ type ConnectOptions = {
   keychainUrl: string;   // https://sepolia.kamui.page
   redirectUri: string;   // where the answer goes; its origin is what the user sees
   appName?: string;      // up to 60 characters, shown next to the origin
+  lang?: string;         // the app's language, BCP 47 ('es', 'es-MX'): the keychain's screens use it when they can
   validUntil: number;    // unix seconds
   maxCalls: number;      // sponsored transactions the session may send
   maxFeePerTx?: bigint;  // fee cap per self-paid transaction, in fri. 0 (default) = sponsored only
@@ -29,6 +30,10 @@ type SpendingLimit = {
 The keychain shows the user every contract and function, the expiry, the call and fee caps, and each spending limit with the token's name and exact amount. It also tells them the session can sign messages for app authentication while it lasts. With a [preset](/guide/presets), the contracts and functions are shown by the names the review gave them.
 
 Without `maxFeePerTx` the session is **sponsored only**: the request carries a fee cap of 0, the approval screen says every transaction is paid by Kamui, and the account refuses to pay a fee for the session's calls. Set `maxFeePerTx` only if your app needs [self-paid session transactions](#self-paid-session-transactions); the screen then names the cap the account may spend per transaction.
+
+## Language
+
+The keychain shows its screens in English or Spanish. Pass `lang`, your app's language as a BCP 47 tag (`es`, `es-MX`, `pt-BR`), and the keychain uses it when it has that language, matching the exact tag and then the base language; otherwise it follows the browser's languages, then English. A tag that is not well formed is ignored, never refused. `beginExecute`, `beginSignMessage` and their popup variants take the same `lang`, and `KamuiWallet` takes it once as an option for every request it makes. `GET {keychainUrl}/config.json` lists what the keychain speaks in `locales`. For an app in a right-to-left language (Arabic, Hebrew, Persian, Urdu) the keychain lays its screens out right to left, with addresses and amounts kept left to right.
 
 ## Rules the keychain enforces
 
