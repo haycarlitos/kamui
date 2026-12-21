@@ -32,13 +32,16 @@ import { decodeOutsideExecution, parseOutsideExecution, type SponsoredPaymaster 
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
 import { maxFee, requireSignedFeeBounds, type FeeMargins } from './fees';
 import type { SessionCeilings } from './management/sessions';
+import { readServedClass } from './account-class';
 import { type RecoverContext } from './recover';
 import { beforeRelayerSend, nextRelayerNonce, RelayerSendAbsent, relayerSendOutcome, sendRelayerCall, withRelayerLock, type PoolProbe } from './transaction';
 import type { FundingController, FundingDebit } from '../sponsor/funding';
 
 export type SponsorRequest = { account: string; calldata: string[] };
 export type SponsorResult = { transaction_hash: string };
-export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'classHash'> & {
+export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'classHash' | 'knownClassHashes'> & Partial<Pick<RecoverContext, 'audiences'>> & {
+  /** The tokens `/wallet/sponsor` pays to move to a new account (recovery/sweep.ts). */
+  sweepTokens?: readonly string[];
   funding: FundingController;
   /** The chain the relayer sends on: part of every debit id, and of a preset check's typed data. */
   chainId: string;
@@ -173,14 +176,7 @@ function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: S
 type Approval = ReturnType<typeof authorizeSponsorship>;
 
 async function checkAccountClass(account: string, ctx: SponsorContext): Promise<void> {
-  let classHash: string;
-  try {
-    classHash = await ctx.provider.getClassHashAt(account);
-  } catch (e) {
-    if (e instanceof RpcError && e.isType('CONTRACT_NOT_FOUND')) throw new HttpError(400, 'ACCOUNT_NOT_DEPLOYED');
-    throw e;
-  }
-  if (BigInt(classHash) !== BigInt(ctx.classHash)) throw new HttpError(400, 'WRONG_CLASS');
+  await readServedClass(ctx.provider, account, ctx);
 }
 
 /**

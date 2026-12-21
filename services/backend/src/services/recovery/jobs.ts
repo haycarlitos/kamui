@@ -6,7 +6,9 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { RpcProvider } from 'starknet';
 import { HttpError } from '../../http';
+import { log } from '../../log';
 import { metrics } from '../../metrics';
+import { sameBinding } from '../../storage/binding';
 import { configureSqlite } from '../../storage/sqlite';
 import { RecoveryJobRunner, type RecoveryPersistence, type RecoveryRow as Row, type Awaitable, type RecoveryWork, type RecoveryFailure, type DropCheckProvider } from './job-runner';
 import type { RecoverResult } from './recover';
@@ -24,7 +26,16 @@ export type TransactionIntent = RecoverResult & {
   verdict?: 'invalid_proof';
 };
 export type RecoveryJournal = { beforeSend(intent: TransactionIntent): Awaitable<void> };
-export type RecoveryJobOptions = { binding?: string; maxActive?: number; maxRetained?: number; retentionMs?: number; now?: () => number };
+export type RecoveryJobOptions = {
+  /** `chainId:classHash` of the current class. A store bound to anything else refuses to open... */
+  binding?: string;
+  /**
+   * ...unless it is bound to one of these (`chainId:legacyClass`): then it opens and keeps that
+   * binding, so an image from before the class change still opens it after a rollback.
+   */
+  legacyBindings?: readonly string[];
+  maxActive?: number; maxRetained?: number; retentionMs?: number; now?: () => number;
+};
 export interface RecoveryJobsService {
   readonly durable: boolean;
   hasSubmission(id: string, request: JobRequest): Awaitable<boolean>;
@@ -59,7 +70,12 @@ export class RecoveryJobs {
     this.db.exec('CREATE TABLE IF NOT EXISTS recovery_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     if (options.binding) {
       const binding = this.db.query("SELECT value FROM recovery_meta WHERE key = 'binding'").get() as { value: string } | null;
-      if (binding && binding.value !== options.binding) { this.db.close(); throw new Error('RECOVERY_DB_NETWORK_MISMATCH'); }
+      if (binding && !sameBinding(binding.value, options.binding)) {
+        // A store from before a class change opens as it is. Its binding is not rewritten: the
+        // image it was written by must still open it if the deployment is rolled back.
+        if (!options.legacyBindings?.some((legacy) => sameBinding(legacy, binding.value))) { this.db.close(); throw new Error('RECOVERY_DB_NETWORK_MISMATCH'); }
+        log('info', 'recovery_db_legacy_binding', { binding: binding.value, current: options.binding });
+      }
       this.db.query("INSERT OR IGNORE INTO recovery_meta (key, value) VALUES ('binding', ?)").run(options.binding);
     }
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS recovery_active_account ON recovery_jobs(account) WHERE finished_at IS NULL');

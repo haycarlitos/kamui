@@ -15,6 +15,7 @@ import {
   discoverPasskey,
   exportPepper,
   fetchPepper,
+  deployedAccounts,
   findPasskeyOwner,
   newKeyPair,
   parseAuthenticatorData,
@@ -23,15 +24,17 @@ import {
   webAuthnAvailable,
   pepperFromFile,
   toBase64Url,
+  type KeyPair,
   type LoginAttempt,
   type LoginProvider,
   type Pepper,
   type PepperFile,
 } from '../../sdk/src';
-import { askToKeepStorage, loadKnownSignIns, loadLogin, loadPendingAccount, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingAccount, savePendingDevice, saveKnownSignIns, savePendingPepperFile, takePendingPepperFile, type AccountRecord } from './vault';
+import { askToKeepStorage, consumePending, loadKnownSignIns, loadLogin, loadPendingAccount, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingAccount, savePendingDevice, saveKnownSignIns, savePendingPepperFile, savePrevious, takePendingPepperFile, type AccountRecord } from './vault';
 import { accountLeftBehind, lastSignIn, signInSubject, withSignIn, type KnownSignIn } from './returning';
 import { EVICTION_REFUSED, OWNERS_UNCHECKED, OWNERS_UNREADABLE, evictionQuestion, ownerEvictedBySignIn } from './eviction';
 import { declined } from './explain';
+import { isKnownClass, provesHere, servedClass, servedClasses } from './account-classes';
 import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { config, provider, signInServices, view } from './context';
@@ -64,8 +67,19 @@ const ISSUERS: Record<LoginProvider, { name: string; iss: string }> = {
 
 const clientIdOf = (provider: LoginProvider) => (provider === 'google' ? config.googleClientId : config.appleClientId ?? '');
 
-/** What the tab keeps while the user is at the issuer. The recovery file itself is in the vault. */
-type StoredAttempt = { attempt: LoginAttempt; fromFile: boolean };
+/**
+ * What the tab keeps while the user is at the issuer. The recovery file itself is in the vault.
+ * `forClass` pins the account class, and `movingFrom` names the account this sign-in replaces,
+ * when the sign-in creates the new account of a move (src/migration.ts).
+ */
+type StoredAttempt = { attempt: LoginAttempt; fromFile: boolean; forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true };
+
+/**
+ * Where a sign-in is going: a class other than the current one, a move from an existing account,
+ * or (`asPrevious`) the account the signed-in one replaces, kept as the previous login so its
+ * funds can be moved from here (src/migration.ts).
+ */
+export type LoginTarget = { forClass?: string; movingFrom?: { account: string; classHash: string }; asPrevious?: true };
 
 /**
  * Reads a recovery file the user chose and checks what can be checked before the sign-in: that
@@ -81,17 +95,27 @@ async function readRecoveryFile(chosen: File): Promise<PepperFile> {
     throw new Error(`This is not a Kamui recovery file (${(error as Error).message.replace(/^pepper file: /, '')}).`);
   }
   if (!sameFelt(file.chainId, await provider.getChainId())) throw new Error('This recovery file is for another network and cannot be used here.');
-  if (!sameFelt(file.classHash, config.classHash)) throw new Error('This recovery file is for another version of the Kamui account and cannot be used here.');
+  const served = servedClass(file.classHash);
+  if (!served) throw new Error('This recovery file is for another version of the Kamui account and cannot be used here.');
+  if (!provesHere(served)) throw new Error(`This recovery file is for an older version of the Kamui account, and ${signInServices()} sign-in to it is not available on this network. Sign in with a passkey added to that account, or recover with a guardian.`);
   return file;
 }
 
-async function startLogin(via: LoginProvider, file: PepperFile | null, resume: Resume) {
+async function startLogin(via: LoginProvider, file: PepperFile | null, resume: Resume, target: LoginTarget = {}) {
   // This page may be stale: the user may have signed in from another tab since it was drawn.
-  // A second sign-in would add a second key for the same device, so look again first.
+  // A second sign-in would add a second key for the same device, so look again first. A move
+  // starts from a signed-in device on purpose: its login is the one being replaced.
   const existing = await loadLogin();
-  if (existing && (await signingFor(existing.owner, existing.account).isOwner())) {
+  if (existing && !target.movingFrom && !target.asPrevious && (await signingFor(existing.owner, existing.account).isOwner())) {
     return resume();
   }
+  if (target.movingFrom && (!existing || !sameFelt(existing.account.account, target.movingFrom.account))) {
+    throw new Error('The account to move from is no longer signed in on this device. Reload the page.');
+  }
+  // Signing in to the previous account is pinned to its class, and only makes sense from the
+  // new account of a move.
+  if (target.asPrevious && !existing?.account.movingFrom) throw new Error('This account does not replace another one. Reload the page.');
+  const forClass = target.asPrevious ? existing!.account.movingFrom!.classHash : target.forClass;
   assertProvingAvailable();
   if (file) {
     const issuer = ISSUERS[via];
@@ -101,20 +125,46 @@ async function startLogin(via: LoginProvider, file: PepperFile | null, resume: R
     }
     if (file.aud !== clientIdOf(via)) throw new Error('This recovery file was made for another application and cannot be used here.');
   }
-  // A key left by a sign-in that did not finish is used again rather than replaced: if its
-  // submission landed after the page was left, the account already lists it and no proof is
-  // needed; if it did not, nothing is lost. A fresh key each time would leave the old one an
-  // owner nobody holds.
-  const device = (await loadPendingDevice()) ?? newKeyPair();
+  const device = await deviceKeyFor(existing, target);
   await savePendingDevice(device);
   await savePendingAccount(null);
   // The file waits in the vault, sealed like the keys, and is taken out again by `finishLogin`.
   // Without a file, this also removes one left by a sign-in that was never finished.
   await savePendingPepperFile(file);
   const attempt = beginLogin(via, device.publicKey);
-  sessionStorage.setItem(ATTEMPT, JSON.stringify({ attempt, fromFile: file !== null } satisfies StoredAttempt));
+  sessionStorage.setItem(ATTEMPT, JSON.stringify({ attempt, fromFile: file !== null, ...target, ...(forClass ? { forClass } : {}) } satisfies StoredAttempt));
   noteLeavingForIssuer();
   location.assign(authUrl(attempt, clientIdOf(via), config.redirectUri));
+}
+
+/**
+ * The device key a sign-in registers. A key left by a sign-in that did not finish is used again
+ * rather than replaced: if its submission landed after the page was left, the account already
+ * lists it and no proof is needed; if it did not, nothing is lost. A fresh key each time would
+ * leave the old one an owner nobody holds.
+ * A move keeps this browser's one device key: the key that owns the account being left becomes
+ * the first owner of the new one, so nothing new has to be kept. A device signed in with a
+ * passkey has no such key, and gets one.
+ */
+async function deviceKeyFor(existing: Awaited<ReturnType<typeof loadLogin>>, target: LoginTarget): Promise<KeyPair> {
+  if (existing?.owner.kind === 'STARK' && (target.movingFrom || target.asPrevious)) {
+    return { privateKey: existing.owner.privateKey, publicKey: existing.owner.publicKey };
+  }
+  return (await loadPendingDevice()) ?? newKeyPair();
+}
+
+/** The first step of a move: a sign-in pinned to the current class, from the account page of a legacy-class account. */
+export function startMovingLogin(via: LoginProvider, from: { account: string; classHash: string }, resume: Resume): Promise<void> {
+  return withSignInLock(() => startLogin(via, null, resume, { forClass: config.classHash, movingFrom: from }));
+}
+
+/**
+ * From the new account of a move whose previous login is not on this device (another device,
+ * or site data cleared): a sign-in to the account it replaces, kept as the previous login. This
+ * device's key is added to that account, and the funds can then be moved from here.
+ */
+export function startPreviousLogin(via: LoginProvider, resume: Resume): Promise<void> {
+  return withSignInLock(() => startLogin(via, null, resume, { asPrevious: true }));
 }
 
 /**
@@ -136,7 +186,7 @@ async function signInWithPasskey(resume: Resume) {
   } catch {
     throw new Error('The account this passkey names is not deployed on this network.');
   }
-  if (!sameFelt(classHash, config.classHash)) throw new Error('The account this passkey names runs another version of Kamui and cannot be used here.');
+  if (!isKnownClass(classHash)) throw new Error('The account this passkey names runs another version of Kamui and cannot be used here.');
   const owners = await new KamuiReader(provider, found.account).ownersDetailed();
   const candidates = owners.filter((owner) => sameFelt(owner.kind, OWNER_KINDS.WEBAUTHN_P256));
   const match = await findPasskeyOwner(candidates, found.assertion);
@@ -203,6 +253,41 @@ async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null
     return 'signed-in';
   }
   return `A sign-in on this device was interrupted before it finished. Nothing was added to your account; continue with ${signInServices()} to finish it.`;
+}
+
+/**
+ * A signed-in device whose sign-in for a move was interrupted: the pending account is either the
+ * new account the login is moving to (step 1, interrupted while its submission was in flight) or
+ * the previous account being signed in to again. When the chain lists the key, the step is
+ * finished as the redirect would have, and true says the stored login changed; otherwise the step
+ * stays to do, and the account page offers it again.
+ */
+export function resumeInterruptedMove(): Promise<boolean> {
+  return withSignInLock(resumeInterruptedMoveHeld, () => false);
+}
+
+async function resumeInterruptedMoveHeld(): Promise<boolean> {
+  const [login, device, account] = await Promise.all([loadLogin(), loadPendingDevice(), loadPendingAccount()]);
+  if (!login || !device || !account) return false;
+  const moving = !!account.movingFrom && sameFelt(account.movingFrom.account, login.account.account);
+  const previous = !!login.account.movingFrom && sameFelt(login.account.movingFrom.account, account.account);
+  if (!moving && !previous) return false;
+  let listed = false;
+  try {
+    listed = await new KamuiReader(provider, account.account).isOwner(device.publicKey);
+  } catch { /* the chain could not be read: the account page shows the step as still to do */ }
+  if (!listed) return false;
+  if (moving) {
+    await keepPreviousLogin(account.movingFrom!.account);
+    await saveLogin(storedStarkOwner(device), account, { consumePending: true });
+    await rememberSignIn(account);
+    noteDone('An earlier sign-in on this device had finished after all: your new account exists, and this device is one of its owners. Next: move your funds to it.');
+  } else {
+    await savePrevious({ owner: storedStarkOwner(device), account });
+    await consumePending();
+    noteDone('An earlier sign-in on this device had finished after all: this device is signed in to your previous account too, and its funds can be moved from here.');
+  }
+  return true;
 }
 
 export function showSignIn(resume: Resume, reason = '') {
@@ -443,14 +528,10 @@ async function confirmNewAccount(signIn: KnownSignIn, iss: string): Promise<void
   const known = await loadKnownSignIns().catch((): KnownSignIn[] => []);
   const last = lastSignIn(known, signIn);
   if (!last || sameFelt(last.account, signIn.account)) return;
-  const back = `To get back to ${short(last.account)}, sign in with a passkey of that account, or start again and choose its recovery file.`;
+  const { couldNotCheck, stopped, back } = uncheckedWords(last.account);
   // Only "not deployed" is false; any other failed read throws, and `accountLeftBehind` passes it on.
   const deployed = (account: string) => new KamuiReader(provider, account).isDeployed();
-  const previous = await readOrAsk(
-    () => accountLeftBehind(known, signIn, deployed),
-    `Kamui could not check on Starknet whether this sign-in opens your account ${short(last.account)}, the one it opened here last time, or creates a new one. Nothing was created.`,
-    `Nothing was created. ${back}`,
-  );
+  const previous = await readOrAsk(() => accountLeftBehind(known, signIn, deployed), couldNotCheck, stopped);
   if (!previous) return;
   const service = Object.values(ISSUERS).find((issuer) => issuer.iss === iss)?.name ?? 'this';
   const question = `The last time you signed in here with this ${service} account, it opened your Kamui account ${short(previous)}. This time the sign-in leads to ${short(signIn.account)}, where there is no account yet. Continuing creates a new, empty account; nothing moves from ${short(previous)}.`;
@@ -464,6 +545,22 @@ async function confirmNewAccount(signIn: KnownSignIn, iss: string): Promise<void
  * may be a passkey or a wallet. Saying no stops the sign-in with nothing changed. When the owners
  * cannot be read, the question is whether to try again: a failed read never passes for a free slot.
  */
+/**
+ * What a sign-in says when Starknet cannot be read to tell which account it opens: naming the
+ * account this sign-in opened here last time, when there is one.
+ */
+function uncheckedWords(lastAccount: string | undefined) {
+  if (!lastAccount) {
+    return { couldNotCheck: 'Kamui could not check on Starknet which Kamui account this sign-in opens. Nothing was created.', stopped: 'Nothing was created. Sign in again in a moment.', back: '' };
+  }
+  const back = `To get back to ${short(lastAccount)}, sign in with a passkey of that account, or start again and choose its recovery file.`;
+  return {
+    couldNotCheck: `Kamui could not check on Starknet whether this sign-in opens your account ${short(lastAccount)}, the one it opened here last time, or creates a new one. Nothing was created.`,
+    stopped: `Nothing was created. ${back}`,
+    back,
+  };
+}
+
 async function confirmEviction(account: string, deviceKey: string): Promise<void> {
   const reader = new KamuiReader(provider, account);
   const eviction = await readOrAsk(() => ownerEvictedBySignIn(reader, deviceKey), OWNERS_UNREADABLE, OWNERS_UNCHECKED);
@@ -478,19 +575,8 @@ export async function finishLogin() {
 }
 
 async function finishLoginHeld() {
-  // Take the token out of the address bar, and the recovery file out of storage, before
-  // anything can fail.
-  const fragment = location.hash;
-  history.replaceState(null, '', '/');
-  const stored = sessionStorage.getItem(ATTEMPT);
-  sessionStorage.removeItem(ATTEMPT);
-  const device = await loadPendingDevice();
-  const file = await takePendingPepperFile();
-  if (!stored || !device) throw new Error('This sign-in was not started here. Please start again.');
-  const { attempt, fromFile } = JSON.parse(stored) as StoredAttempt;
-
-  const response = parseLoginRedirect(fragment, attempt);
-  if (!response) throw new Error('No sign-in answer was found.');
+  const taken = await takeStoredAttempt();
+  const { attempt, fromFile, movingFrom, asPrevious, response, device } = taken;
   if (!browserProving()) throw new Error(NO_BROWSER_PROVING);
 
   const progress = signInProgress();
@@ -501,79 +587,173 @@ async function finishLoginHeld() {
     progress.note(text);
   };
   let login: Awaited<ReturnType<typeof completeLogin>>;
-  let pepper: Pepper;
   let record: AccountRecord;
   const chainId = await provider.getChainId();
   try {
     tell('Looking up your account…');
-    if (fromFile) {
-      // The sign-in was started with a recovery file. The lookup service is not asked, and is
-      // not fallen back to: if the file is gone or is someone else's, the sign-in stops.
-      if (!file) throw new Error('The recovery file you chose is no longer here. Please start again.');
-      try {
-        pepper = pepperFromFile(file, response.claims, chainId, config.classHash);
-      } catch {
-        throw new Error('This recovery file does not belong to the account you signed in with. Nothing was changed. Start again with the right file, or without one.');
-      }
-    } else {
-      pepper = await fetchPepper({ serviceUrl: config.pepperUrl, idToken: response.idToken, attempt, device });
+    const { pepper, classHash, leftBehind } = await pepperAndClass(taken, chainId, tell);
+    const served = servedClass(classHash);
+    if (!served) throw new Error('This sign-in is for another version of the Kamui account and cannot be used here.');
+    if (!provesHere(served)) {
+      throw new Error(`Your account runs an older version of Kamui, and ${signInServices()} sign-in to it is not available on this network yet. Nothing was changed. Sign in with a passkey added to your account, or recover with a guardian.`);
     }
     // Everything the login will store is known now. It waits with the key, so that a visit after
     // an interrupted submission can tell whether the key landed (`resumeInterruptedLogin`).
     const subject = await signInSubject(response.claims.iss, response.claims.sub);
     record = {
       signInSubject: subject,
-      account: accountAddressFromLogin(config.classHash, response.claims, pepper.pepper),
+      account: accountAddressFromLogin(classHash, response.claims, pepper.pepper),
       chainId,
-      classHash: config.classHash,
+      classHash,
       pepper: pepper.pepper,
       keyVersion: pepper.keyVersion,
-      pepperFile: exportPepper({ chainId, classHash: config.classHash, claims: response.claims, pepper: pepper.pepper, keyVersion: pepper.keyVersion }),
+      pepperFile: exportPepper({ chainId, classHash, claims: response.claims, pepper: pepper.pepper, keyVersion: pepper.keyVersion }),
+      // A move names the account it replaces; a sign-in that found the user's accounts on both
+      // the current and a legacy class remembers the legacy one, so the page offers to move its
+      // funds (the previous login is not on this device: src/migration.ts asks to sign in to it).
+      ...(movingFrom ? { movingFrom } : leftBehind ? { movingFrom: leftBehind } : {}),
     };
-    // A recovery file names its account: the file decides, and nothing is asked about which one.
-    if (!fromFile) await confirmNewAccount({ subject, chainId, account: record.account }, response.claims.iss);
+    // A recovery file names its account: the file decides, and nothing is asked. A move creates
+    // the new account on purpose, and signing in to the previous one creates nothing.
+    if (!fromFile && !movingFrom && !asPrevious) await confirmNewAccount({ subject, chainId, account: record.account }, response.claims.iss);
     // Whichever way the account was named: when it is full, the login replaces its oldest owner. Ask first.
     await confirmEviction(record.account, device.publicKey);
     await savePendingAccount(record);
-
-    tell('Checking your account on Starknet…');
-    const proving = new AbortController();
-    const cancel = button('Cancel the sign-in', () => proving.abort());
-    view.append(cancel);
-    // Leaving the page now would lose minutes of proving, or a submission in flight.
-    const unguard = guardLeaving();
-    try {
-      login = await completeLogin({
-        provider,
-        backend: browserRecoverBackend({
-          apiUrl: config.apiUrl, provider, classHash: config.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
-          assertSupported: assertProvingAvailable,
-          onStatus: tell,
-          onSubmitting: () => cancel.remove(), // A broadcast cannot be cancelled by closing a Worker.
-          prove: browserProver({ chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: config.proverExecutor, registry: config.jwkRegistry, onStatus: tell, signal: proving.signal }),
-        }),
-        chainId,
-        classHash: config.classHash,
-        idToken: response.idToken,
-        attempt,
-        device,
-        pepper,
-      });
-    } finally {
-      unguard();
-      cancel.remove();
-    }
+    login = await proveAndSubmit(record, served, taken, pepper, tell);
   } finally {
     progress.stop();
   }
 
+  const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
+  if (asPrevious) {
+    // The signed-in account stays the login; the one just signed in to is kept next to it.
+    const current = await loadLogin();
+    if (!current?.account.movingFrom || !sameFelt(current.account.movingFrom.account, login.account)) {
+      throw new Error(`This sign-in opened ${short(login.account)}, not the account this one replaces. This device's key was added to it; nothing else changed. Reload the page.`);
+    }
+    await savePrevious({ owner: storedStarkOwner(device), account: { ...record, account: login.account } });
+    await consumePending();
+    noteDone('Signed in to your previous account too; this device is one of its owners. Its funds can now be moved from this page.', transaction);
+    status('');
+    return;
+  }
+  if (movingFrom) await keepPreviousLogin(movingFrom.account);
   await saveLogin(storedStarkOwner(device), { ...record, account: login.account }, { consumePending: true });
   await rememberSignIn({ ...record, account: login.account });
-  const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
-  noteDone(
-    login.existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.',
-    transaction,
-  );
+  noteDone(doneMessage(Boolean(movingFrom), login.existed), transaction);
   await askToKeepStorage();
   status('');
+}
+
+/**
+ * The attempt this redirect answers: the token out of the address bar, and the stored attempt,
+ * device and recovery file out of storage, all before anything can fail.
+ */
+async function takeStoredAttempt() {
+  const fragment = location.hash;
+  history.replaceState(null, '', '/');
+  const stored = sessionStorage.getItem(ATTEMPT);
+  sessionStorage.removeItem(ATTEMPT);
+  const device = await loadPendingDevice();
+  const file = await takePendingPepperFile();
+  if (!stored || !device) throw new Error('This sign-in was not started here. Please start again.');
+  const attempt = JSON.parse(stored) as StoredAttempt;
+  const response = parseLoginRedirect(fragment, attempt.attempt);
+  if (!response) throw new Error('No sign-in answer was found.');
+  return { ...attempt, device, file, response };
+}
+
+type TakenAttempt = Awaited<ReturnType<typeof takeStoredAttempt>>;
+
+/**
+ * The pepper, and the class of the account this sign-in is for: the current class, unless the
+ * user's account exists only under a legacy class (then they sign in to that one), the recovery
+ * file says otherwise, or the sign-in was pinned (a move always goes to the current class).
+ */
+async function pepperAndClass(taken: TakenAttempt, chainId: string, tell: (text: string) => void) {
+  const { fromFile, forClass, file, response, attempt, device } = taken;
+  if (fromFile) {
+    // The sign-in was started with a recovery file. The lookup service is not asked, and is
+    // not fallen back to: if the file is gone or is someone else's, the sign-in stops.
+    if (!file) throw new Error('The recovery file you chose is no longer here. Please start again.');
+    let pepper: Pepper;
+    try {
+      pepper = pepperFromFile(file, response.claims, chainId);
+    } catch {
+      throw new Error('This recovery file does not belong to the account you signed in with. Nothing was changed. Start again with the right file, or without one.');
+    }
+    // The file names the class its account was made with; readRecoveryFile checked it is served here.
+    return { pepper, classHash: file.classHash };
+  }
+  const pepper = await fetchPepper({ serviceUrl: config.pepperUrl, idToken: response.idToken, attempt, device });
+  let classHash = forClass ?? config.classHash;
+  let leftBehind: { account: string; classHash: string } | undefined;
+  if (!forClass && servedClasses().length > 1) {
+    tell('Checking your account on Starknet…');
+    // Only "not deployed" skips a class: a read that fails for another reason asks to try again
+    // (as confirmNewAccount does), or a returning user would be sent to a new, empty account on
+    // the current class.
+    const subject = await signInSubject(response.claims.iss, response.claims.sub);
+    const known = await loadKnownSignIns().catch((): KnownSignIn[] => []);
+    const last = lastSignIn(known, { subject, chainId, account: '0x0' });
+    const { couldNotCheck, stopped } = uncheckedWords(last?.account);
+    const found = await readOrAsk(
+      () => deployedAccounts(servedClasses().map((served) => served.classHash), response.claims, pepper.pepper, provider),
+      couldNotCheck,
+      stopped,
+    );
+    if (found[0]) classHash = found[0].classHash;
+    // An account on the current class and one on a legacy class: the sign-in goes to the current
+    // one, and remembers the other so its funds can be moved (src/migration.ts).
+    const legacy = found.find((entry) => !sameFelt(entry.classHash, config.classHash));
+    if (found[0] && sameFelt(found[0].classHash, config.classHash) && legacy) leftBehind = { account: legacy.account, classHash: legacy.classHash };
+  }
+  return { pepper, classHash, leftBehind };
+}
+
+/** Proves the login and submits it, with a cancel button while proving and a leave guard throughout. */
+async function proveAndSubmit(record: AccountRecord, served: NonNullable<ReturnType<typeof servedClass>>, taken: TakenAttempt, pepper: Pepper, tell: (text: string) => void) {
+  tell('Checking your account on Starknet…');
+  const proving = new AbortController();
+  const cancel = button('Cancel the sign-in', () => proving.abort());
+  view.append(cancel);
+  // Leaving the page now would lose minutes of proving, or a submission in flight.
+  const unguard = guardLeaving();
+  try {
+    return await completeLogin({
+      provider,
+      backend: browserRecoverBackend({
+        apiUrl: config.apiUrl, provider, classHash: record.classHash, chainId: chainIdFelt(config.chain ?? 'SN_SEPOLIA'),
+        assertSupported: assertProvingAvailable,
+        onStatus: tell,
+        onSubmitting: () => cancel.remove(), // A broadcast cannot be cancelled by closing a Worker.
+        // A legacy class proves against the registry and executor its own entry pins.
+        prove: browserProver({ chain: config.chain ?? 'SN_SEPOLIA', rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, onStatus: tell, signal: proving.signal }),
+      }),
+      chainId: record.chainId,
+      classHash: record.classHash,
+      idToken: taken.response.idToken,
+      attempt: taken.attempt,
+      device: taken.device,
+      pepper,
+    });
+  } finally {
+    unguard();
+    cancel.remove();
+  }
+}
+
+/**
+ * The login being replaced by a move is kept, so this device can still sign for the account it
+ * leaves (the funds move from there). Gone meanwhile: the move cannot be finished from here, and
+ * the account page says so.
+ */
+async function keepPreviousLogin(movingFromAccount: string) {
+  const previous = await loadLogin();
+  if (previous && sameFelt(previous.account.account, movingFromAccount)) await savePrevious(previous);
+}
+
+function doneMessage(moving: boolean, existed: boolean): string {
+  if (moving) return existed ? 'Signed in to your new account; this device was added to its owners, and every session on it has ended. Next: move your funds to it.' : 'Your new account is ready, and this device is its owner. Next: move your funds to it.';
+  return existed ? 'Signed in. This device was added to your account; every session on it has ended.' : 'Your account is ready, and this device is signed in.';
 }

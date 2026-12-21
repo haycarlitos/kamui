@@ -79,7 +79,7 @@ An Ethereum wallet owns an account with its uncompressed secp256k1 point. The wa
 
 <<< @/snippets/owners/evm.ts
 
-From the keychain, "Add an Ethereum wallet" appears on the account page when the browser has an Ethereum wallet and the account accepts EIP-191. The verifier classes are pinned in the account class when it is compiled; there is no registry or proposal that can add a kind to an account once it is deployed. An account whose class lacks the EIP-191 verifier cannot gain it: adding an Ethereum owner or guardian then means a new Kamui account of a class that has it. Existing accounts keep their original class.
+From the keychain, "Add an Ethereum wallet" appears on the account page when the browser has an Ethereum wallet and the account accepts EIP-191. The verifier classes are pinned in the account class when it is compiled; there is no registry or proposal that can add a kind to an account once it is deployed. An account whose class lacks the EIP-191 verifier cannot gain it: adding an Ethereum owner or guardian then means a new Kamui account of a class that has it. Existing accounts keep their original class; [Account classes](/guide/account-classes) describes the move.
 
 Signing uses `personal_sign` (kind `EIP191_SECP256K1`), which hashes our 32-byte hash behind the `\x19Ethereum Signed Message:\n32` prefix; the wallet shows that hash as hex, so the owner approves an opaque value, as with a Starknet wallet. The verifier recomputes the digest on chain from the hash the account passes it, recovers the point from `[r, s, y_parity]` and compares it with the stored one; `s` is folded to low form by `parseEvmSignature` before it leaves the page.
 
