@@ -17,7 +17,7 @@ browser ──{ account, calldata }──▶ your server ──+ x-kamui-app-key
 | App key, e.g. `my_game_sepolia_01` | Your server. It is public, but only the server needs it. |
 | Sponsor token | Your server's secrets. **Never** in browser code, config served to the browser, Git or screenshots. Kamui stores only its SHA-256. |
 
-There is no self-serve registration or dashboard yet.
+There is no self-serve registration or dashboard yet. On mainnet (`https://keychain.kamui.page/api/sponsor`) no app has a budget as of 20 December 2026: `GET https://keychain.kamui.page/api/health/api` reports `sponsor: false`, and every call to `/sponsor` is refused until the first app is registered there. The Sepolia endpoint is `https://sepolia.kamui.page/api/sponsor`.
 
 ## Your sponsor route
 
