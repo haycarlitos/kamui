@@ -110,7 +110,7 @@ function servedClassesOrExit(chain: string): AccountClasses {
 
 async function main(): Promise<void> {
   try { assertNoLegacySponsorBudgetsEnv(process.env); } catch { log('error', 'sponsor_budgets_file_removed', { replacement: 'FUNDING_POLICY_FILE' }); process.exit(1); }
-  try { assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
+  try { await assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
   await loadRuntimeSecretFiles().catch(() => { log('error', 'runtime_secret_configuration_failed'); process.exit(1); });
   // A definite admission refusal can release a debit only after a single broadcast attempt.
   const provider = makeProvider({ singleAttemptInvoke: true });

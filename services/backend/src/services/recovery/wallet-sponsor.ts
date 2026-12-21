@@ -113,7 +113,6 @@ async function fundWalletManagement(body: SponsorRequest, ctx: WalletSponsorCont
   onParsed(parsed);
   if (parsed.sweep) assertSweepTokens(parsed.sweep,ctx);
   if (!ctx.funding || ctx.funding.durable === false) throw new HttpError(503,'DURABLE_FUNDING_REQUIRED');
-  await ctx.assertPaidAvailable?.();
   let debited=false;
   try {
   return await withRelayerLock(ctx.relayer as Account,async()=>{

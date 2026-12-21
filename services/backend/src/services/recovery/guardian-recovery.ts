@@ -154,7 +154,6 @@ async function fundGuardianRecovery(body: GuardianRecoveryRequest, ctx: Guardian
   const parsed = parseGuardianRecovery(body, now());
   const funding = ctx.funding;
   if (!funding || funding.durable === false || !funding.lastGuardianRelayAttempt || !funding.debitGuardianRelayAttempt) throw new HttpError(503, 'DURABLE_FUNDING_REQUIRED');
-  await ctx.assertPaidAvailable?.();
   return withRelayerLock(ctx.relayer as Account, async () => {
     await ctx.assertPaidAvailable?.();
     await assertGuardianAccount(ctx, parsed.account);
