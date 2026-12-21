@@ -46,9 +46,22 @@ test('the account left behind is named only when this sign-in opened another, ex
   // The new address already has an account (it signs in there), or the old one is gone.
   expect(await accountLeftBehind(known, entry, deployedOnly('0xa', '0xb'))).toBeNull();
   expect(await accountLeftBehind(known, entry, deployedOnly())).toBeNull();
-  // A read that fails warns about nothing rather than stop a sign-in.
+  // A read that fails is not "no account there": the error reaches the caller, which asks to retry.
+  await expect(
+    accountLeftBehind(known, entry, async () => {
+      throw new Error('rpc');
+    }),
+  ).rejects.toThrow('rpc');
+  // Only the old account's read failing is the same: the caller must not guess either way.
+  await expect(
+    accountLeftBehind(known, entry, async (account) => {
+      if (BigInt(account) === BigInt('0xa')) throw new Error('rpc');
+      return false;
+    }),
+  ).rejects.toThrow('rpc');
+  // Without a remembered sign-in for this subject nothing is read, so a dead node changes nothing.
   expect(
-    await accountLeftBehind(known, entry, async () => {
+    await accountLeftBehind([], entry, async () => {
       throw new Error('rpc');
     }),
   ).toBeNull();

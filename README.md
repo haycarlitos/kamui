@@ -69,11 +69,11 @@ The root manifest pins Biome. Run `bun test scripts/quality.test.ts` when upgrad
 | Workflow | Runs on | What it checks |
 |---|---|---|
 | [quality](.github/workflows/quality.yml) | PRs touching TypeScript, Biome, the root manifest or lockfile | Checks formatting and cognitive complexity against the PR base |
-| [unit-tests](.github/workflows/unit-tests.yml) | PRs touching the SDK, services, shared package, registry admin, contracts, presets or workspace manifests, plus pushes to `main` | Type checks and tests for the SDK, backend (including PostgreSQL), pepper service and registry administrator |
-| [contracts](.github/workflows/contracts.yml) | PRs touching `contracts/` | `scarb fmt --check`, `scarb build` and `snforge test` |
-| [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching the keychain, SDK, shared package or workspace manifests | Type checks, unit tests and Chromium browser tests |
+| [unit-tests](.github/workflows/unit-tests.yml) | PRs touching the SDK, services, shared package, registry admin, contracts, presets or workspace manifests; on `main`, called by images before it pushes | Type checks and tests for the SDK, backend (including PostgreSQL), pepper service and registry administrator |
+| [contracts](.github/workflows/contracts.yml) | PRs and pushes to `main` touching `contracts/` | `scarb fmt --check`, `scarb build` and `snforge test` |
+| [keychain-tests](.github/workflows/keychain-tests.yml) | PRs touching the keychain, SDK, shared package or workspace manifests; on `main`, called by images before it pushes | Type checks, unit tests and Chromium browser tests |
 | [sdk-package](.github/workflows/sdk-package.yml) | PRs touching the SDK, presets, shared package or workspace manifests, plus `sdk-v*` tags | Type-checks, tests and builds the SDK, checks the packed tarball in a scratch project and publishes to npm on approved release tags |
-| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, pushes `keychain`, `backend`, `rotator` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
+| [images](.github/workflows/images.yml) | PRs touching the keychain, SDK, shared package or services; pushes to `main` | Container builds; on `main`, runs unit-tests and keychain-tests on the commit and, only if they pass, pushes `keychain`, `backend`, `rotator` and `pepper` to Google Artifact Registry as `ci-<12-char sha>` for the GCP deploy pipeline |
 | [docs](.github/workflows/docs.yml) | PRs touching `docs/` or `sdk/src/`; pushes to `main` | Type-checks the docs' code snippets against the SDK, builds the site, and deploys it to GitHub Pages from `main` |
 
 ## Licence

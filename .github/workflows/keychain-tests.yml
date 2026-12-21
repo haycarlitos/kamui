@@ -4,6 +4,10 @@
 #
 # Only the Chromium project runs here. Firefox and WebKit are configured in playwright.config.ts
 # and can be run locally with `playwright test --project=firefox` / `--project=webkit`.
+#
+# On main these jobs run inside images.yml, which calls this file as a reusable workflow on every
+# push to main (jobs "keychain-tests / <job>" of the images run) and pushes the keychain image
+# only when they pass.
 
 name: keychain-tests
 
@@ -20,13 +24,20 @@ on:
       - 'keychain/prover/THIRD_PARTY_NOTICES.md'
       - '.github/workflows/keychain-tests.yml'
   workflow_dispatch:
+  # Called by images.yml before it pushes images (every push to main, and a manual run that
+  # pushes). The called jobs run on the caller's commit with the caller's github context.
+  workflow_call:
 
 permissions:
   contents: read
 
+# Pull requests: a new commit cancels the previous run. Called from images.yml, or run by hand:
+# one group per run and never cancelled, so a later main commit cannot cancel an earlier
+# commit's gate. A called workflow's group is evaluated with the caller's context and does take
+# effect, which is why the group is not keyed by ref outside pull requests.
 concurrency:
-  group: keychain-tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: keychain-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   unit:
