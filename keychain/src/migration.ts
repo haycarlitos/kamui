@@ -164,14 +164,18 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
   }
 
   const list = el('ul', '', 'checklist');
+  // A balance that could not be read is not a zero balance: the step stays open until every
+  // balance is read, so "Finish moving" never leaves funds behind on a failed read.
   const move = toMove.length
     ? step(false, `Move your funds: ${inWords(toMove)} are still in the previous account.`)
-    : step(
-        true,
-        from.movedAt
-          ? 'Your funds were moved to this account.'
-          : 'Nothing to move: the previous account holds none of the tokens Kamui moves.',
-      );
+    : unreadable.length
+      ? step(false, 'Move your funds: some balances of the previous account could not be read yet.')
+      : step(
+          true,
+          from.movedAt
+            ? 'Your funds were moved to this account.'
+            : 'Nothing to move: the previous account holds none of the tokens Kamui moves.',
+        );
   list.append(
     step(true, 'Your new account exists, and this device is one of its owners.'),
     move,
@@ -237,7 +241,7 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
         true,
       ),
     );
-  } else {
+  } else if (!unreadable.length) {
     nodes.push(
       el(
         'p',

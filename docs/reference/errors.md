@@ -83,13 +83,13 @@ The npm SDK at version 0.2.0 throws a plain error with the sponsor refusal in it
 | `status` | The HTTP status; `0` for `NETWORK` |
 | `retryAfterMs` | From the `retry-after` header when the answer sent one (429 and 503 do). A browser reads it from another origin only if the route sends `Access-Control-Expose-Headers: retry-after`; without it, a 429 or 503 gets the backend's own defaults (1 s for `RELAYER_BUSY`, 60 s otherwise) |
 | `detail` | What followed the code (`Kamui: invalid session`), or the browser's text for `NETWORK` |
-| `message` | `sponsor: <error>` with the body's `error` as is, or `sponsor: <status>` when there was no code: the text apps matched on before the class existed |
+| `message` | `sponsor: <code>` or `sponsor: <code>: <detail>`, the text apps matched on before the class existed, or `sponsor: <status>` when there was no code or the `error` was not shaped like one (upper case, digits and underscores). The detail is cleaned of control characters and cut at 120 characters, since the route is the app's own; `code` and `detail` keep what was sent |
 
 `describeSponsorError(code)` returns `{ title, hint, retry, spent }` for every code below, and a generic answer for one it does not know (your own route can add codes). `retry` is `now` (send again, with a fresh signed call where the old one was the problem), `later` (wait, `retryAfterMs` when given), `never` (fix something first) or `check-chain` (the transaction may have been sent: look the session's nonce up before signing another call).
 
 <<< @/snippets/errors/send-sponsored.ts
 
-The budget column says whether your app's sponsorship budget was debited for the attempt. Preflight refusals never are. A send that may have reached the pool stays debited and is not refunded, whatever the answer; the one exception is `RELAYER_BUSY`, where the gateway refused the relayer's nonce before the pool, so the attempt is released.
+The budget column says whether your app's sponsorship budget was debited for the attempt. Preflight refusals never are. A send that may have reached the pool stays debited and is not refunded, whatever the answer. A send that certainly did not is released: the gateway refused it before the pool (`RELAYER_BUSY`, and `RELAYER_UNFUNDED` or `RELAYER_VALIDATION_FAILED` at the send), or the chain shows the transaction never arrived. The same signed call can then be sent again.
 
 ### The request
 
@@ -97,7 +97,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 |---|---|---|---|---|
 | `BAD_REQUEST` | 400 | The body is not JSON with a string `account` (and the route's other fields). The body also carries `detail` | Your route dropped or renamed a field; forward the body as `sponsor()` sends it | no |
 | `BAD_ACCOUNT`, `BAD_CALLDATA` | 400 | Malformed address or calldata: not hex, empty, more than 600 felts, or not a well-formed `execute_from_outside_v2` payload | Send what `sessionCall` gives you unchanged | no |
-| `BAD_OUTSIDE_WINDOW` | 400 | The outside execution's `Execute Before` is not after `Execute After`, or out of range (checked when the payload is decoded: external paymaster, or an app with a preset) | Sign a fresh call | no |
+| `BAD_OUTSIDE_WINDOW` | 400 | The outside execution's `Execute Before` is not after `Execute After`, or out of range (the payload is decoded for every request, before anything is read from the chain) | Sign a fresh call | no |
 | `PAYMASTER_CALLER_MUST_BE_ANY` | 400 | The backend sends through an external paymaster, and the call names a specific caller | Sign the outside execution for any caller | no |
 | `NOT_FOUND` | 404 | Unknown path | Check the URL you pass to `sponsor()` and your server's route | no |
 | `METHOD_NOT_ALLOWED` | 405 | Not a POST | `sponsor()` sends POST; your route or proxy must accept it | no |
@@ -118,7 +118,7 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `FUNDING_DISABLED` | 403 | A funding bound has a zero field (global, the `sponsor` operation, or your app) | Ask the Kamui team | no |
 | `SPENDING_PAUSED` | 503 | The operator paused all paid work | Retry later | no |
 | `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | 403 | The backend uses an external paymaster and the policy does not allow it | An operator setting | no |
-| `FUNDING_ALREADY_DEBITED` | 409 | The same attempt was paid for before (not expected on `/sponsor`, whose attempts have their own ids) | Check the chain before sending again | yes |
+| `SPONSOR_NONCE_IN_FLIGHT` | 409 | This outside execution's nonce was already paid for on this network and account: the first request is in the pool, or its send ended without a clear answer (a timeout or a node error after the broadcast), so it may still land. A send the gateway refused is released instead and does not cause this. The attempt id is derived from the chain, the account and the SNIP-9 nonce, so a changed signature or call list does not buy another attempt | Do not send it again. Look the first transaction up on chain; sign a fresh call with the next nonce for new work | no (the first request's debit stands) |
 
 ### The account and the chain
 
@@ -126,10 +126,11 @@ The budget column says whether your app's sponsorship budget was debited for the
 |---|---|---|---|---|
 | `ACCOUNT_NOT_DEPLOYED` | 400 | No contract at the address on this network | Connect again | no |
 | `WRONG_CLASS` | 400 | Deployed, but not a Kamui class this backend serves (the current class or one of its [legacy classes](/guide/account-classes)): another wallet, or a Kamui account from a deployment this backend does not know | Connect again with a Kamui account | no |
+| `SPONSOR_NONCE_USED` | 409 | The account reports the outside execution's nonce consumed (`is_valid_outside_execution_nonce` is false): an earlier send of it went through, or the session spent the nonce another way. Checked before the fee estimate | Do not send it again; read the account or the transaction instead, and sign a fresh call with the next nonce | no |
 | `REVERTED: <reason>` | 400 | The account, or a contract it called, refused. `reason` is the contract's own text when it has a Kamui prefix (`Kamui: invalid session`, `Spending: over per-call limit`, `Owners: already an owner`, `Guardians: not ready`, `Session: already expired`, `Ops: timelock not met`, `Account: unauthorized`), else `the account refused the call` | `isSessionRefusal(error)` is true for it. Call `checkSessionEnded`; see [When a call fails](/guide/sessions#when-a-call-fails) | no when the fee estimate refused (the usual case); yes when the gateway refused the send |
 | `RELAYER_BUSY` | 503 | The relayer's nonce was out of step and the gateway refused the send before the pool, or the gateway did not acknowledge the send and the chain has no such transaction; either way nothing was sent and the nonce is free again. `retry-after: 1` | Send the same call again | no, released |
-| `RELAYER_UNFUNDED` | 503 | The relayer cannot pay fees: an operator outage, logged as one | Retry later | no at the estimate; yes if the send was refused |
-| `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender. The operator should check its signer and account configuration | Retry later | no at the estimate; yes if the send was refused |
+| `RELAYER_UNFUNDED` | 503 | The relayer cannot pay fees: an operator outage, logged as one | Retry later | no at the estimate; released if the send was refused |
+| `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender. The operator should check its signer and account configuration | Retry later | no at the estimate; released if the send was refused |
 | `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | The node's estimate did not carry all three V3 resource bounds | Retry later | no |
 | `PAYMASTER_SUBMISSION_UNCERTAIN` | 502 | The external paymaster did not answer cleanly: transport failure, a non-2xx, or a malformed answer. The transaction may have been sent | Check the chain before you sign another call | yes |
 | `RPC_ERROR` | 502 | The Starknet node answered an error that is none of the above (a node 429 or 5xx, a duplicate transaction) | Before the send: retry later. After the send: the transaction may be in the pool; check the chain | no at the estimate; yes after the send |
@@ -169,6 +170,9 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `SWEEP_FROM_CURRENT_CLASS` | 400 | A sweep from an account that already runs the current class | no |
 | `SWEEP_RECIPIENT` | 400 | A sweep's recipient is not this user's own address under the current class, for an audience this backend serves | no |
 | `SWEEP_RECIPIENT_NOT_DEPLOYED` | 400 | The user's new account is not deployed yet: create it first | no |
+| `WALLET_SESSION_TOO_LONG` | 400 | A session grant whose `valid_until` is more than the operator's maximum lifetime after now (30 days by default, `WALLET_SESSION_MAX_LIFETIME_SECONDS`) | no |
+| `WALLET_SESSION_TOO_MANY_CALLS` | 400 | A session grant whose `max_calls` is above the operator's maximum (10,000 by default, `WALLET_SESSION_MAX_CALLS`) | no |
+| `WALLET_SESSION_FEE_TOO_HIGH` | 400 | A session grant whose `max_fee_per_tx` is above the operator's maximum (5 STRK by default, `WALLET_SESSION_MAX_FEE_FRI`); 0, a paymaster-only session with every transaction sponsored, is always allowed | no |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | As on `/sponsor` | no |
 | `REVERTED: <reason>` | 400 | The account refused at the fee estimate (a session key already registered, an owner already gone), or the gateway refused the send | no at the estimate; yes after |
 | `WALLET_BAD_OWNER_SIGNATURE` | 401 | `is_valid_signature` reverted or did not answer `VALID` | no |

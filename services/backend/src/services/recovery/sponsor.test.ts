@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { RpcError, type Account } from 'starknet';
+import { RpcError, hash, type Account } from 'starknet';
+import { outsideExecutionCall } from '../../../../../sdk/src/outside';
 import { HttpError } from '../../http';
 import { metrics, resetMetrics } from '../../metrics';
 import {
@@ -12,13 +13,15 @@ import {
 } from '../sponsor/funding';
 import { setLogSink } from '../../log';
 import { maxFee, requireSignedFeeBounds } from './fees';
-import { MAX_SPONSORED_CALLDATA, relayerRefusal, revertReason, parseSponsorRequest, sponsorOutsideExecution, type SponsorContext } from './sponsor';
+import { MAX_SPONSORED_CALLDATA, relayerRefusal, revertReason, parseSponsorRequest, sponsorDebitId, sponsorNonce, sponsorOutsideExecution, type SponsorContext } from './sponsor';
+import { shortStringFelt } from '../../short-string';
 import { RELAYER_NONCE_MEMORY_MS, forgetRelayerNonce, nextRelayerNonce, relayerSendOutcome, signedTransactionHash } from './transaction';
 import fixture from './fixtures/invoke-v3.json';
 
 const ACCOUNT = '0x3ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const OTHER_ACCOUNT = '0x4ec3b3ead6762ecf0172e0d5e3f9df472e66608e3f483f300a784dc9652d193';
 const CLASS = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc';
+const CHAIN_ID = '0x534e5f5345504f4c4941';
 const APP_KEY = 'kamui_app_test_0123456789abcdef';
 const DUMMY_HASH = 'a'.repeat(64);
 const code = (work: () => unknown) => {
@@ -57,7 +60,7 @@ const limit = (over: Partial<FundingLimit> = {}): FundingLimit => {
 /** A context whose relayer records what it was asked to send. `refuse` makes the fee estimate fail, as an invalid signature does. */
 function context(over: { classHash?: string; anonymous?: Partial<FundingLimit>; apps?: Record<string, Partial<FundingApp>>; fee?: bigint } = {}) {
   const sent: any[] = [];
-  const state = { refuse: false, estimates: 0, classReads: 0, estimateDetails: undefined as unknown, now: 1_000_000 };
+  const state = { refuse: false, estimates: 0, classReads: 0, nonceReads: [] as string[], usedNonces: new Set<string>(), estimateDetails: undefined as unknown, now: 1_000_000 };
   const bounds = { l2_gas: { max_amount: 1000n, max_price_per_unit: (over.fee ?? 1_000_000n) / 1000n } };
   const wide = limit({ txPerPeriod: 10_000, perAccountPerPeriod: 10_000 });
   const apps: Record<string, FundingApp> = {};
@@ -74,8 +77,17 @@ function context(over: { classHash?: string; anonymous?: Partial<FundingLimit>; 
   const funding = new MemoryFunding(policy, { now: () => state.now, requireCredentials: false });
   const ctx = {
     classHash: CLASS,
+    chainId: CHAIN_ID,
     funding,
-    provider: { getClassHashAt: async () => (state.classReads++, over.classHash ?? CLASS) },
+    provider: {
+      getClassHashAt: async () => (state.classReads++, over.classHash ?? CLASS),
+      // The account's `is_valid_outside_execution_nonce`: true unless the test marked the nonce used.
+      callContract: async (c: { entrypoint: string; calldata: string[] }) => {
+        expect(c.entrypoint).toBe('is_valid_outside_execution_nonce');
+        state.nonceReads.push(c.calldata[0]!);
+        return [state.usedNonces.has(c.calldata[0]!) ? '0x0' : '0x1'];
+      },
+    },
     relayer: {
       estimateInvokeFee: async (_call: unknown, details: unknown) => {
         state.estimateDetails = details;
@@ -88,7 +100,12 @@ function context(over: { classHash?: string; anonymous?: Partial<FundingLimit>; 
   } as unknown as SponsorContext;
   return { ctx, funding, sent, state, bounds };
 }
-const call = (account = ACCOUNT) => ({ account, calldata: ['0x1', '0x2'] });
+let nonces = 0;
+/** A session-signed outside execution from the account, each with a fresh SNIP-9 nonce unless one is given. */
+const call = (account = ACCOUNT, nonce = `0x${(++nonces).toString(16)}`) => ({
+  account,
+  calldata: outsideExecutionCall(account, [{ contractAddress: '0x456', entrypoint: 'transfer', calldata: ['0x789', '0x1', '0x0'] }], nonce, { executeBefore: 2_000_000_000 }, ['0x1', '0x2', '0x3', '0x4']).calldata as string[],
+});
 
 describe('sponsor request', () => {
   test('accepts an account and hex calldata', () => {
@@ -108,10 +125,21 @@ describe('sponsor request', () => {
 describe('sponsoring', () => {
   test('sends exactly one entry point, to the account, with the calldata given and the bounds that were checked', async () => {
     const { ctx, sent, bounds, state } = context();
-    const result = await sponsorOutsideExecution(call(), null, ctx);
+    const request = call(ACCOUNT, '0x77');
+    const result = await sponsorOutsideExecution(request, null, ctx);
     expect(result).toEqual({ transaction_hash: '0xabc' });
     expect(state.estimateDetails).toEqual({ skipValidate: false, tip: 0n });
-    expect(sent).toEqual([{ call: { contractAddress: ACCOUNT, entrypoint: 'execute_from_outside_v2', calldata: ['0x1', '0x2'] }, details: { resourceBounds: bounds, tip: 0n } }]);
+    expect(state.nonceReads).toEqual(['0x77']);
+    expect(sent).toEqual([{ call: { contractAddress: ACCOUNT, entrypoint: 'execute_from_outside_v2', calldata: request.calldata }, details: { resourceBounds: bounds, tip: 0n } }]);
+  });
+
+  test('a payload that is not an outside execution is refused before any RPC', async () => {
+    const { ctx, sent, state } = context();
+    expect(await status(sponsorOutsideExecution({ account: ACCOUNT, calldata: ['0x1', '0x2'] }, null, ctx))).toBe('400 BAD_CALLDATA');
+    const [caller, nonce, after, , ...rest] = call().calldata;
+    expect(await status(sponsorOutsideExecution({ account: ACCOUNT, calldata: [caller!, nonce!, after!, after!, ...rest] }, null, ctx))).toBe('400 BAD_OUTSIDE_WINDOW');
+    expect(sent).toHaveLength(0);
+    expect(state.classReads + state.nonceReads.length + state.estimates).toBe(0);
   });
 
   test('rechecks availability before reserving a nonce and after debiting, before broadcast', async () => {
@@ -451,7 +479,7 @@ describe('the relayer\'s failures keep their causes apart', () => {
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'reverted' })).toBe(0);
   });
 
-  test('a relayer nonce the gateway refused releases the attempt\'s debit; nothing else after the debit is released', async () => {
+  test('a send the gateway certainly refused releases the attempt\'s debit; one that may be in the pool stays debited', async () => {
     resetMetrics();
     const { ctx, funding, sent } = context({ anonymous: { txPerPeriod: 3 } });
     const execute = ctx.relayer.execute;
@@ -460,34 +488,49 @@ describe('the relayer\'s failures keep their causes apart', () => {
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
     expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_busy' })).toBe(1);
-    // Sender validation failed and the attempt stays debited.
+    // Sender validation failed: the gateway refused it, nothing is in the pool, released.
     sendFails(rpc(VALIDATION_FAILED, "('Kamui: invalid session')"));
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_VALIDATION_FAILED');
-    expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
-    // A duplicate means the pool already holds it; an unexpected error may conceal acceptance: both stay debited and are the node's.
-    sendFails(rpc(DUPLICATE));
-    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toBeInstanceOf(RpcError);
-    expect(funding.used('sponsor', 3_600_000, null)).toBe(2);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
+    // An unfunded relayer is a definite refusal too: released.
     sendFails(rpc(UNFUNDED));
     const { result } = await logged(() => status(sponsorOutsideExecution(call(), null, ctx)));
     expect(result).toBe('503 RELAYER_UNFUNDED');
-    expect(funding.used('sponsor', 3_600_000, null)).toBe(3);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
+    // A duplicate means the pool already holds it; an unexpected error may conceal acceptance: both stay debited and are the node's.
+    sendFails(rpc(DUPLICATE));
+    await expect(sponsorOutsideExecution(call(), null, ctx)).rejects.toBeInstanceOf(RpcError);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_validation_failed' })).toBe(1);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'failed' })).toBe(1);
     expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'relayer_unfunded' })).toBe(1);
-    // The budget of 3 is spent by the three attempts that stayed debited, not by the released one.
-    (ctx.relayer as any).execute = execute;
-    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('429 FUNDING_CAP');
-    expect(sent).toHaveLength(0);
-  });
-
-  test('a released attempt leaves room for the retry', async () => {
-    const { ctx, sent } = context({ anonymous: { txPerPeriod: 1 } });
-    const execute = ctx.relayer.execute;
-    (ctx.relayer as any).execute = async () => { throw rpc(NONCE_REFUSED); };
-    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
+    // The budget of 3 holds only the attempt that may be in the pool.
     (ctx.relayer as any).execute = execute;
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('429 FUNDING_CAP');
+    expect(sent).toHaveLength(2);
+  });
+
+  test('a signed request whose send the gateway refused can be paid for again: no SPONSOR_NONCE_IN_FLIGHT', async () => {
+    const { ctx, sent } = context({ anonymous: { txPerPeriod: 5 } });
+    const request = call();
+    const execute = ctx.relayer.execute;
+    (ctx.relayer as any).execute = async () => { throw rpc(UNFUNDED); };
+    await logged(async () => expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('503 RELAYER_UNFUNDED'));
+    (ctx.relayer as any).execute = execute;
+    expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('ok');
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a released attempt leaves room for the retry, with the same signed request', async () => {
+    const { ctx, sent } = context({ anonymous: { txPerPeriod: 1 } });
+    const request = call();
+    const execute = ctx.relayer.execute;
+    (ctx.relayer as any).execute = async () => { throw rpc(NONCE_REFUSED); };
+    expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('503 RELAYER_BUSY');
+    (ctx.relayer as any).execute = execute;
+    expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('ok');
     expect(sent).toHaveLength(1);
   });
 
@@ -508,5 +551,67 @@ describe('the relayer\'s failures keep their causes apart', () => {
     (ctx.relayer as any).execute = async () => { throw rpc(NONCE_REFUSED); };
     expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('503 RELAYER_BUSY');
     expect(debits).toBe(1);
+  });
+});
+
+describe('one paid attempt per signed outside execution', () => {
+  test('the same request sent again is 409 SPONSOR_NONCE_IN_FLIGHT: debited once, broadcast once', async () => {
+    resetMetrics();
+    const { ctx, funding, sent, state } = context({ anonymous: { txPerPeriod: 10 } });
+    const request = call();
+    expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('ok');
+    // The chain has not consumed the nonce yet (the first send is in the pool), so only the ledger can know.
+    expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('409 SPONSOR_NONCE_IN_FLIGHT');
+    expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('409 SPONSOR_NONCE_IN_FLIGHT');
+    expect(sent).toHaveLength(1);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
+    expect(state.estimates).toBe(3);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'sponsored' })).toBe(1);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'refused_nonce_in_flight' })).toBe(2);
+    // Another nonce from the same account, and the same nonce from another account, are their own attempts.
+    expect(await status(sponsorOutsideExecution(call(), null, ctx))).toBe('ok');
+    expect(await status(sponsorOutsideExecution(call(OTHER_ACCOUNT, sponsorNonce(request.calldata)), null, ctx))).toBe('ok');
+    expect(sent).toHaveLength(3);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(3);
+  });
+
+  test('a nonce the account reports consumed is 409 SPONSOR_NONCE_USED before the estimate, and nothing is debited', async () => {
+    resetMetrics();
+    const { ctx, funding, sent, state } = context();
+    const request = call(ACCOUNT, '0x55');
+    state.usedNonces.add('0x55');
+    expect(await status(sponsorOutsideExecution(request, null, ctx))).toBe('409 SPONSOR_NONCE_USED');
+    expect(state.nonceReads).toEqual(['0x55']);
+    expect(state.estimates).toBe(0);
+    expect(sent).toHaveLength(0);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(0);
+    expect(metrics.sponsor.get({ budget: 'anonymous', decision: 'refused_nonce_used' })).toBe(1);
+    // The account's next nonce goes through.
+    expect(await status(sponsorOutsideExecution(call(ACCOUNT, '0x56'), null, ctx))).toBe('ok');
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a changed signature or call does not buy a second attempt for the same nonce; an uncertain send keeps it taken', async () => {
+    const { ctx, funding, sent } = context();
+    const execute = ctx.relayer.execute;
+    (ctx.relayer as any).execute = async () => { throw new Error('socket hang up'); };
+    await expect(sponsorOutsideExecution(call(ACCOUNT, '0x99'), null, ctx)).rejects.toThrow('socket hang up');
+    (ctx.relayer as any).execute = execute;
+    const changed = { account: ACCOUNT, calldata: outsideExecutionCall(ACCOUNT, [{ contractAddress: '0x456', entrypoint: 'approve', calldata: ['0x789', '0x2', '0x0'] }], '0x99', { executeBefore: 2_000_000_001 }, ['0x9', '0x8', '0x7', '0x6']).calldata as string[] };
+    expect(await status(sponsorOutsideExecution(changed, null, ctx))).toBe('409 SPONSOR_NONCE_IN_FLIGHT');
+    expect(sent).toHaveLength(0);
+    expect(funding.used('sponsor', 3_600_000, null)).toBe(1);
+  });
+
+  test('the debit id binds the chain, the account and the nonce under this route\'s own tag', () => {
+    const id = sponsorDebitId(CHAIN_ID, ACCOUNT, '0x41');
+    expect(id).toBe(hash.computePoseidonHashOnElements([shortStringFelt('kamui.sponsor.v1'), CHAIN_ID, ACCOUNT, '0x41']));
+    expect(sponsorDebitId(CHAIN_ID, ACCOUNT, '0x0041')).toBe(id);
+    expect(sponsorDebitId(CHAIN_ID, ACCOUNT, '0x42')).not.toBe(id);
+    expect(sponsorDebitId(CHAIN_ID, OTHER_ACCOUNT, '0x41')).not.toBe(id);
+    expect(sponsorDebitId('0x534e5f4d41494e', ACCOUNT, '0x41')).not.toBe(id);
+    // Never the wallet route's reservation for the same nonce.
+    expect(hash.computePoseidonHashOnElements([shortStringFelt('kamui.wallet.v1'), CHAIN_ID, ACCOUNT, '0x41'])).not.toBe(id);
+    expect(sponsorNonce(call(ACCOUNT, '0x41').calldata)).toBe('0x41');
   });
 });

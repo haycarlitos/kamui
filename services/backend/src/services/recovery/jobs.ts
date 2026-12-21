@@ -29,7 +29,10 @@ export type RecoveryJournal = { beforeSend(intent: TransactionIntent): Awaitable
 export type RecoveryJobOptions = {
   /** `chainId:classHash` of the current class. A store bound to anything else refuses to open... */
   binding?: string;
-  /** ...unless it is bound to one of these (`chainId:legacyClass`): then it is rebound to `binding` once. */
+  /**
+   * ...unless it is bound to one of these (`chainId:legacyClass`): then it opens and keeps that
+   * binding, so an image from before the class change still opens it after a rollback.
+   */
   legacyBindings?: readonly string[];
   maxActive?: number; maxRetained?: number; retentionMs?: number; now?: () => number;
 };
@@ -68,10 +71,10 @@ export class RecoveryJobs {
     if (options.binding) {
       const binding = this.db.query("SELECT value FROM recovery_meta WHERE key = 'binding'").get() as { value: string } | null;
       if (binding && !sameBinding(binding.value, options.binding)) {
-        // A store from before a class change follows the deployment to the current class, once.
+        // A store from before a class change opens as it is. Its binding is not rewritten: the
+        // image it was written by must still open it if the deployment is rolled back.
         if (!options.legacyBindings?.some((legacy) => sameBinding(legacy, binding.value))) { this.db.close(); throw new Error('RECOVERY_DB_NETWORK_MISMATCH'); }
-        this.db.query("UPDATE recovery_meta SET value = ? WHERE key = 'binding'").run(options.binding);
-        log('info', 'recovery_db_rebound', { from: binding.value, to: options.binding });
+        log('info', 'recovery_db_legacy_binding', { binding: binding.value, current: options.binding });
       }
       this.db.query("INSERT OR IGNORE INTO recovery_meta (key, value) VALUES ('binding', ?)").run(options.binding);
     }

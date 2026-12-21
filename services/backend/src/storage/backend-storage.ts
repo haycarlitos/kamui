@@ -11,7 +11,7 @@ import type { AccountClasses } from '@kamui/shared/account-classes';
 
 /**
  * What the recovery store is bound to: `chainId:classHash` of the current class, and the same
- * for each legacy class, from which a store written before a class change is rebound once.
+ * for each legacy class: a store written before a class change opens with its binding unchanged.
  */
 export type RecoveryBinding = { current: string; legacy: readonly string[] };
 

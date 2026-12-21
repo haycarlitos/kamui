@@ -8,6 +8,7 @@ import { MemoryFunding, disabledFundingPolicy, type FundingDebit, type GuardianR
 import { parseGuardianRecovery, sponsorGuardianRecovery, type GuardianRecoveryContext, type GuardianRecoveryRequest } from './guardian-recovery';
 import { forgetRelayerNonce, signedTransactionHash } from './transaction';
 import { sponsorOutsideExecution } from './sponsor';
+import { outsideExecutionCall } from '../../../../../sdk/src/outside';
 import fixture from './fixtures/invoke-v3.json';
 
 const now = 1_800_000_000, chainId = fixture.chainId, account = '0x123', classHash = '0x456';
@@ -290,11 +291,12 @@ test('a recovery that follows a sponsored send on the same relayer takes the nex
   relayer.execute = async (_call: unknown, details: unknown) => { sent.push(details); return { transaction_hash: '0xabc' }; };
   const wide = { txPerPeriod: 1000, periodSeconds: 3600, perAccountPerPeriod: 1000, maxFeePerTx: 10n ** 18n, maxFeePerPeriod: 10n ** 21n, perAccountMaxFeePerPeriod: 10n ** 21n };
   const sponsorCtx = {
-    classHash, relayer,
-    provider: { getClassHashAt: async () => classHash },
+    classHash, relayer, chainId: fixture.chainId,
+    provider: { getClassHashAt: async () => classHash, callContract: async () => ['0x1'] },
     funding: new MemoryFunding({ global: wide, operations: { sponsor: wide, deployment: wide, recovery: wide, wallet: wide }, apps: {}, anonymous: wide, allowExternalPaymaster: false }, { now: () => now, requireCredentials: false }),
   } as any;
-  await sponsorOutsideExecution({ account, calldata: ['0x1', '0x2'] }, null, sponsorCtx);
+  const sponsored = outsideExecutionCall(account, [{ contractAddress: '0x456', entrypoint: 'transfer', calldata: ['0x789', '0x1', '0x0'] }], '0x1', { executeBefore: 2_000_000_000 }, ['0x1', '0x2', '0x3', '0x4']);
+  await sponsorOutsideExecution({ account, calldata: sponsored.calldata as string[] }, null, sponsorCtx);
   expect(sent[0].nonce).toBe(7n);
   const result = await sponsorGuardianRecovery(initiate(), ctx);
   expect(result.transaction_hash).toBe(seen.sent[0]!);

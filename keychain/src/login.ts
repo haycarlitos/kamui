@@ -31,7 +31,9 @@ import {
   type PepperFile,
 } from '../../sdk/src';
 import { askToKeepStorage, consumePending, loadKnownSignIns, loadLogin, loadPendingAccount, loadPendingDevice, loadPendingGuardianRecovery, saveLogin, savePendingAccount, savePendingDevice, saveKnownSignIns, savePendingPepperFile, savePrevious, takePendingPepperFile, type AccountRecord } from './vault';
-import { accountLeftBehind, signInSubject, withSignIn, type KnownSignIn } from './returning';
+import { accountLeftBehind, lastSignIn, signInSubject, withSignIn, type KnownSignIn } from './returning';
+import { EVICTION_REFUSED, OWNERS_UNCHECKED, OWNERS_UNREADABLE, evictionQuestion, ownerEvictedBySignIn } from './eviction';
+import { declined } from './explain';
 import { isKnownClass, provesHere, servedClass, servedClasses } from './account-classes';
 import { showGuardianRecovery } from './recover-guardian';
 import { rpId, signingFor, storedStarkOwner } from './owner';
@@ -503,20 +505,68 @@ async function rememberSignIn(record: AccountRecord): Promise<void> {
 }
 
 /**
+ * A read of the chain that a sign-in must not guess about. When it fails, the page says the check
+ * could not be made and offers to try again; declining stops the sign-in with `stopped`.
+ */
+async function readOrAsk<T>(read: () => Promise<T>, couldNotCheck: string, stopped: string): Promise<T> {
+  for (;;) {
+    try {
+      return await read();
+    } catch {
+      if (!(await ask(couldNotCheck, 'Try again'))) throw declined(stopped);
+    }
+  }
+}
+
+/**
  * Asks before a sign-in creates an account when the same sign-in last opened another account on
  * this device and that one still exists (`returning.ts`). Saying no stops the sign-in with nothing
- * created and says how to reach the other account.
+ * created and says how to reach the other account. When the chain cannot be read, the question is
+ * whether to try again: a failed read never passes for "no account there".
  */
 async function confirmNewAccount(signIn: KnownSignIn, iss: string): Promise<void> {
   const known = await loadKnownSignIns().catch((): KnownSignIn[] => []);
-  // Only "not deployed" is false; any other failed read throws, and `accountLeftBehind` then asks nothing.
+  const last = lastSignIn(known, signIn);
+  if (!last || sameFelt(last.account, signIn.account)) return;
+  const { couldNotCheck, stopped, back } = uncheckedWords(last.account);
+  // Only "not deployed" is false; any other failed read throws, and `accountLeftBehind` passes it on.
   const deployed = (account: string) => new KamuiReader(provider, account).isDeployed();
-  const previous = await accountLeftBehind(known, signIn, deployed);
+  const previous = await readOrAsk(() => accountLeftBehind(known, signIn, deployed), couldNotCheck, stopped);
   if (!previous) return;
   const service = Object.values(ISSUERS).find((issuer) => issuer.iss === iss)?.name ?? 'this';
   const question = `The last time you signed in here with this ${service} account, it opened your Kamui account ${short(previous)}. This time the sign-in leads to ${short(signIn.account)}, where there is no account yet. Continuing creates a new, empty account; nothing moves from ${short(previous)}.`;
   if (await ask(question, 'Create a new account')) return;
-  throw new Error(`Nothing was created. To get back to ${short(previous)}, sign in with a passkey of that account, or start again and choose its recovery file.`);
+  throw new Error(`Nothing was created. ${back}`);
+}
+
+/**
+ * Asks before a sign-in on a full account replaces an owner (`eviction.ts`): the account keeps at
+ * most MAX_OWNERS owners, and a login adds this device's key by replacing the oldest one, which
+ * may be a passkey or a wallet. Saying no stops the sign-in with nothing changed. When the owners
+ * cannot be read, the question is whether to try again: a failed read never passes for a free slot.
+ */
+/**
+ * What a sign-in says when Starknet cannot be read to tell which account it opens: naming the
+ * account this sign-in opened here last time, when there is one.
+ */
+function uncheckedWords(lastAccount: string | undefined) {
+  if (!lastAccount) {
+    return { couldNotCheck: 'Kamui could not check on Starknet which Kamui account this sign-in opens. Nothing was created.', stopped: 'Nothing was created. Sign in again in a moment.', back: '' };
+  }
+  const back = `To get back to ${short(lastAccount)}, sign in with a passkey of that account, or start again and choose its recovery file.`;
+  return {
+    couldNotCheck: `Kamui could not check on Starknet whether this sign-in opens your account ${short(lastAccount)}, the one it opened here last time, or creates a new one. Nothing was created.`,
+    stopped: `Nothing was created. ${back}`,
+    back,
+  };
+}
+
+async function confirmEviction(account: string, deviceKey: string): Promise<void> {
+  const reader = new KamuiReader(provider, account);
+  const eviction = await readOrAsk(() => ownerEvictedBySignIn(reader, deviceKey), OWNERS_UNREADABLE, OWNERS_UNCHECKED);
+  if (!eviction) return;
+  if (await ask(evictionQuestion(eviction), 'Yes, sign in here')) return;
+  throw declined(EVICTION_REFUSED);
 }
 
 export async function finishLogin() {
@@ -566,6 +616,8 @@ async function finishLoginHeld() {
     // A recovery file names its account: the file decides, and nothing is asked. A move creates
     // the new account on purpose, and signing in to the previous one creates nothing.
     if (!fromFile && !movingFrom && !asPrevious) await confirmNewAccount({ subject, chainId, account: record.account }, response.claims.iss);
+    // Whichever way the account was named: when it is full, the login replaces its oldest owner. Ask first.
+    await confirmEviction(record.account, device.publicKey);
     await savePendingAccount(record);
     login = await proveAndSubmit(record, served, taken, pepper, tell);
   } finally {
@@ -638,14 +690,18 @@ async function pepperAndClass(taken: TakenAttempt, chainId: string, tell: (text:
   let leftBehind: { account: string; classHash: string } | undefined;
   if (!forClass && servedClasses().length > 1) {
     tell('Checking your account on Starknet…');
-    let found: Awaited<ReturnType<typeof deployedAccounts>>;
-    try {
-      // Only "not deployed" skips a class: a read that fails for another reason stops here,
-      // or a returning user would be sent to a new, empty account on the current class.
-      found = await deployedAccounts(servedClasses().map((served) => served.classHash), response.claims, pepper.pepper, provider);
-    } catch {
-      throw new Error('Your account could not be looked up on Starknet. Nothing was changed; try again in a moment.');
-    }
+    // Only "not deployed" skips a class: a read that fails for another reason asks to try again
+    // (as confirmNewAccount does), or a returning user would be sent to a new, empty account on
+    // the current class.
+    const subject = await signInSubject(response.claims.iss, response.claims.sub);
+    const known = await loadKnownSignIns().catch((): KnownSignIn[] => []);
+    const last = lastSignIn(known, { subject, chainId, account: '0x0' });
+    const { couldNotCheck, stopped } = uncheckedWords(last?.account);
+    const found = await readOrAsk(
+      () => deployedAccounts(servedClasses().map((served) => served.classHash), response.claims, pepper.pepper, provider),
+      couldNotCheck,
+      stopped,
+    );
     if (found[0]) classHash = found[0].classHash;
     // An account on the current class and one on a legacy class: the sign-in goes to the current
     // one, and remembers the other so its funds can be moved (src/migration.ts).

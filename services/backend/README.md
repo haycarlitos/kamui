@@ -2,7 +2,7 @@
 
 The services behind a login: the API authenticates deployments and relays browser-generated proofs; the selected hosted beta uses manual Google registry administration off-server and an independent read-only watcher. Historical automatic rotator code remains for local tooling/tests and is excluded from the lean host. The api also sponsors transactions and keeps the session registry.
 
-It started as upstream's backend (keep-starknet-strange/social-account, MIT). The Kamui changes are listed in `THIRD_PARTY.md`. It has had one audit pass (findings #2, #3 and #4 are fixed here) and is not production-ready: see "Not done".
+It started as upstream's backend (keep-starknet-strange/social-account, MIT). The Kamui changes are listed in `THIRD_PARTY.md`. It has had one audit pass (findings #2, #3 and #4 are fixed here). It serves the hosted keychain on Starknet mainnet since 15 December 2026 (`https://keychain.kamui.page/api`, behind the keychain's proxy; `contracts/docs/mainnet-foundation-registry.md`, "Go-live") and on Sepolia, with no third-party audit; what has not been exercised live or reviewed is listed under "Not done".
 
 ## What it does
 
@@ -192,7 +192,7 @@ bun run service:rotator
 bun run service:watcher
 ```
 
-`deployments.env` points at upstream's registry and prover executor on Sepolia and at the Kamui class declared there on 2026-11-12. The browser RPC must serve the fixed-block state and storage proofs (`starknet_getStorageProof`) the Wasm executor needs, for blocks about 100 behind the tip, not only the newest block: in the S1 spike `api.zan.top` public Sepolia did, `starknet-sepolia-rpc.publicnode.com` did not ([`spikes/s1/README.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/README.md), archived).
+`deployments.env` holds the Sepolia registry, prover executor and account class. On mainnet the class, its registry and its executor come from `packages/shared/src/class-registry.ts` and the operator's environment (`infra/gcp/README.md`); the API refuses to start with settings that disagree with that table. The browser RPC must serve the fixed-block state and storage proofs (`starknet_getStorageProof`) the Wasm executor needs, for blocks about 100 behind the tip, not only the newest block: in the S1 spike `api.zan.top` public Sepolia did, `starknet-sepolia-rpc.publicnode.com` did not ([`spikes/s1/README.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/README.md), archived).
 
 In development, `CHAIN_ID` (for example `SN_SEPOLIA`) lets services resolve their configured chain before background RPC confirmation. The selected hosted API additionally requires its read-only offline-admin startup check to succeed, so it will not start or read its signer while those registry views are unavailable.
 

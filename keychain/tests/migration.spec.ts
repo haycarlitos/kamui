@@ -132,6 +132,34 @@ test.describe('moving to a new account', () => {
     await expect(page.getByRole('heading', { name: MOVE_HEADING })).toHaveCount(0);
   });
 
+  test('a balance that cannot be read keeps the move open: no "Nothing to move", no finishing', async ({
+    page,
+    context,
+  }) => {
+    const world = legacyWorld();
+    world.balances.delete(BigInt(STRK));
+    world.balancesUnreadable = new Set([BigInt(ETH)]);
+    await installFakes(context, world);
+    await signInWithGoogle(page);
+    await page.locator('#move-account ~ ul').getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByText('Your new account exists, and this device is one of its owners.')).toBeVisible(
+      signingIn,
+    );
+    await expect(
+      page.getByText('Move your funds: some balances of the previous account could not be read yet.'),
+    ).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'could not be read' })).toBeVisible();
+    await expect(page.getByText('Nothing to move', { exact: false })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Finish/ })).toHaveCount(0);
+    // Once the read works, the page offers to finish.
+    world.balancesUnreadable.clear();
+    await page.reload();
+    await expect(
+      page.getByText('Nothing to move: the previous account holds none of the tokens Kamui moves.'),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Finish moving' })).toBeVisible();
+  });
+
   test('a move interrupted while its submission was in flight is finished on the next visit, with the same key', async ({
     page,
     context,

@@ -50,6 +50,6 @@ agent asked to change the keychain, the SDK or the contracts starts there.
 
 The skill and the docs cover Kamui. Three things only you know:
 
-- **Which keychain**, and on which network. The hosted Sepolia keychain is `https://sepolia.kamui.page`; a mainnet keychain is the Foundation's to name.
+- **Which keychain**, and on which network. The hosted keychains are `https://keychain.kamui.page` on mainnet and `https://sepolia.kamui.page` on Sepolia.
 - **Your app's credentials**, kept in your server's environment, never in a file the agent commits. The skill tells the agent to read them from `KAMUI_APP_KEY` and `KAMUI_SPONSOR_TOKEN`.
 - **Your preset's id**, if the app has a [reviewed preset](/guide/presets). With it, the keychain shows your contract and method names instead of addresses and selectors.

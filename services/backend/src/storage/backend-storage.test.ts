@@ -37,8 +37,8 @@ test('a leftover REGISTRY_JOURNAL_MODE other than DELETE is logged as ignored', 
   }
 });
 
-test('a recovery store bound to a legacy class is rebound to the current one once, and logged; any other binding refuses', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'kamui-rebind-'));
+test('a recovery store bound to a legacy class opens with its binding unchanged, and logged; any other binding refuses', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kamui-legacy-binding-'));
   const env = { REGISTRY_DB: join(dir, 'registry.sqlite'), RECOVERY_DB: join(dir, 'recovery.sqlite') };
   const lines: string[] = [];
   const previous = setLogSink((line) => { lines.push(line); });
@@ -46,11 +46,10 @@ test('a recovery store bound to a legacy class is rebound to the current one onc
     await (await openBackendStorage(env, '0x534e5f5345504f4c4941:0x1', () => {})).close();
     await expect(openBackendStorage(env, '0x534e5f5345504f4c4941:0x2', () => {})).rejects.toThrow('RECOVERY_DB_NETWORK_MISMATCH');
     await (await openBackendStorage(env, { current: '0x534e5f5345504f4c4941:0x2', legacy: ['0x534e5f5345504f4c4941:0x1'] }, () => {})).close();
-    expect(lines.map((line) => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'recovery_db_rebound', from: '0x534e5f5345504f4c4941:0x1', to: '0x534e5f5345504f4c4941:0x2' })]);
-    // Rebound: the plain current binding opens it, and the old binding no longer does.
-    await (await openBackendStorage(env, '0x534e5f5345504f4c4941:0x2', () => {})).close();
-    await expect(openBackendStorage(env, '0x534e5f5345504f4c4941:0x1', () => {})).rejects.toThrow('RECOVERY_DB_NETWORK_MISMATCH');
-    expect(lines).toHaveLength(1);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([expect.objectContaining({ event: 'recovery_db_legacy_binding', binding: '0x534e5f5345504f4c4941:0x1', current: '0x534e5f5345504f4c4941:0x2' })]);
+    // Not rewritten: the image from before the class change (current 0x1, no legacy list) still opens it after a rollback.
+    await (await openBackendStorage(env, '0x534e5f5345504f4c4941:0x1', () => {})).close();
+    await expect(openBackendStorage(env, { current: '0x534e5f5345504f4c4941:0x3', legacy: ['0x534e5f5345504f4c4941:0x2'] }, () => {})).rejects.toThrow('RECOVERY_DB_NETWORK_MISMATCH');
   } finally {
     setLogSink(previous);
     rmSync(dir, { recursive: true, force: true });
@@ -125,7 +124,7 @@ describe.skipIf(!url)('PostgreSQL backend storage factory (explicit disposable d
   });
 });
 
-test('bindings compare the class as a felt, so a legacy hash written with other padding or case still rebinds', () => {
+test('bindings compare the class as a felt, so a legacy hash written with other padding or case still matches', () => {
   expect(sameBinding('0x534e5f4d41494e:0x0abc', '0x534e5f4d41494e:0xABC')).toBe(true);
   expect(sameBinding('0x534e5f4d41494e:0xabc', '0x534e5f5345504f4c4941:0xabc')).toBe(false);
   expect(sameBinding('0x534e5f4d41494e:0xabc', '0x534e5f4d41494e:0xabd')).toBe(false);

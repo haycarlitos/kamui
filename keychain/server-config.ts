@@ -58,6 +58,20 @@ export function trustProxySetting(value: string | undefined, production: boolean
 }
 
 /** The X-Forwarded-For to send to the API, or undefined to send none. */
+/**
+ * KEYCHAIN_HSTS: whether every response carries Strict-Transport-Security. The keychain cannot
+ * tell how a request reached it: behind Cloud Run and a load balancer every request arrives over
+ * plain http, and X-Forwarded-Proto is a header any client can write on a path without a trusted
+ * proxy. So the operator says it: `true` wherever the public origin is served over https only,
+ * which is every deployment with KEYCHAIN_PUBLIC_ORIGIN. Off by default, so the local http server
+ * sends none. No `preload`: that is a one-way registration the operator submits on purpose.
+ */
+export function hstsHeader(value: string | undefined): string | null {
+  if (value === undefined || value === '' || value === 'false') return null;
+  if (value === 'true') return 'max-age=31536000; includeSubDomains';
+  throw new Error('KEYCHAIN_HSTS must be true or false');
+}
+
 export function forwardedFor(incoming: string | null, peer: string | undefined, trust: TrustProxy): string | undefined {
   if (trust.mode === 'hops') {
     const chain = (incoming ?? '').split(',').map((part) => part.trim()).filter(Boolean);

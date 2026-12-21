@@ -28,6 +28,8 @@ type SpendingLimit = {
 
 The keychain shows the user every contract and function, the expiry, the call and fee caps, and each spending limit with the token's name and exact amount. It also tells them the session can sign messages for app authentication while it lasts. With a [preset](/guide/presets), the contracts and functions are shown by the names the review gave them.
 
+Without `maxFeePerTx` the session is **sponsored only**: the request carries a fee cap of 0, the approval screen says every transaction is paid by Kamui, and the account refuses to pay a fee for the session's calls. Set `maxFeePerTx` only if your app needs [self-paid session transactions](#self-paid-session-transactions); the screen then names the cap the account may spend per transaction.
+
 ## Rules the keychain enforces
 
 The keychain refuses these requests whatever the user clicks:
@@ -38,6 +40,27 @@ The keychain refuses these requests whatever the user clicks:
 | No call to the user's account itself, and none of the blocked entry points (`upgrade`, session and owner management). | A site must never be able to change who controls the account. |
 | The scope names at least one contract and at most 64 entries. | No wildcard sessions from apps. |
 | `validUntil` is in the future, `maxCalls` is a positive integer. | |
+
+## What a spending limit covers
+
+A spending limit is keyed by the session and one token, and the account checks it when the session calls **that token** with one of four functions: `transfer`, `approve`, `increase_allowance` or `increaseAllowance`. The amount in the call's second argument is counted against the per-call and per-window amounts. Nothing else is metered:
+
+- `transfer_from` and `transferFrom` on the token, and `permit`, are not counted.
+- A contract in the session's scope that already holds an allowance from the account (a router, a game, a marketplace the user approved earlier as an owner) can pull that allowance with `transferFrom` from inside its own function, and no limit is consulted, because the session never called the token.
+- NFT contracts: `approve(to, token_id)` and `transfer_from` on an ERC-721 are not spending calls; a limit set on an NFT contract bounds nothing.
+
+So a limit bounds what the session itself moves out of the account through the token's own transfer and approval functions. Keep contracts that hold an allowance from the account out of a session's scope unless you accept that exposure, and never present a limit to users as a cap on everything the session can cost them.
+
+### Finding the entries no limit meters
+
+On chain, a limit counts only `transfer`, `approve`, `increase_allowance` and `increaseAllowance` on the token it names (`is_spending_selector` in `contracts/src/session/spending.cairo`). A scope that lists `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from` or `safeTransferFrom` on a token lets the session move whatever an allowance permits with no limit. `unmeteredSpendingEntrypoints(scope)` lists those entries, so you can leave them out of the scope, or show them for what they are:
+
+```ts
+import { unmeteredSpendingEntrypoints } from '@starknetfoundation/kamui-sdk';
+
+const uncovered = unmeteredSpendingEntrypoints({ kind: 'contracts', calls });
+// e.g. [{ to: TOKEN, entrypoint: 'transfer_from' }]: no limit on TOKEN bounds this entry
+```
 
 ## How many calls
 
@@ -59,6 +82,33 @@ if (!prepared) {
 Prepare one call at a time per connection: two `sessionCall`s running at once get the same nonce, and the second transaction is refused. A call you prepared and never sent leaves its nonce free; `sessionCall` finds such leftovers once the rest of the range is used, at the cost of one read per nonce, once.
 
 When the range is used up, `sessionCall` returns `null`.
+
+## How long a signed call stays valid
+
+A call `sessionCall` signs is a bearer object: whoever holds it (your sponsor route, a proxy, a log that kept the request body) can submit it at any moment inside its time window, in any order relative to your other calls. Its nonce stops it from being sent twice; nothing else bounds when. So the window is short by default: a call is valid for 600 seconds from when it is signed, or until the session's `validUntil` if that comes first, and may be submitted by anyone.
+
+`sessionCall` and `KamuiWallet.execute` take the same options to change that:
+
+```ts
+await sessionCall(connection, calls, provider, { validFor: 60 }); // one minute
+await sessionCall(connection, calls, provider, { executeBefore: connection.session.validUntil }); // as long as the session lives
+await sessionCall(connection, calls, provider, { executeAfter: startsAt, caller: RELAYER }); // not before a time, only from one address
+await wallet.execute(calls, { validFor: 60 });
+new KamuiWallet({ keychainUrl, provider, session, sponsor, window: { validFor: 60 } }); // for every call of the wallet
+```
+
+| Option | |
+|---|---|
+| `validFor` | Seconds from now (default 600). Never past the session's `validUntil`. |
+| `executeBefore` | The end of the window, unix seconds, taken as is; `validFor` is then ignored. |
+| `executeAfter` | The start of the window, unix seconds (default 0: none). |
+| `caller` | The only address that may submit the call (default anyone). Kamui's backend refuses a named caller with `PAYMASTER_CALLER_MUST_BE_ANY` when it sends through its external paymaster. |
+
+What to know:
+
+- The account checks the window against block time: `execute_after < block timestamp < execute_before`. Block time can run a little behind your device's clock, so leave `executeAfter` at 0 unless you need it, and do not sign with a window of a few seconds.
+- Sign right before you send. A call prepared early and sent after its window closed is refused by the account; its nonce stays free, like that of any call that was never sent (above).
+- Kamui's sponsor route accepts any window whose end comes after its start; it neither shortens nor extends it.
 
 ## Renewing a session
 
@@ -94,7 +144,8 @@ Each renewal costs the user a trip to the keychain, so ask for enough to make it
 
 - **`maxCalls`**: your expected number of sponsored transactions until `validUntil`, with headroom (two to three times). A large number costs nothing on chain: the range is reserved, not stored. It is shown to the user as is.
 - **`validUntil`**: as long as a user would expect to stay signed in to your app on this device. Days to weeks for a game; hours for anything that moves value.
-- **Spending limits** are what bound the damage, not `maxCalls`. Keep them tight and the other two generous.
+- **Ceilings.** Kamui's backend pays to register a session only within its operator's limits: by default `validUntil` at most 30 days ahead, `maxCalls` at most 10,000 and `maxFeePerTx` at most 5 STRK (0, every transaction sponsored, always passes). A request above them is refused before anything is paid, with `WALLET_SESSION_TOO_LONG`, `WALLET_SESSION_TOO_MANY_CALLS` or `WALLET_SESSION_FEE_TOO_HIGH` (see [Errors](/reference/errors)).
+- **Spending limits** bound what a stolen session key can move through the token calls they cover ([what they do not cover](#what-a-spending-limit-covers)); `maxCalls` bounds nothing of value. Keep the limits tight and the scope free of contracts that hold an allowance, and the other two generous.
 - **Renew ahead of time**, at a moment that suits the user: when fewer than about 10% of the calls or of the time are left, and never in the middle of an action. `prepared.offset + 1` is how many calls are used when nonces are used in order; `connection.session.validUntil` is the deadline.
 
 ## When a session ends

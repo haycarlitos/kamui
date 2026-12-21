@@ -7,7 +7,7 @@ import { installProverFake } from './prover-fake';
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
+import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
 import { identity } from '../../sdk/src/address';
 
 export const KEYCHAIN = 'http://localhost:5183';
@@ -112,6 +112,12 @@ export type World = {
   pepper?: string;
   /** When set, only this address is deployed; every other address is "Contract not found". */
   onlyDeployed?: string;
+  /** The node cannot say whether any address is deployed: `starknet_getClassHashAt` fails with an error that is not "Contract not found". */
+  classHashUnreadable?: boolean;
+  /** The node cannot read the account's owners: `get_owners` and `get_owner_at` fail. */
+  ownersUnreadable?: boolean;
+  /** Tokens whose `balance_of` fails, as a node that rate-limits the read would. */
+  balancesUnreadable?: Set<bigint>;
   /** The session registry's records, by session key (hex without leading zeros). */
   registry: Map<string, any>;
   /** Every request the registry got, accepted or not. */
@@ -289,6 +295,7 @@ function otherContractCall(world: World, contract: string, entry: bigint, callda
   const token = world.tokens.get(BigInt(contract));
   if (token && entry === selector('symbol')) return [`0x${Buffer.from(token.symbol).toString('hex')}`];
   if (token && entry === selector('decimals')) return [hex(token.decimals)];
+  if (token && entry === selector('balance_of') && world.balancesUnreadable?.has(BigInt(contract))) throw new Error('fake chain: the balance cannot be read');
   if (token && entry === selector('balance_of')) return u256(balanceOf(world, BigInt(contract), BigInt(calldata[0]!)));
   throw new Error(`contract ${contract} has no such entry point`);
 }
@@ -332,10 +339,12 @@ const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: str
   ['is_owner', (world, calldata, contract) => [slots(world, contract).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
   ['is_valid_signature', isValidSignature],
   ['get_owners', (world, _calldata, contract) => {
+    if (world.ownersUnreadable) throw new Error('fake chain: the owners cannot be read');
     const all = slots(world, contract).map((o) => ownerKey(o.kind, o.pubkey));
     return [hex(all.length), ...all];
   }],
   ['get_owner_at', (world, calldata, contract) => {
+    if (world.ownersUnreadable) throw new Error('fake chain: the owners cannot be read');
     const owner = slots(world, contract)[Number(BigInt(calldata[0]!))];
     return owner ? [owner.kind, hex(owner.pubkey.length), ...owner.pubkey] : ['0x0', '0x0'];
   }],
@@ -402,6 +411,7 @@ function rpc(world: World, method: string, params: any): unknown {
       return 100;
     case 'starknet_getClassHashAt': {
       const address = String(params.contract_address ?? params[1] ?? params[0]);
+      if (world.classHashUnreadable) throw { code: -32000, message: 'fake chain: the node is unavailable' };
       if (!deployedAt(world, address) || (world.onlyDeployed && BigInt(address) !== BigInt(world.onlyDeployed))) throw { code: 20, message: 'Contract not found' };
       return same(address, LEGACY_ACCOUNT) ? LEGACY_CLASS_HASH : CLASS_HASH;
     }
@@ -701,10 +711,19 @@ export async function installFakes(context: BrowserContext, world: World) {
     world.recoverRequests.push(request);
     // The same key may already own the account (a move keeps the device key): no second slot.
     const owners = starkOwnersOf(world, String(request.account));
-    if (!owners.some((owner) => same(owner, request.newPubkey))) owners.push(request.newPubkey);
     if (same(String(request.account), LEGACY_ACCOUNT)) {
+      if (!owners.some((owner) => same(owner, request.newPubkey))) owners.push(request.newPubkey);
       world.legacyDeployed = true;
       world.legacyAnchor += 1n;
+    } else if (!owners.some((owner) => same(owner, request.newPubkey))) {
+      world.deployed = true;
+      // A full set: the account replaces the owner `get_owners` lists first (`_add` in owners.cairo).
+      if (slots(world).length >= MAX_OWNERS) {
+        if (world.owners.length) world.owners.shift();
+        else world.kindOwners.shift();
+      }
+      world.owners.push(request.newPubkey);
+      ownersChanged(world);
     } else {
       world.deployed = true;
       ownersChanged(world);

@@ -49,6 +49,8 @@ const CODES: Record<string, string> = {
   FUNDING_FEE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when Starknet is quieter.',
   FEE_ABOVE_CEILING: 'Starknet fees are higher right now than Kamui will pay for one transaction. Try again when Starknet is quieter.',
   FUNDING_ALREADY_DEBITED: ALREADY_SENT,
+  SPONSOR_NONCE_IN_FLIGHT: ALREADY_SENT,
+  SPONSOR_NONCE_USED: ALREADY_SENT,
   DURABLE_FUNDING_REQUIRED: `Kamui's service is not ready to pay for transactions right now. Nothing was sent. ${TRY_LATER}`,
   DURABLE_JOURNAL_REQUIRED: `Kamui's service is not ready to add devices right now. Nothing was sent. ${TRY_LATER}`,
   EXTERNAL_SPENDING_CONTROLS_REQUIRED: 'Kamui\'s service refused to pay for this transaction as it was sent. Nothing was sent. Reload the page and try again.',
@@ -180,6 +182,12 @@ const DOM_EXCEPTIONS: Record<string, Explained> = {
 
 const sentence = (title: string, raw: string, detail?: string): Explained => (detail ? { title, detail, raw } : { title, raw });
 
+/** The name of an error that says the user declined a confirmation the keychain asked. */
+export const DECLINED = 'Declined';
+
+/** An error for a confirmation the user said no to: the page shows `message` under "cancelled", not "went wrong". */
+export const declined = (message: string): Error => Object.assign(new Error(message), { name: DECLINED });
+
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** A reverted call's reason, in the user's terms, if the text names one the account gives. */
@@ -221,6 +229,7 @@ function recoverSentence(code: string, raw: string): Explained {
 function pepperSentence(code: string, raw = `pepper service: ${code}`): Explained {
   const alternative = 'If you have a recovery file, choose it on the sign-in page and sign in again.';
   if (code === 'INVALID_PEPPER' || code === 'MISSING_KEY_VERSION' || /no usable pepper|no key version/.test(code)) return sentence(`Kamui's account lookup answered in a way this page could not read. ${OUT_OF_DATE}`, raw);
+  if (code === 'TIMEOUT') return sentence(`Kamui's account lookup did not answer in time. Nothing was changed. Sign in again. ${alternative}`, raw);
   if (code === 'RATE_LIMITED' || code === '429') return sentence('Too many sign-ins reached Kamui\'s account lookup in a short time. Wait a minute and sign in again.', raw);
   if (/^5\d\d$/.test(code) || code === 'INTERNAL') return sentence(`Kamui's account lookup is not answering. ${TRY_LATER} ${alternative}`, raw);
   if (/^\d{3}$/.test(code)) return sentence(`Kamui's account lookup refused this sign-in. Sign in again. ${alternative}`, raw);
@@ -249,6 +258,9 @@ function loginSentence(text: string): Explained {
   if (/state mismatch|another nonce|not the one the attempt was started with/.test(text)) return sentence('This sign-in answer does not match the sign-in started on this device. Start again from this page.', raw);
   if (/id_token/.test(text)) return sentence('The sign-in service answered with something Kamui could not read. Try again.', raw);
   if (/not an owner of the account/.test(text)) return sentence('Kamui sent the request to add this device, but your account does not list it yet. Wait a minute and reload the page; if this device is still not signed in, sign in again.', raw);
+  // completeLogin's confirmTimeoutMs: the transaction was sent and may still land, so starting again
+  // would pay for a second one and could replace another owner. A reload resumes the sign-in.
+  if (/was sent but not confirmed/.test(text)) return sentence('Kamui\'s service is taking too long to add this device. It may still complete: wait a few minutes, then reload the page before signing in again.', raw);
   if (/recovery file/.test(text)) return sentence('This recovery file does not belong to the account you signed in with. Nothing was changed. Start again with the right file, or without one.', raw);
   return sentence('The sign-in could not be completed. Start again from this page.', raw);
 }
@@ -423,6 +435,9 @@ function explainMessage(error: unknown, name: string, message: string): Explaine
   if (/^(Failed to fetch|Load failed|NetworkError|network error|fetch failed|ECONN\w*)/i.test(message)) return sentence('Kamui could not reach its service. Check your connection and try again.', message);
   if (/^\d{3}$/.test(message)) return sentence(codeSentence(message)!, message);
   if (/^[A-Z][A-Z0-9_]{2,40}$/.test(message)) return sentence(codeSentence(message) ?? `Kamui could not finish this. ${TRY_LATER}`, message);
+
+  // A confirmation the user declined (`declined` in login.ts): their choice, not a failure.
+  if (name === DECLINED && message) return { title: message, raw: message, cancelled: true };
 
   // A sentence the keychain wrote for the user passes through.
   if (message && isSentence(message)) return ownSentence(error, message);
