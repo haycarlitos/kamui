@@ -2,8 +2,30 @@
 // (Sat 13 Dec, 14:05)"), a period is in the largest unit that divides it, and a count agrees
 // with its noun.
 
+/** The language numbers are written in. English until the page chooses one. */
+const numberLocale = () => 'en';
+
+/**
+ * A count or a raw integer in the page's language: its digits, without grouping ("2000", which
+ * every language here reads). Exact for a bigint of any size.
+ */
+export const formatNumber = (value: number | bigint) => new Intl.NumberFormat(numberLocale(), { useGrouping: false }).format(value);
+
+/**
+ * A token amount as the SDK's `formatTokenAmount` writes it ("1,234.5"), with the page language's
+ * group and decimal separators. The digits and the rounding are the SDK's: only the separators change.
+ */
+export function formatAmount(amount: string): string {
+  const parts = new Intl.NumberFormat(numberLocale()).formatToParts(11111.5);
+  const group = parts.find((part) => part.type === 'group')?.value ?? ',';
+  const decimal = parts.find((part) => part.type === 'decimal')?.value ?? '.';
+  const [whole = '', fraction] = amount.split('.');
+  const grouped = whole.replace(/,/g, group);
+  return fraction === undefined ? grouped : `${grouped}${decimal}${fraction}`;
+}
+
 /** "1 permission", "2 permissions". */
-export const plural = (count: number, noun: string, plural = `${noun}s`) => `${count} ${count === 1 ? noun : plural}`;
+export const plural = (count: number, noun: string, plural = `${noun}s`) => `${formatNumber(count)} ${count === 1 ? noun : plural}`;
 
 const absoluteFormat = (seconds: number): Intl.DateTimeFormatOptions => ({
   weekday: 'short',

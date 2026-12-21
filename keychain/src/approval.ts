@@ -3,7 +3,6 @@
 import { shortStringText } from '../../sdk/src/utils';
 import {
   KamuiReader,
-  describeAmount,
   typedDataFields,
   typedDataHash,
   verifyMessageSignature,
@@ -20,7 +19,8 @@ import { scopeNodes } from './presets';
 import { answer, refusalLink } from './request';
 import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSession } from './sessions';
 import { denialFor, reconcileSubmissions, sendOnce, signForSite, type RequestIdentity } from './submissions';
-import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
+import { amountText, limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
+import { ltr } from './bidi';
 import { localTime, localTimeWithZone, plural, relative } from './time';
 import { addressCode, button, code, el, networkName, sameFelt, show, status, table } from './ui';
 import { explainProblem } from './explain';
@@ -36,7 +36,7 @@ import { explainProblem } from './explain';
 function requestHead(title: string, origin: string, request: { appName?: string }, record: AccountRecord): Node[] {
   return [
     el('h2', title),
-    el('p', origin, 'origin'),
+    el('p', ltr(origin), 'origin'),
     el('p', request.appName ? `It calls itself "${request.appName}". Trust the address above, not the name.` : 'Check that this is the site you came from.', 'note'),
     table([], [
       ['Your account', addressCode(record.account)],
@@ -211,7 +211,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
       rows.push(['Arguments', call.calldata.length ? code(call.calldata.join(', ')) : 'none']);
     } else {
       const info = tokenOf(what.token);
-      const amount = describeAmount(what.amount, info);
+      const amount = amountText(what.amount, info);
       const of = info.status === 'unknown' ? ' of an unidentified token' : '';
       nodes.push(
         el(
@@ -225,7 +225,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
       rows.push(
         ['Token', tokenCell(info)],
         [what.kind === 'transfer' ? 'To' : 'Spender', code(what.kind === 'transfer' ? what.recipient : what.spender)],
-        ['Amount', `${amount} (${what.amount} in the smallest unit)`],
+        ['Amount', `${amount} (${ltr(what.amount.toString())} in the smallest unit)`],
       );
     }
     nodes.push(table([], rows));

@@ -24,7 +24,8 @@ import { loadSessions, registryFor } from './sessions';
 import { limitRows, lookUpTokens, spendingLimits, tokenCell } from './tokens';
 import { movingSection } from './migration';
 import { addressCode, ask, button, copyable, el, noteDone, sameFelt, short, show, status, table, takeDone } from './ui';
-import { localTime, plural } from './time';
+import { formatNumber, localTime, plural } from './time';
+import { ltr } from './bidi';
 
 // What returning without this browser's key takes. Without browser proving (mainnet today) there
 // is no Google or Apple sign-in to fall back on.
@@ -63,7 +64,7 @@ async function sessionsSection(page: HomeAccount, resume: Resume): Promise<Node[
 
   for (const session of sessions) {
     const box = el('div', '', 'session');
-    box.append(el('p', session.origin, 'origin'));
+    box.append(el('p', ltr(session.origin), 'origin'));
     if (session.appName) box.append(el('p', `It called itself "${session.appName}".`, 'note'));
     if (session.calls.length) {
       // Named by the reviewed preset for the site, when there is one (presets/README.md).
@@ -201,7 +202,7 @@ function guardianListNodes(state: GuardianState, account: string, send: SendCall
   if (!state.guardians.length) return [el('p', 'Your account has no guardians.', 'note')];
   const counted = everyWeightOne(state.guardians);
   const nodes: Node[] = [
-    table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), addressCode(ownerKey(g.kind, g.pubkey)), ...(counted ? [] : [String(g.weight)]), button('Remove', async () => {
+    table(['', 'Key', ...(counted ? [] : ['Weight']), ''], state.guardians.map((g) => [ownerKindName(g.kind), addressCode(ownerKey(g.kind, g.pubkey)), ...(counted ? [] : [formatNumber(g.weight)]), button('Remove', async () => {
       if (!(await ask(`Remove this ${ownerKindName(g.kind)} as a guardian? The removal takes 24 hours.`, 'Yes, remove it'))) return false;
       status('Proposing the removal…');
       await send([guardianCalls.proposeRemove(account, g.id)], 'Removal proposed. Come back in 24 hours to finish it.');

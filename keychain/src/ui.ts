@@ -1,12 +1,13 @@
 // Small DOM helpers. Everything a site or a token supplies is written with textContent, never as HTML.
 import { statusLine, view } from './context';
 import { explain, short } from './explain';
+import { bdi, ltr, setText, textNodes } from './bidi';
 
 export { short };
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
-  if (text) node.textContent = text;
+  if (text) setText(node, text);
   if (className) node.className = className;
   return node;
 }
@@ -17,7 +18,7 @@ export function show(...nodes: Node[]) {
   statusLine.textContent = '';
 }
 
-export const status = (text: string) => (statusLine.textContent = text);
+export const status = (text: string) => setText(statusLine, text);
 
 /** Where a transaction can be looked at, per network. Compared by value: a chain id may be padded. */
 const EXPLORERS: Record<string, string> = {
@@ -32,23 +33,26 @@ export function networkName(chainId: string): string {
     if (value === BigInt('0x534e5f4d41494e')) return 'Starknet mainnet';
     if (value === BigInt('0x534e5f5345504f4c4941')) return 'Starknet Sepolia (testnet)';
   } catch { /* not a chain id */ }
-  return `Starknet (${chainId})`;
+  return `Starknet (${ltr(chainId)})`;
 }
 
-/** The shortened transaction hash, linked to the network's explorer when there is one for it. */
+/**
+ * The shortened transaction hash, linked to the network's explorer when there is one for it. The
+ * hash keeps its left-to-right order inside a right-to-left sentence.
+ */
 export function transactionLink(chainId: string, hash: string): Node {
-  const text = `Transaction ${short(hash)}`;
   let explorer: string | undefined;
   try {
     explorer = EXPLORERS[BigInt(chainId).toString()];
   } catch { /* not a chain id: no link */ }
   if (!explorer) {
-    const node = code(hash);
-    node.textContent = text;
+    const node = el('span');
+    node.append('Transaction ', code(short(hash)));
     node.title = hash;
     return node;
   }
-  const link = el('a', text);
+  const link = el('a');
+  link.append('Transaction ', bdi(short(hash)));
   link.href = `${explorer}${hash}`;
   link.target = '_blank';
   link.rel = 'noreferrer';
@@ -119,7 +123,7 @@ export function errorNode(error: unknown): HTMLElement {
   if (explained.detail) box.append(el('p', explained.detail, 'note'));
   if (explained.raw && explained.raw !== explained.title) {
     const details = el('details');
-    details.append(el('summary', 'Details'), el('code', explained.raw));
+    details.append(el('summary', 'Details'), code(explained.raw));
     box.append(details);
   }
   return box;
@@ -222,7 +226,8 @@ export function table(headers: string[], rows: (string | Node)[][]): HTMLTableEl
     const tr = el('tr');
     for (const cell of row) {
       const td = el('td');
-      td.append(typeof cell === 'string' ? document.createTextNode(cell) : cell);
+      if (typeof cell === 'string') td.append(...textNodes(cell));
+      else td.append(cell);
       tr.append(td);
     }
     node.append(tr);
@@ -230,7 +235,15 @@ export function table(headers: string[], rows: (string | Node)[][]): HTMLTableEl
   return node;
 }
 
-export const code = (text: string) => el('code', text);
+/**
+ * A machine value (a felt, an address, a hash, a selector, calldata): monospace, and always left
+ * to right, isolated from the sentence around it (style.css gives code `unicode-bidi: isolate`).
+ */
+export function code(text: string): HTMLElement {
+  const node = el('code', text);
+  node.dir = 'ltr';
+  return node;
+}
 /** An address or key as the pages show it: short, with the full value as its title. */
 export function addressCode(felt: string): HTMLElement {
   const node = code(short(felt));

@@ -1,0 +1,78 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { bidiSegments, isolate, ltr, plainText, setText } from './src/bidi';
+import { formatAmount, formatNumber } from './src/time';
+
+// The unit tests run without a browser: a document just large enough for setText.
+class FakeNode {
+  text: string;
+  attributes: Record<string, string> = {};
+  children: FakeNode[] = [];
+  constructor(
+    readonly tag: string,
+    text = '',
+  ) {
+    this.text = text;
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes[name] = value;
+  }
+  set textContent(value: string) {
+    this.text = value;
+  }
+  replaceChildren(...children: FakeNode[]) {
+    this.children = children;
+  }
+}
+const element = (tag: string) => new FakeNode(tag);
+const saved = (globalThis as { document?: unknown }).document;
+beforeAll(() => {
+  (globalThis as { document?: unknown }).document = {
+    createElement: element,
+    createTextNode: (text: string) => new FakeNode('#text', text),
+  };
+});
+afterAll(() => {
+  (globalThis as { document?: unknown }).document = saved;
+});
+
+const felt = '0x04a1b2c3…d4e5f6';
+
+test('a felt inside a right-to-left sentence is drawn in a bdi, left to right', () => {
+  const paragraph = element('p');
+  setText(paragraph as unknown as Element, `الحساب ${ltr(felt)} جاهز`);
+  expect(paragraph.children.map((child) => child.tag)).toEqual(['#text', 'bdi', '#text']);
+  const value = paragraph.children[1]!;
+  expect(value.attributes.dir).toBe('ltr');
+  expect(value.text).toBe(felt);
+  expect(paragraph.children.map((child) => child.text).join('')).toBe(`الحساب ${felt} جاهز`);
+});
+
+test('a name keeps its own direction, and plain text is set as it always was', () => {
+  const paragraph = element('p');
+  setText(paragraph as unknown as Element, `It calls itself "${isolate('لعبة')}".`);
+  expect(paragraph.children[1]!.attributes.dir).toBe('auto');
+  const plain = element('p');
+  setText(plain as unknown as Element, 'Nothing to isolate.');
+  expect(plain.text).toBe('Nothing to isolate.');
+  expect(plain.children).toEqual([]);
+});
+
+test('the marks never reach the text a reader sees', () => {
+  const text = `Send ${ltr('1.5 STRK')} to ${ltr(felt)}.`;
+  expect(plainText(text)).toBe(`Send 1.5 STRK to ${felt}.`);
+  expect(bidiSegments(text)).toEqual([
+    { text: 'Send ' },
+    { text: '1.5 STRK', dir: 'ltr' },
+    { text: ' to ' },
+    { text: felt, dir: 'ltr' },
+    { text: '.' },
+  ]);
+  expect(bidiSegments(ltr(''))).toEqual([]);
+});
+
+test('numbers keep their digits and the SDK rounding; only separators follow the language', () => {
+  expect(formatNumber(2000)).toBe('2000');
+  expect(formatNumber(1500000000000000000n)).toBe('1500000000000000000');
+  expect(formatAmount('1,234,567.000001')).toBe('1,234,567.000001');
+  expect(formatAmount('12')).toBe('12');
+});

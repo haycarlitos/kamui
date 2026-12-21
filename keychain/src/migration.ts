@@ -6,7 +6,7 @@
 // protect the new account again. Passkeys, guardians and sessions stay with the old account.
 // See docs/guide/account-classes.md.
 import type { Call } from 'starknet';
-import { describeAmount, type LoginProvider } from '../../sdk/src';
+import type { LoginProvider } from '../../sdk/src';
 import { sameFelt, u256Calldata } from '../../sdk/src/utils';
 import { isLegacyClass, sweepTokenList } from './account-classes';
 import { readBalances, type Balance } from './balances';
@@ -15,9 +15,10 @@ import type { HomeAccount } from './home-controller';
 import { startMovingLogin, startPreviousLogin } from './login';
 import { signingFor } from './owner';
 import { ownerSubmission } from './owner-submission';
-import { tokenCell } from './tokens';
+import { amountText, tokenCell } from './tokens';
 import { ask, button, copyable, el, noteDone, short, status, table } from './ui';
 import { finishMoving, loadPrevious, markMoved, type AccountRecord } from './vault';
+import { textNodes } from './bidi';
 
 type Resume = () => Promise<void>;
 
@@ -27,7 +28,7 @@ const HEADING = 'Move to your new Kamui account';
 function step(done: boolean, text: string, ...more: Node[]): HTMLLIElement {
   const item = el('li', '', done ? 'checked' : 'todo');
   if (done) item.append(el('span', 'Done: ', 'visually-hidden'));
-  item.append(text, ...more);
+  item.append(...textNodes(text), ...more);
   return item;
 }
 
@@ -108,7 +109,7 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
   status('');
   const toMove = balances.filter((entry) => entry.balance > 0n);
   const unreadable = balances.filter((entry) => entry.unreadable);
-  const inWords = (entries: Balance[]) => entries.map((entry) => describeAmount(entry.balance, entry.info)).join(', ');
+  const inWords = (entries: Balance[]) => entries.map((entry) => amountText(entry.balance, entry.info)).join(', ');
 
   // The previous login is not on this device (another device, or site data cleared): with funds
   // still there, the user signs in to the previous account from here first; with none, there is
@@ -152,7 +153,7 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
         ['Token', 'In the previous account'],
         balances.map((entry) => [
           tokenCell(entry.info),
-          entry.unreadable ? 'could not be read' : describeAmount(entry.balance, entry.info),
+          entry.unreadable ? 'could not be read' : amountText(entry.balance, entry.info),
         ]),
       ),
       finish(
@@ -200,7 +201,7 @@ async function newAccountSteps(record: AccountRecord, resume: Resume, protectDon
         ['Token', 'In the previous account'],
         balances.map((entry) => [
           tokenCell(entry.info),
-          entry.unreadable ? 'could not be read' : describeAmount(entry.balance, entry.info),
+          entry.unreadable ? 'could not be read' : amountText(entry.balance, entry.info),
         ]),
       ),
     );

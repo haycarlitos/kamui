@@ -1,7 +1,8 @@
 // Tokens: what an amount means, and session limits as the approval and account pages show them.
-import { describeAmount, formatTokenAmount, readTokenInfo, type TokenInfo } from '../../sdk/src';
+import { formatTokenAmount, isUnlimitedAmount, readTokenInfo, type TokenInfo } from '../../sdk/src';
+import { bdi, ltr } from './bidi';
 import { provider } from './context';
-import { durationWords, localTimeWithZone, relative } from './time';
+import { durationWords, formatAmount, formatNumber, localTimeWithZone, relative } from './time';
 import { addressCode, el, table } from './ui';
 
 /** Looks up every token an approval screen will mention, once. */
@@ -14,9 +15,18 @@ export async function lookUpTokens(addresses: string[]): Promise<(address: strin
 /** A token as a table cell: the symbol its contract gives, and always its address. */
 export function tokenCell(info: TokenInfo): Node {
   const cell = el('span');
-  const name = info.status === 'named' ? info.symbol : 'unidentified';
-  cell.append(document.createTextNode(`${name} `), addressCode(info.address));
+  cell.append(info.status === 'named' ? bdi(info.symbol) : 'unidentified', ' ', addressCode(info.address));
   return cell;
+}
+
+/**
+ * An amount with its token, as the SDK's describeAmount says it, in the page's language: the
+ * number and the symbol stay together, left to right, inside any sentence.
+ */
+export function amountText(amount: bigint, token: TokenInfo): string {
+  if (isUnlimitedAmount(amount)) return token.status === 'unknown' ? 'an unlimited amount' : `an unlimited amount of ${ltr(token.symbol)}`;
+  if (token.status === 'unknown') return `${ltr(formatNumber(amount))} units`;
+  return ltr(`${formatAmount(formatTokenAmount(amount, token.decimals))} ${token.symbol}`);
 }
 
 /** What to say about a contract that did not answer like a token. Nothing for one that did. */
@@ -36,8 +46,8 @@ export function limitRows(validUntil: number, maxCalls: number, maxFeePerTx: big
   const expiry = relative(validUntil);
   return [
     ['Until', `${localTimeWithZone(validUntil)}${expiry === 'now' ? ' (expired)' : ` (${expiry})`}`],
-    ['Transactions', maxFeePerTx === 0n ? `at most ${maxCalls}, all paid by Kamui` : `at most ${maxCalls} paid by Kamui, and ${maxCalls} paid by your account`],
-    ['Fees from your account', maxFeePerTx === 0n ? 'none: every transaction is paid by Kamui' : `at most ${formatTokenAmount(maxFeePerTx, 18)} STRK per transaction`],
+    ['Transactions', maxFeePerTx === 0n ? `at most ${formatNumber(maxCalls)}, all paid by Kamui` : `at most ${formatNumber(maxCalls)} paid by Kamui, and ${formatNumber(maxCalls)} paid by your account`],
+    ['Fees from your account', maxFeePerTx === 0n ? 'none: every transaction is paid by Kamui' : `at most ${ltr(`${formatAmount(formatTokenAmount(maxFeePerTx, 18))} STRK`)} per transaction`],
   ];
 }
 
@@ -48,7 +58,7 @@ export function spendingLimits(limits: Limit[], tokenOf: (address: string) => To
       ['Token', 'Per call', 'Per period'],
       limits.map((limit) => {
         const info = tokenOf(limit.token);
-        return [tokenCell(info), describeAmount(limit.maxPerCall, info), `${describeAmount(limit.maxPerWindow, info)} every ${durationWords(limit.windowSeconds)}`];
+        return [tokenCell(info), amountText(limit.maxPerCall, info), `${amountText(limit.maxPerWindow, info)} every ${durationWords(limit.windowSeconds)}`];
       }),
     ),
   ];

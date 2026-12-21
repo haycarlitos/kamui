@@ -55,7 +55,9 @@ async function loadConfig(): Promise<Config> {
   box.append(text('p', explained.title));
   if (explained.raw && explained.raw !== explained.title) {
     const details = text('details', '');
-    details.append(text('summary', 'Details'), text('code', explained.raw));
+    const raw = text('code', explained.raw);
+    raw.dir = 'ltr';
+    details.append(text('summary', 'Details'), raw);
     box.append(details);
   }
   const reload = text('button', 'Reload', 'primary') as HTMLButtonElement;
