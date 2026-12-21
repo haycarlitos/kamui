@@ -4,6 +4,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { outsideExecution, OutsideExecutionVersion, type TypedData } from 'starknet';
 import {
+  OWNER_KINDS,
   accountAddressFromLogin,
   beginConnect,
   beginExecute,
@@ -14,6 +15,7 @@ import {
   exportPepper,
   finishConnect,
   finishExecute,
+  ownerKey,
   parsePepperFile,
   pepperFileMatchesLogin,
   serializePepperFile,
@@ -419,6 +421,142 @@ test.describe('a returning sign-in that leads to another address', () => {
     world.onlyDeployed = ACCOUNT;
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await expect(page.getByRole('alertdialog')).toContainText(`it opened your Kamui account ${short(ACCOUNT)}`, signingIn);
+  });
+
+  test('when Starknet cannot be read, the silence is not taken for "no account": the sign-in asks to try again, then asks the usual question', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    world.pepper = '0x5678';
+    world.classHashUnreadable = true;
+    const elsewhere = accountAddressFromLogin(CLASS_HASH, CLAIMS, '0x5678');
+    const deploys: string[] = [];
+    page.on('request', (request) => { if (request.url().includes('/api/deploy/authenticated')) deploys.push(request.url()); });
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText(`Kamui could not check on Starknet whether this sign-in opens your account ${short(ACCOUNT)}, the one it opened here last time, or creates a new one. Nothing was created.`, signingIn);
+    // Still down: the same question again, and still nothing created.
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await expect(box).toContainText('Kamui could not check on Starknet', signingIn);
+    // The node answers again: the retry finds the account left behind and asks as before.
+    world.classHashUnreadable = false;
+    world.onlyDeployed = ACCOUNT;
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await expect(box).toContainText(`it opened your Kamui account ${short(ACCOUNT)}. This time the sign-in leads to ${short(elsewhere)}, where there is no account yet.`, signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('alert')).toContainText(`Nothing was created. To get back to ${short(ACCOUNT)}`);
+    expect(deploys).toEqual([]);
+  });
+
+  test('giving up while Starknet cannot be read creates nothing and says how to get back', async ({ page, context }) => {
+    const world = await setup(context);
+    await signIn(page);
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await answer(page, true);
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+
+    world.pepper = '0x5678';
+    world.classHashUnreadable = true;
+    const deploys: string[] = [];
+    page.on('request', (request) => { if (request.url().includes('/api/deploy/authenticated')) deploys.push(request.url()); });
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText('Kamui could not check on Starknet', signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('heading', { name: 'Sign-in cancelled' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText(`Nothing was created. To get back to ${short(ACCOUNT)}, sign in with a passkey of that account, or start again and choose its recovery file.`);
+    expect(deploys).toEqual([]);
+    expect(world.recoverRequests).toHaveLength(1); // the first sign-in's, and no other
+  });
+});
+
+test.describe('a sign-in on an account that already has five owners', () => {
+  const passkey = { kind: OWNER_KINDS.WEBAUTHN_P256, pubkey: ['0x1', '0x2', '0x3', '0x4'] };
+  const wallet = (key: string) => ({ kind: OWNER_KINDS.STARK_SNIP12, pubkey: [key] });
+
+  test('names the owner that would go and, when refused, adds nothing and removes nothing', async ({ page, context }) => {
+    const world = newWorld();
+    world.deployed = true;
+    // The passkey was added first: it is the one a sixth owner would replace.
+    world.kindOwners = [passkey, wallet('0xb1'), wallet('0xb2'), wallet('0xb3'), wallet('0xb4')];
+    const before = structuredClone(world.kindOwners);
+    await installFakes(context, world);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText(`Your account already has 5 owners, the most it can hold. Signing in here removes the oldest one, the passkey ${short(ownerKey(passkey.kind, passkey.pubkey))}, and ends every session on your account. Continue?`, signingIn);
+    await expect(box.getByRole('button', { name: 'Yes, sign in here' })).toBeVisible();
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('heading', { name: 'Sign-in cancelled' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Nothing was changed: this device was not added and no owner was removed. To make room, open Kamui on a device that is signed in, remove an owner you no longer use, then sign in here again.');
+    expect(world.recoverRequests).toEqual([]);
+    expect(world.owners).toEqual([]);
+    expect(world.kindOwners).toEqual(before);
+    // Back to the sign-in page, not signed in.
+    await page.getByRole('button', { name: 'Start again' }).click();
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    expect(await vaultKeys(page)).not.toContain('account');
+  });
+
+  test('when accepted, the oldest owner is replaced and the account still has five', async ({ page, context }) => {
+    const world = newWorld();
+    world.deployed = true;
+    world.owners = ['0xa1', '0xa2', '0xa3', '0xa4'];
+    world.kindOwners = [passkey];
+    await installFakes(context, world);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText('Signing in here removes the oldest one, the key of another device 0xa1, and ends every session on your account.', signingIn);
+    await box.getByRole('button', { name: 'Yes, sign in here' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    await expect(page.getByRole('heading', { name: 'Owners (5 of 5)' })).toBeVisible();
+    await expect(page.getByText('Signed in. This device was added to your account; every session on it has ended.')).toBeVisible();
+    expect(world.recoverRequests).toHaveLength(1);
+    expect(world.owners.map((key) => BigInt(key))).not.toContain(BigInt('0xa1'));
+    expect(world.owners).toHaveLength(4);
+    expect(world.kindOwners).toEqual([passkey]);
+  });
+
+  test('when the owners cannot be read, nothing is guessed: the sign-in waits for a retry', async ({ page, context }) => {
+    const world = newWorld();
+    world.deployed = true;
+    world.owners = ['0xa1', '0xa2', '0xa3', '0xa4', '0xa5'];
+    world.ownersUnreadable = true;
+    await installFakes(context, world);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText('Kamui could not read the owners of your account on Starknet, so it cannot tell whether signing in here would remove one of them. Nothing was changed.', signingIn);
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await expect(box).toContainText('Kamui could not read the owners of your account', signingIn);
+    world.ownersUnreadable = false;
+    await box.getByRole('button', { name: 'Try again' }).click();
+    await expect(box).toContainText('Signing in here removes the oldest one, the key of another device 0xa1,', signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('alert')).toContainText('Nothing was changed: this device was not added and no owner was removed.');
+    expect(world.recoverRequests).toEqual([]);
+    expect(world.owners).toEqual(['0xa1', '0xa2', '0xa3', '0xa4', '0xa5']);
+  });
+
+  test('giving up while the owners cannot be read stops the sign-in with nothing changed', async ({ page, context }) => {
+    const world = newWorld();
+    world.deployed = true;
+    world.owners = ['0xa1'];
+    world.ownersUnreadable = true;
+    await installFakes(context, world);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    const box = page.getByRole('alertdialog');
+    await expect(box).toContainText('Kamui could not read the owners of your account', signingIn);
+    await box.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('heading', { name: 'Sign-in cancelled' })).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('Nothing was changed: this device was not added. Sign in again when Starknet can be reached.');
+    expect(world.recoverRequests).toEqual([]);
+    expect(world.owners).toEqual(['0xa1']);
   });
 });
 

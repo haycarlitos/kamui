@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { KamuiServiceError, KamuiSponsorError } from '../sdk/src';
-import { explain } from './src/explain';
+import { declined, explain } from './src/explain';
 
 test('service fields take priority over message text, and raw details survive', () => {
   const message = 'user rejected request';
@@ -44,4 +44,26 @@ test('a sign-in key the registry does not hold yet stops account creation, and s
     ).title,
   ).toBe(expected);
   expect(explain(new Error('recover API: KEY_NOT_IN_REGISTRY')).title).toBe(expected);
+});
+
+test('a confirmation the user declined is shown as their choice, with the sentence as it was written', () => {
+  const sentence = 'Nothing was changed: this device was not added and no owner was removed.';
+  expect(explain(declined(sentence))).toEqual({ title: sentence, raw: sentence, cancelled: true });
+  // The same sentence as a plain error is a failure, not a cancellation.
+  expect(explain(new Error(sentence)).cancelled).toBeUndefined();
+});
+
+test('a sign-in that timed out says whether to wait or to sign in again', () => {
+  const sent = new Error(
+    'login: the recovery transaction 0x1234 was sent but not confirmed within 300 s; it may still land, sign in again later',
+  );
+  expect(explain(sent).title).toBe(
+    "Kamui's service is taking too long to add this device. It may still complete: wait a few minutes, then reload the page before signing in again.",
+  );
+  const lookup = new KamuiServiceError('pepper', 'TIMEOUT', 0, {
+    message: 'pepper service: no answer within 15000 ms',
+  });
+  expect(explain(lookup).title).toBe(
+    "Kamui's account lookup did not answer in time. Nothing was changed. Sign in again. If you have a recovery file, choose it on the sign-in page and sign in again.",
+  );
 });

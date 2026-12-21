@@ -46,18 +46,31 @@ export type SpendingPolicy = {
   exists: boolean;
 };
 
+/**
+ * The felts an entry point answered, checked to hold at least `expected` of them. A shorter
+ * answer (an account of another class, a node that truncated it) is an error naming the entry
+ * point, instead of `BigInt(undefined)` failing somewhere below with no context.
+ */
+function fields(entrypoint: string, answer: readonly string[], expected: number): string[] {
+  if (!Array.isArray(answer) || answer.length < expected) {
+    throw new Error(`reader: unexpected answer from ${entrypoint}: ${Array.isArray(answer) ? answer.length : 'no'} felts, expected at least ${expected}`);
+  }
+  return answer;
+}
+
 export class KamuiReader {
   constructor(
     readonly provider: ProviderInterface,
     readonly address: string,
   ) {}
 
-  private call(entrypoint: string, calldata: string[] = [], blockHash?: string): Promise<string[]> {
-    return this.provider.callContract({ contractAddress: this.address, entrypoint, calldata }, blockHash);
+  private async call(entrypoint: string, calldata: string[] = [], blockHash?: string, expected = 0): Promise<string[]> {
+    const answer = await this.provider.callContract({ contractAddress: this.address, entrypoint, calldata }, blockHash);
+    return fields(entrypoint, answer, expected);
   }
 
   private async felt(entrypoint: string, calldata: string[] = [], blockHash?: string): Promise<string> {
-    return (await this.call(entrypoint, calldata, blockHash))[0]!;
+    return (await this.call(entrypoint, calldata, blockHash, 1))[0]!;
   }
 
   private async storage(key: string): Promise<string> {
@@ -98,7 +111,7 @@ export class KamuiReader {
 
   /** Owner keys, oldest first. */
   async owners(): Promise<string[]> {
-    const [, ...keys] = await this.call('get_owners');
+    const [, ...keys] = await this.call('get_owners', [], undefined, 1);
     return keys;
   }
 
@@ -108,10 +121,11 @@ export class KamuiReader {
 
   /** The owner in `slot`, or null when the slot is empty. */
   async ownerAt(slot: number): Promise<OwnerRecord | null> {
-    const [kind, length, ...rest] = await this.call('get_owner_at', [toHex(slot)]);
-    if (kind === undefined || BigInt(kind) === 0n) return null;
-    const count = Number(BigInt(length ?? '0x0'));
-    return { slot, kind: toHex(kind), pubkey: rest.slice(0, count).map((felt) => toHex(felt)) };
+    const [kind, length, ...rest] = await this.call('get_owner_at', [toHex(slot)], undefined, 2);
+    if (BigInt(kind!) === 0n) return null;
+    const count = Number(BigInt(length!));
+    fields('get_owner_at', rest, count);
+    return { slot, kind: toHex(kind!), pubkey: rest.slice(0, count).map((felt) => toHex(felt)) };
   }
 
   /** Every owner with its kind and key, by slot. */
@@ -130,7 +144,7 @@ export class KamuiReader {
 
   /** A timelocked proposal by its id: `kind` is the op kind (`ADD_GUARDIAN`, ...), `payload` the hash of its arguments. Unknown ids read as zeros. */
   async pendingOp(opId: string): Promise<PendingOp> {
-    const [kind, payload, proposedAt, validAfter, expiresAt, executed, cancelled, generation] = await this.call('get_pending_op', [toHex(opId)]);
+    const [kind, payload, proposedAt, validAfter, expiresAt, executed, cancelled, generation] = await this.call('get_pending_op', [toHex(opId)], undefined, 8);
     return {
       kind: BigInt(kind!) === 0n ? '' : shortStringText(kind!),
       payload: toHex(payload!),
@@ -176,8 +190,10 @@ export class KamuiReader {
    */
   async guardians(): Promise<GuardianRecord[]> {
     const records = await Promise.all(Array.from({ length: MAX_GUARDIANS }, async (_, id) => {
-      const [kind, length, ...rest] = await this.call('get_guardian', [toHex(id)]);
+      const [kind, length, ...rest] = await this.call('get_guardian', [toHex(id)], undefined, 2);
       const n = Number(BigInt(length!));
+      // The key's felts, then the weight.
+      fields('get_guardian', rest, n + 1);
       return { id, kind: toHex(kind!), pubkey: rest.slice(0, n).map((f) => toHex(f)), weight: Number(BigInt(rest[n]!)) };
     }));
     return records.filter((g) => BigInt(g.kind) !== 0n);
@@ -197,7 +213,7 @@ export class KamuiReader {
 
   /** The recovery in flight, if any (`active`), with when it can be finalized. */
   async pendingGuardianRecovery(blockHash?: string): Promise<PendingGuardianRecovery> {
-    const [readyAt, newKind, newCommitment, anchor, version, active] = await this.call('get_pending_guardian_recovery', [], blockHash);
+    const [readyAt, newKind, newCommitment, anchor, version, active] = await this.call('get_pending_guardian_recovery', [], blockHash, 6);
     return { readyAt: Number(BigInt(readyAt!)), newKind: toHex(newKind!), newCommitment: toHex(newCommitment!), anchorAtInitiation: toHex(anchor!), guardiansVersionAtInitiation: Number(BigInt(version!)), active: BigInt(active!) === 1n };
   }
 
@@ -221,7 +237,7 @@ export class KamuiReader {
   }
 
   async session(sessionPublicKey: string): Promise<SessionData> {
-    const [validUntil, maxCalls, maxFeePerTx, scopeEntries] = await this.call('get_session_data', [sessionPublicKey]);
+    const [validUntil, maxCalls, maxFeePerTx, scopeEntries] = await this.call('get_session_data', [sessionPublicKey], undefined, 4);
     return {
       validUntil: Number(BigInt(validUntil!)),
       maxCalls: Number(BigInt(maxCalls!)),
@@ -248,7 +264,7 @@ export class KamuiReader {
   }
 
   async spendingPolicy(sessionPublicKey: string, token: string): Promise<SpendingPolicy> {
-    const r = await this.call('get_spending_policy', [sessionPublicKey, token]);
+    const r = await this.call('get_spending_policy', [sessionPublicKey, token], undefined, 8);
     const u256 = (low: string, high: string) => uint256.uint256ToBN({ low, high });
     const maxPerWindow = u256(r[2]!, r[3]!);
     return {

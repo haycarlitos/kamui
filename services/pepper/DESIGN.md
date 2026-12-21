@@ -105,7 +105,7 @@ Checks, in order:
 
 1. `alg` is `RS256`. Anything else, including `none` and HMAC algorithms, is refused before a key is looked up.
 2. `iss` is one of the two issuers the contract accepts, by exact string.
-3. The signature verifies against the issuer's JWKS key with the token's `kid`. Keys are cached (one hour); an unknown `kid` triggers at most one refetch per minute.
+3. The signature verifies against the issuer's JWKS key with the token's `kid`. The key set is fetched from the issuer's https URL only, with redirects refused, the response capped at 64 KiB and a 5 s deadline. Keys are cached (one hour); an unknown `kid` triggers at most one refetch per minute. If the issuer cannot be reached when the cache needs a refresh, the keys it last confirmed are served for at most 24 hours; after that the service answers 503 `JWKS_STALE` until the issuer is reachable again.
 4. `exp` is in the future. No leeway.
 5. `iat` is not in the future (60 s leeway) and not older than a maximum age (default 600 s).
 6. `aud` is in the allow-list for that issuer. Under D3 the list is the keychain client and the override-recovery client. Tokens issued to any other app are refused, so another app cannot use its own users' Google logins to collect their Kamui peppers.
@@ -120,20 +120,23 @@ Effect: a token on its own does not yield a pepper. The caller must also hold th
 
 ### Replay
 
-The service is deterministic and keeps no state, so replaying a request returns the same pepper and changes nothing. The only harm from replay is disclosure of the pepper to someone who should not have it.
+The service is deterministic: replaying a request returns the same pepper and changes nothing on chain. The only harm from replay is disclosure of the pepper to someone who should not have it.
 
 - A captured token alone (from a log, a proxy, browser history): refused, because of the key proof.
 - A captured token plus `public_key` and `blinding`, without the private key: refused.
-- A captured complete request: accepted until the token expires or passes the maximum age. A party in that position (it terminates TLS) can usually read the response as well, so one-time-use tracking would add state without closing anything. Not done.
+- A captured complete request: answered a bounded number of times. The service remembers each `(iss, nonce)` it has answered until the token would be refused anyway (the earlier of `exp` and `iat` plus the maximum age) and refuses the request after `NONCE_MAX_USES` answers with 409 `REPLAYED`. The nonce is `poseidon(new_pubkey, blinding)` with a blinding drawn fresh for every sign-in attempt, so one nonce names one attempt.
+- Why the default is two answers and not one: on a first sign-in the same body is sent twice by design. The keychain asks for the pepper, then the backend confirms it with the same token and key proof before paying for the deployment (`services/backend/src/services/recovery/pepper.ts`, called from `/deploy/authenticated`; retried submissions of that job are deduplicated by job id). A body captured from a log or a sink after the sign-in completed is therefore refused. A party that reads the request in flight (it terminates TLS) can usually read the response as well, and no replay rule helps against it.
+- The memory is bounded: at most `REPLAY_MAX_ENTRIES` nonces (100,000 by default). Expired entries are dropped first; when none can be dropped, new requests are refused with 503 `REPLAY_MEMORY_FULL` rather than answered unremembered. Only a request that passed every other check reaches the memory, so filling it takes that many issuer-signed tokens with valid key proofs.
+- The memory is per instance. It closes the window within one instance; a deployment with several instances needs sticky routing or a shared store, otherwise each instance answers the nonce `NONCE_MAX_USES` times. Neither is part of the reference.
 - The maximum token age bounds all of the above to minutes.
 
 ### Rate limiting
 
-- Per client address, before the token is parsed: bounds the cost of junk requests.
-- Per `(iss, sub)`, after the token verifies: a user needs a pepper a few times a year, not a few times a minute. Invalid tokens do not count against the user they name.
+- Per client address, first, before the body is read: bounds the cost of junk requests. Default a burst of 30 and 30 per minute.
+- Per `(iss, sub)`, once the token has verified and before the key proof and the key holder call: a user needs a pepper a few times a year, not a few times a minute, but a sign-in whose proving fails is retried with a new token each time, so the limit leaves room for an hour of retries. Default a burst of 30 and 30 per hour. Invalid tokens do not count against the user they name.
 - JWKS refetch is throttled so random `kid`s cannot make the service flood the issuer.
 
-The reference keeps these counters in process memory. Production needs a limit at the edge and a shared store if there is more than one instance.
+The reference keeps these counters, and the nonce memory above, in process memory. Production needs a limit at the edge and, with more than one instance, a shared store or sticky routing.
 
 ## 5. Key management
 
@@ -190,7 +193,7 @@ If someone copies the key:
 
 ## 6. Availability
 
-The service is stateless. It needs the key holder (KMS) and, to verify tokens, the issuers' JWKS (cached; known keys keep being served if an issuer is briefly unreachable).
+The service keeps no durable state; in memory it holds the rate-limit buckets, the JWKS cache and the nonce memory (section 4), all lost on a restart. It needs the key holder (KMS) and, to verify tokens, the issuers' JWKS (cached; the keys an issuer last confirmed keep being served for up to 24 hours if it is unreachable, then requests fail with 503 `JWKS_STALE`).
 
 When the service is down:
 
@@ -260,8 +263,9 @@ Errors are `{ "error": "<CODE>" }`:
 | 401 | `WRONG_ISSUER`, `UNKNOWN_KID`, `BAD_SIGNATURE`, `TOKEN_EXPIRED`, `TOKEN_NOT_YET_VALID`, `TOKEN_TOO_OLD`, `NONCE_MISMATCH`, `BAD_KEY_PROOF_SIGNATURE` |
 | 403 | `WRONG_AUDIENCE`, `ORIGIN_NOT_ALLOWED` |
 | 405, 413, 415 | `METHOD_NOT_ALLOWED`, `BODY_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` |
+| 409 | `REPLAYED` |
 | 429 | `RATE_LIMITED` |
-| 500, 503 | `INTERNAL`, `JWKS_UNAVAILABLE` |
+| 500, 503 | `INTERNAL`, `JWKS_UNAVAILABLE`, `JWKS_STALE`, `REPLAY_MEMORY_FULL` |
 
 `GET /health` returns `{ "status": "ok" }`.
 
@@ -290,7 +294,7 @@ An alternative is for the recover API to fetch the pepper itself and return the 
 
 ## 9. What the reference implements
 
-Everything in sections 3, 4 and 8, the log rules in section 7, the startup key check, and an in-memory key for development. A Google Cloud KMS deriver was added later (see the decisions in section 13); an AWS KMS deriver existed from 2026-11-12 to 2026-12-15 and was removed. Not implemented: shared rate-limit state, multiple key versions, the internal call for the recover API, metrics. See `README.md`.
+Everything in sections 3, 4 and 8, the log rules in section 7, the startup key check, and an in-memory key for development. A Google Cloud KMS deriver was added later (see the decisions in section 13); an AWS KMS deriver existed from 2026-11-12 to 2026-12-15 and was removed. Not implemented: shared rate-limit and nonce-memory state, multiple key versions, the internal call for the recover API, metrics. See `README.md`.
 
 ## 10. Open questions for the project owner
 

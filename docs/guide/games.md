@@ -41,6 +41,8 @@ beginConnect(
 );
 ```
 
+The request sets no `maxFeePerTx`, so the session the keychain approves is sponsored only: the player's account never pays a fee for a move, and the account refuses a move that asks it to. Every move therefore goes through the game's sponsor route, where the game's credential and budget pay for it through Kamui's relayer. A game that wants moves paid from the player's own account instead sets `maxFeePerTx` and uses [self-paid session transactions](/guide/sessions#self-paid-session-transactions).
+
 Each move is a session call, paid through the game's sponsor route:
 
 ```ts
@@ -80,7 +82,7 @@ Submitting it is a pull request to the Kamui repository; the review and what it 
 
 ## Sponsorship
 
-The game pays for its players' moves. Its entry in Kamui's funding policy names its preset and sets how much it is willing to pay per hour and per player; [Sponsorship](/guide/sponsorship) has the fields. A game that wants to charge for some actions marks them `"sponsored": false` in the preset and lets the player's own account pay for those, or leaves them out of the session altogether so the player approves each one.
+The game pays for its players' moves. Its entry in Kamui's funding policy names its preset and sets how much it is willing to pay per hour and per player; [Sponsorship](/guide/sponsorship) has the fields. On the hosted mainnet API no app has such an entry yet (its health page reports `sponsor: false`), so a game on mainnet today runs its own backend and relayer, as the run below did, or waits for its app to be approved. A game that wants to charge for some actions marks them `"sponsored": false` in the preset and lets the player's own account pay for those, or leaves them out of the session altogether so the player approves each one.
 
 ## Adding to the game
 

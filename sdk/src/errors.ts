@@ -59,9 +59,11 @@ export const SPONSOR_ERRORS: Readonly<Record<string, SponsorErrorDescription>> =
   SPENDING_PAUSED: later('Sponsorship is paused.', 'The operator paused all paid work. Retry later.'),
   EXTERNAL_SPENDING_CONTROLS_REQUIRED: never('Sponsorship through the external paymaster is not enabled.', 'An operator setting. Ask the Kamui team.'),
   FUNDING_ALREADY_DEBITED: checkChain('This attempt was already paid for.', 'The same attempt was seen before. Look the transaction up on chain before sending it again.', true),
+  SPONSOR_NONCE_IN_FLIGHT: never('This call was already paid for and may be in the pool.', 'An earlier request sponsored the same outside execution (this account and nonce on this network); the same signed call is never paid for twice. Do not send it again: look that transaction up on chain, then sign a fresh call with the next nonce.'),
   // The account and the chain.
   ACCOUNT_NOT_DEPLOYED: never('This account is not deployed on this network.', 'The user has no account here yet. Connect again.'),
   WRONG_CLASS: never('This address is not a Kamui account of the supported class.', 'Another wallet, or an older Kamui class. Connect again with a Kamui account.'),
+  SPONSOR_NONCE_USED: never('This call was already sent.', 'The account reports its outside nonce consumed: the earlier send went through, or the session spent the nonce another way. Read the account instead of sending it again, and sign a fresh call with the next nonce.'),
   REVERTED: { title: 'The account refused the call.', hint: 'The reason is in `detail` (`Kamui: invalid session`, `Spending: over per-call limit`, ...). Call `checkSessionEnded`: an ended session needs a new connection. Not spent when the fee estimate refused, which is the usual case; a refusal of the send keeps the debit.', retry: 'never', spent: 'unknown' },
   RELAYER_BUSY: { title: 'Kamui\'s relayer is busy. Try again.', hint: 'The relayer\'s nonce was out of step; it is re-read on the next send. Nothing was sent and nothing was spent; retry after `retryAfterMs`.', retry: 'now', spent: false },
   RELAYER_UNFUNDED: later('Kamui\'s relayer cannot pay fees right now.', 'An operator outage, nothing on your side. Retry later. Not spent when the fee estimate failed; a refusal of the send keeps the debit.', 'unknown'),

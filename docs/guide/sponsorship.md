@@ -17,7 +17,7 @@ browser ──{ account, calldata }──▶ your server ──+ x-kamui-app-key
 | App key, e.g. `my_game_sepolia_01` | Your server. It is public, but only the server needs it. |
 | Sponsor token | Your server's secrets. **Never** in browser code, config served to the browser, Git or screenshots. Kamui stores only its SHA-256. |
 
-There is no self-serve registration or dashboard yet.
+There is no self-serve registration or dashboard yet. On mainnet (`https://keychain.kamui.page/api/sponsor`) no app has a budget as of 20 December 2026: `GET https://keychain.kamui.page/api/health/api` reports `sponsor: false`, and every call to `/sponsor` is refused until the first app is registered there. The Sepolia endpoint is `https://sepolia.kamui.page/api/sponsor`.
 
 ## Your sponsor route
 
@@ -41,6 +41,7 @@ A server that holds the credential itself can call Kamui directly, see the [Node
 
 - The app key and token match a registered app.
 - The account is a deployed Kamui account of the expected class.
+- The outside execution's nonce is still unused on the account, and no earlier request paid for the same nonce on this network: one signed call is paid for and sent once, however many times it is submitted.
 - The call is an `execute_from_outside_v2` the account will accept, with a fee within limits.
 - When your app's entry names a [preset](/guide/presets), every call in the transaction is to a function the preset marks `"sponsored": true` on this network. Otherwise `CALL_NOT_SPONSORED`, whoever sent it.
 - Your app's budget, the account's budget and the global budget are not spent.
@@ -60,6 +61,7 @@ Errors come back as `{ "error": "CODE" }` with an HTTP status, and SDK 0.2.0 inc
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | 503, 403, 403 | Sponsorship is paused or off | Retry later, or ask the Kamui team |
 | `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | 402 | The call costs more than allowed | Split the work into smaller calls |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | The address is not a Kamui account | Check the connection |
+| `SPONSOR_NONCE_USED`, `SPONSOR_NONCE_IN_FLIGHT` | 409 | The same signed call was already sent (the account has consumed its nonce), or was already paid for by an earlier request and may be in the pool | Do not resend it; check the chain, then sign a fresh call with the next nonce |
 | `REVERTED: <reason>` | 400 | The account refused the call; `detail` carries the reason | `checkSessionEnded`, see [When a call fails](/guide/sessions#when-a-call-fails) |
 | `RELAYER_BUSY` | 503 | The relayer's nonce was out of step; it is re-read on the next send. Nothing was sent or spent | Send again (`retry-after: 1`) |
 | `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender | Retry later |
