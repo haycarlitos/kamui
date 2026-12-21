@@ -166,6 +166,9 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `WALLET_OWNER_SIGNATURE_REQUIRED` | 400 | The signature is a session's four felts, not an owner's | no |
 | `WALLET_OUTSIDE_WINDOW` | 400 | The window is not open now, or longer than 900 seconds. A slow approval can hit this: sign again | no |
 | `WALLET_CALL_NOT_ALLOWED` | 400 | A call that is not in the management allow-list, to another contract, or with the wrong calldata shape | no |
+| `WALLET_SESSION_TOO_LONG` | 400 | A session grant whose `valid_until` is more than the operator's maximum lifetime after now (30 days by default, `WALLET_SESSION_MAX_LIFETIME_SECONDS`) | no |
+| `WALLET_SESSION_TOO_MANY_CALLS` | 400 | A session grant whose `max_calls` is above the operator's maximum (10,000 by default, `WALLET_SESSION_MAX_CALLS`) | no |
+| `WALLET_SESSION_FEE_TOO_HIGH` | 400 | A session grant whose `max_fee_per_tx` is above the operator's maximum (5 STRK by default, `WALLET_SESSION_MAX_FEE_FRI`); 0, a paymaster-only session with every transaction sponsored, is always allowed | no |
 | `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | As on `/sponsor` | no |
 | `REVERTED: <reason>` | 400 | The account refused at the fee estimate (a session key already registered, an owner already gone), or the gateway refused the send | no at the estimate; yes after |
 | `WALLET_BAD_OWNER_SIGNATURE` | 401 | `is_valid_signature` reverted or did not answer `VALID` | no |

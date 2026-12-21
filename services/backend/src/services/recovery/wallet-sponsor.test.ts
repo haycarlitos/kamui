@@ -327,3 +327,52 @@ test('the guardian set and the veto are management calls; recovery initiation an
   ];
   for(const [entrypoint,calldata] of badCalldata) expect(()=>parseWalletManagement(signed([{contractAddress:account,entrypoint,calldata}]),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
 });
+
+test('the relayer signs, checks against the ceiling and debits the wallet margins, not starknet.js\'s 50 percent',async()=>{
+  // The node consumed 100 units at a unit price of 200 for each resource; starknet.js hands back 150 and 300.
+  const {ctx,seen}=context();
+  let sentDetails:any;const debits:bigint[]=[];
+  const node={max_amount:150n,max_price_per_unit:300n};
+  ctx.relayer.estimateInvokeFee=async(_call,details)=>{seen.estimated++;seen.details=details;return{overall_fee:3n*150n*300n,resourceBounds:{l1_gas:node,l2_gas:node,l1_data_gas:node}} as any;};
+  ctx.relayer.execute=async(_call,details)=>{seen.sent++;sentDetails=details;return{transaction_hash:'0xabc'};};
+  ctx.funding={authorizeApp(){throw Error('NOT_APP');},debit:async(request)=>{debits.push(request.maxFee);}};
+  expect(await sponsorWalletManagement(signed(),ctx)).toEqual({transaction_hash:'0xabc'});
+  // 15 percent on amounts (115) and 25 percent on prices (250), for every resource; still a zero tip.
+  const wallet={max_amount:115n,max_price_per_unit:250n};
+  expect(sentDetails.resourceBounds).toEqual({l1_gas:wallet,l2_gas:wallet,l1_data_gas:wallet});
+  expect(sentDetails.tip).toBe(0n);
+  expect(debits).toEqual([3n*115n*250n]);
+  // The operator's margins replace the defaults.
+  ctx.feeMargins={amountPercent:0,pricePercent:50};
+  expect(await sponsorWalletManagement(signed(undefined,'0x2'),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(sentDetails.resourceBounds.l2_gas).toEqual({max_amount:100n,max_price_per_unit:300n});
+  expect(debits[1]).toBe(3n*100n*300n);
+  // The per-transaction ceiling sees the re-margined worst case: 86,250 fits under 90,000 where starknet.js's 135,000 would not.
+  ctx.feeMargins=undefined;
+  const p=disabledFundingPolicy();p.global={...bound,maxFeePerTx:90_000n,maxFeePerPeriod:900_000n,perAccountMaxFeePerPeriod:900_000n};p.operations.wallet={...p.global};
+  const memory=new MemoryFunding(p);ctx.funding={durable:true,authorizeApp(){},debit:(r:FundingDebit)=>memory.debit(r)};
+  expect(await sponsorWalletManagement(signed(undefined,'0x3'),ctx)).toEqual({transaction_hash:'0xabc'});
+  p.operations.wallet={...p.global,maxFeePerTx:86_249n};
+  expect(await rejects(sponsorWalletManagement(signed(undefined,'0x4'),ctx))).toBe('402 FUNDING_FEE_CEILING');
+  expect(seen.sent).toBe(3);
+});
+
+test('session grants above the operator ceilings are refused before RPC or debit; the keychain\'s zero-fee grant passes',async()=>{
+  const {ctx,seen}=context();
+  const grant=(validUntil:number,maxCalls:number,maxFeePerTx:bigint)=>[addSessionCall(account,{sessionPublicKey:'0x5',validUntil,maxCalls,maxFeePerTx,scope:{kind:'contracts',calls:[{to:'0x789',entrypoint:'ping'}]}})];
+  const month=30*24*3600,strk=10n**18n;
+  for(const [calls,code] of [
+    [grant(now+month+1,200,0n),'WALLET_SESSION_TOO_LONG'],
+    [grant(now+3600,10_001,0n),'WALLET_SESSION_TOO_MANY_CALLS'],
+    [grant(now+3600,200,5n*strk+1n),'WALLET_SESSION_FEE_TOO_HIGH'],
+  ] as const) expect(await rejects(sponsorWalletManagement(signed(calls),ctx))).toBe(`400 ${code}`);
+  expect(seen.rpc).toBe(0);expect(seen.debits).toBe(0);expect(seen.sent).toBe(0);
+  expect(await sponsorWalletManagement(signed(grant(now+month,10_000,5n*strk)),ctx)).toEqual({transaction_hash:'0xabc'});
+  // The operator's ceilings replace the defaults; a zero fee passes even a zero fee ceiling.
+  ctx.sessionCeilings={maxLifetimeSeconds:3600,maxFeeFri:0n,maxCalls:200};
+  expect(await rejects(sponsorWalletManagement(signed(grant(now+3601,200,0n),'0x2'),ctx))).toBe('400 WALLET_SESSION_TOO_LONG');
+  expect(await rejects(sponsorWalletManagement(signed(grant(now+3600,201,0n),'0x3'),ctx))).toBe('400 WALLET_SESSION_TOO_MANY_CALLS');
+  expect(await rejects(sponsorWalletManagement(signed(grant(now+3600,200,1n),'0x4'),ctx))).toBe('400 WALLET_SESSION_FEE_TOO_HIGH');
+  expect(await sponsorWalletManagement(signed(grant(now+3600,200,0n),'0x5'),ctx)).toEqual({transaction_hash:'0xabc'});
+  expect(seen.sent).toBe(2);
+});
