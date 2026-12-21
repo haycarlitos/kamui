@@ -10,7 +10,10 @@ import { createHash } from 'node:crypto';
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
+// KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
+// set it wherever the public origin is https only. Every response, 404s included, carries the same
+// security headers.
+import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVER_ASSETS, chunked } from './server-config';
 import { mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
 
@@ -53,6 +56,7 @@ if (production && Object.keys(presets).length === 0) console.warn(`no presets fo
 
 const PORT = Number(process.env.PORT ?? 5173);
 const trustProxy = trustProxySetting(process.env.KEYCHAIN_TRUST_PROXY, production);
+const hsts = hstsHeader(process.env.KEYCHAIN_HSTS);
 const API = process.env.API_URL ?? 'http://localhost:3000';
 if (production && (!process.env.KEYCHAIN_PUBLIC_ORIGIN || !process.env.API_URL)) throw new Error('KEYCHAIN_PRODUCTION_CONFIG_REQUIRED');
 const { origin, redirectUri } = keychainOrigin({ port: PORT, publicOrigin: process.env.KEYCHAIN_PUBLIC_ORIGIN });
@@ -174,13 +178,16 @@ const csp = [
   "form-action 'none'",
   "frame-ancestors 'none'",
 ].join('; ');
-const security = {
+const security: Record<string, string> = {
   'content-security-policy': csp,
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
+  ...(hsts ? { 'strict-transport-security': hsts } : {}),
 };
 const respond = (body: string, type: string) => new Response(body, { headers: { 'content-type': type, ...security } });
+/** Every answer carries the security headers, an unknown path included: a 404 is a page of this origin too. */
+const notFound = () => new Response('not found', { status: 404, headers: security });
 
 /**
  * Headers for a proxied /api request: the client's address in X-Forwarded-For (see
@@ -214,7 +221,7 @@ Bun.serve({
       if (!proverReady) return new Response('Pinned prover assets unavailable', { status: 503, headers: security });
       // Exact manifest allow-list; no path traversal or directory listing.
       const file = proverFiles.get(url.pathname);
-      if (!file || request.method !== 'GET') return new Response('not found', { status: 404 });
+      if (!file || request.method !== 'GET') return notFound();
       // Streamed in 1 MiB chunks without a Content-Length: Cloud Run refuses a fixed-length
       // response over 32 MiB, and the sequencer prover is ~77 MB. The bytes are the hash-checked
       // ones loaded above.
@@ -228,7 +235,7 @@ Bun.serve({
     if (url.pathname === '/config.json') return respond(JSON.stringify(config), 'application/json');
     if (url.pathname.startsWith('/api/')) {
       const target = url.pathname.slice(4);
-      if (!apiProxyAllowed(target, request.method)) return new Response('not found', { status: 404, headers: security });
+      if (!apiProxyAllowed(target, request.method)) return notFound();
       try {
         const response = await fetch(`${API}${target}`, {
           method: request.method,
@@ -244,7 +251,7 @@ Bun.serve({
     if (url.pathname === '/' || url.pathname === '/connect' || url.pathname === '/execute' || url.pathname === '/sign' || url.pathname === '/callback') {
       return respond(page, 'text/html; charset=utf-8');
     }
-    return new Response('not found', { status: 404 });
+    return notFound();
   },
 });
 console.log(`keychain on ${origin} (listening on port ${PORT})`);

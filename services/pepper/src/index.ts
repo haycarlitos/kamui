@@ -1,6 +1,6 @@
 // Entry point. `bun run src/index.ts` serves; `--print-key-check` prints the key check value.
 // PEPPER_KEY_SOURCE picks the key holder: env (development) or gcp-kms (Cloud KMS).
-import { createApp } from './app';
+import { createApp, MAX_BODY_BYTES } from './app';
 import { clientAddress, gcpKmsSettings, keySource, loadConfig, loadDeriver, loadGcpKmsDeriver, loadKey, PublicConfigError } from './config';
 import { keyCheckValue } from './derive';
 import { assertGcpPepperKey, gcpKms } from './gcp-kms';
@@ -43,10 +43,13 @@ async function main(): Promise<void> {
     maxTokenAgeSeconds: cfg.maxTokenAgeSeconds,
     allowedOrigins: cfg.allowedOrigins,
     limits: cfg.limits,
+    replay: cfg.replay,
   });
 
   const server = Bun.serve({
     port: cfg.port,
+    // The handler refuses oversized bodies itself; this stops the runtime buffering more than that first.
+    maxRequestBodySize: MAX_BODY_BYTES,
     fetch(req, srv) {
       // Behind proxies the socket address is the nearest proxy's; take the entry the outermost
       // trusted proxy appended (TRUST_PROXY, counted from the right).

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { KamuiServiceError, KamuiSponsorError } from '../sdk/src';
-import { explain } from './src/explain';
+import { declined, explain } from './src/explain';
 
 test('service fields take priority over message text, and raw details survive', () => {
   const message = 'user rejected request';
@@ -44,4 +44,11 @@ test('a sign-in key the registry does not hold yet stops account creation, and s
     ).title,
   ).toBe(expected);
   expect(explain(new Error('recover API: KEY_NOT_IN_REGISTRY')).title).toBe(expected);
+});
+
+test('a confirmation the user declined is shown as their choice, with the sentence as it was written', () => {
+  const sentence = 'Nothing was changed: this device was not added and no owner was removed.';
+  expect(explain(declined(sentence))).toEqual({ title: sentence, raw: sentence, cancelled: true });
+  // The same sentence as a plain error is a failure, not a cancellation.
+  expect(explain(new Error(sentence)).cancelled).toBeUndefined();
 });
