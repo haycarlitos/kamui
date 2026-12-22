@@ -23,6 +23,12 @@ async function setup(context: BrowserContext) {
   return world;
 }
 
+/** The browser lists these languages, in order. Playwright's `locale` sets a single one. */
+const speaks = (context: BrowserContext, languages: string[]) =>
+  context.addInitScript((list) => {
+    Object.defineProperty(Navigator.prototype, 'languages', { get: () => list, configurable: true });
+  }, languages);
+
 /** An app sends the user to the keychain with a connect request, in `lang` when given. */
 async function connectFrom(page: Page, options: Partial<ConnectOptions> = {}) {
   const url = beginConnect(
@@ -63,6 +69,16 @@ test.describe('an English browser', () => {
     await expect(page.getByText(`${APP} wants to connect. Sign in first.`)).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  });
+
+  test('an app in Hebrew, with no Hebrew table, gets English laid out left to right', async ({ page, context }) => {
+    await setup(context);
+    await speaks(context, ['he-IL', 'en-US']);
+    await connectFrom(page, { lang: 'he' });
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+    expect(await page.locator('main').evaluate((node) => getComputedStyle(node).direction)).toBe('ltr');
   });
 
   test('a refused transaction says why in the language the app asked for, and tells the site in English', async ({

@@ -127,11 +127,11 @@ formed; see [the protocol](../docs/reference/protocol.md#connect)), then the bro
 `navigator.languages` in order. Each is matched by its exact tag, then by its base language
 (`es-MX` finds `es`); when none matches, English. The account page, with no request, follows the
 browser. The request's language survives the trip to the issuer with the pending request. The
-page sets `<html lang>` to the table it uses and `<html dir>` to the direction of the language
-the app asked for (`rtl` for Arabic, Hebrew, Persian and Urdu), or of the table when the app
-names no language, so an Arabic browser gets the Arabic table right to left, and an app in Hebrew
-gets a right-to-left keychain even before there is a Hebrew table. There is no language
-switcher: the app or the browser decides. `/config.json` lists the available tables in `locales`.
+page sets `<html lang>` to the table it uses and `<html dir>` to that table's direction (`rtl`
+for Arabic, Hebrew, Persian and Urdu), so the direction always agrees with the words: an Arabic
+browser gets the Arabic table right to left, and an app in Hebrew gets English left to right
+until there is a Hebrew table. There is no language switcher: the app or the browser decides.
+`/config.json` lists the available tables in `locales`.
 
 **Adding a language.** Copy `src/i18n/es.ts` to `src/i18n/<tag>.ts`, translate every value and
 keep every parameter, then add the table to `TABLES` in `src/i18n/index.ts`. That is all: the
