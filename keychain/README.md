@@ -112,14 +112,20 @@ The same holds when the registry answers but refuses the record. A full registry
 
 ## Languages
 
-The keychain speaks English, Spanish and Arabic. Every sentence a page shows comes from a string
-table in [`src/i18n/`](src/i18n/): `en.ts`, `es.ts` and `ar.ts`, all typed by `strings.ts`, so a
-table with a missing key, an extra key or the wrong parameters does not compile. Arabic is the
-first right-to-left table: with it the page is `lang="ar"` and `dir="rtl"`, the layout mirrors,
-and addresses, hashes and origins stay left to right in their `<bdi dir="ltr">`. The Spanish was
-reviewed by a native speaker on the team; the Arabic (Modern Standard Arabic) awaits a native
-reviewer. The code never writes a
-sentence inline; it reads `t`, the active table (`src/i18n/index.ts`).
+The keychain speaks English and Spanish, and has an Arabic table that awaits its native
+reviewer. Every sentence a page shows comes from a string table in [`src/i18n/`](src/i18n/):
+`en.ts`, `es.ts` and `ar.ts`, all typed by `strings.ts`, so a table with a missing key, an extra
+key or the wrong parameters does not compile. The Spanish was reviewed by a native speaker on the
+team and is served everywhere. The Arabic (Modern Standard Arabic) is the first right-to-left
+table: with it the page is `lang="ar"` and `dir="rtl"`, the layout mirrors, and addresses, hashes
+and origins stay left to right in their `<bdi dir="ltr">`. Until a native speaker has reviewed
+it, it is in `UNREVIEWED` in `src/i18n/index.ts` and served only where the operator sets
+`KAMUI_UNREVIEWED_LOCALES=ar` (comma separated for several; a name with no unreviewed table
+refuses to start): a review deployment, or the tests, which exercise it as the right-to-left
+case. The hosted keychains do not set it. The server writes the languages it serves on
+`<html data-locales>` and in `/config.json` (`locales`); the page chooses among those before
+it fetches anything. The code never writes a sentence inline; it reads `t`, the active table
+(`src/i18n/index.ts`).
 
 **How the language is chosen.** Before the first page is drawn (`src/context.ts`), the keychain
 takes the app's `lang` from the request (BCP 47, at most 35 characters, ignored when not well
@@ -137,9 +143,9 @@ until there is a Hebrew table. There is no language switcher: the app or the bro
 `/config.json` lists the available tables in `locales`.
 
 **Adding a language.** Copy `src/i18n/es.ts` to `src/i18n/<tag>.ts`, translate every value and
-keep every parameter, then add the table to `TABLES` in `src/i18n/index.ts`. That is all: the
-typecheck finds anything missing, `/config.json` lists it, and `i18n.test.ts` checks it like the
-others. Follow [the vocabulary](../skills/build-on-kamui/references/vocabulary.md): translate the
+keep every parameter, then add the table to `UNREVIEWED` in `src/i18n/index.ts`, and move it to
+`REVIEWED` once a native speaker has read it. That is all: the typecheck finds anything missing,
+`/config.json` lists it where it is served, and `i18n.test.ts` checks it like the others. Follow [the vocabulary](../skills/build-on-kamui/references/vocabulary.md): translate the
 idea, not the word, say what happened and then what to do, no exclamation marks, no blame, and
 no em dash or en dash. A function value takes already formatted values; a counted one
 (`(count: number, n: string)`) gets the count for agreement and `n`, its digits in the page's

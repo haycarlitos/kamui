@@ -157,6 +157,7 @@ Public only through the load balancer (ingress `internal-and-cloud-load-balancin
 | `PUBLIC_RPC_URL`, `PUBLIC_RPC_FALLBACK_URL` (optional) | Public HTTPS RPC URLs, no credentials |
 | `KAMUI_ACCOUNT_CLASS_HASH`, `PROVER_EXECUTOR_ADDRESS`, `JWK_REGISTRY_ADDRESS` | Public chain values. On mainnet the class decides the rest: `packages/shared/src/class-registry.ts` (one table, shared by the keychain and the API) maps each mainnet class to the registry compiled into it and, for a production class, its ProverExecutor. Browser proving turns on only for a class marked production. `PROVER_EXECUTOR_ADDRESS` and `JWK_REGISTRY_ADDRESS` are optional there, and if set must name the table's values or startup fails (`CLASS_EXECUTOR_MISMATCH`, `CLASS_REGISTRY_MISMATCH`). The table holds the proof class `0x10af…` (test registry, not production) and the Foundation class `0x3d42ef38…edc7` (registry `0x42af5e31…d403`, executor `0xd17ddd1b…67e67`, production). With the Foundation class configured, proving is on. |
 | `PEPPER_URL` | `https://<pepper host>` |
+| `KAMUI_UNREVIEWED_LOCALES` (optional) | Leave unset on the hosted keychains. Names, comma separated, the string tables not yet reviewed by a native speaker that this deployment serves anyway (today `ar`), for a review deployment. See `keychain/README.md`, "Languages". |
 | `PORT` | Set by Cloud Run (the image's default is 5173); `HOST=0.0.0.0` and `NODE_ENV=production` are baked into the image. |
 
 ## Client addresses

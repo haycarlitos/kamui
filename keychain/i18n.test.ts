@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { describeRequestProblem, type RequestProblem } from '../sdk/src';
 import { explainRequestProblem } from './src/approval-controller';
 import { ltr, plainText } from './src/bidi';
-import { directionFor, pickLocale, setLocale } from './src/i18n';
+import { applyLocale, availableLocales, directionFor, pickLocale, setLocale } from './src/i18n';
 import { ar } from './src/i18n/ar';
 import { en } from './src/i18n/en';
 import { es } from './src/i18n/es';
@@ -164,4 +164,24 @@ test('an Arabic browser with no language from the app gets the Arabic table, rig
   expect(pickLocale(undefined, ['ar-EG', 'en'], ['en', 'es', 'ar'])).toBe('ar');
   expect(pickLocale('ar', ['en-US', 'ar'], ['en', 'es', 'ar'])).toBe('ar');
   expect(directionFor('ar')).toBe('rtl');
+});
+
+test('the page uses only the tables the server serves, and never a tag it has no table for', () => {
+  const html = { lang: '', dir: '' };
+  const saved = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = { documentElement: html };
+  try {
+    expect(availableLocales()).toEqual(['en', 'es']);
+    expect(availableLocales(['ar'])).toEqual(['en', 'es', 'ar']);
+    expect(availableLocales(['he'])).toEqual(['en', 'es']);
+    applyLocale(undefined, ['ar-EG', 'es'], availableLocales());
+    expect(html).toEqual({ lang: 'es', dir: 'ltr' });
+    applyLocale(undefined, ['ar-EG', 'es'], availableLocales(['ar']));
+    expect(html).toEqual({ lang: 'ar', dir: 'rtl' });
+    applyLocale(undefined, ['xx', 'en'], ['en', 'xx']);
+    expect(html).toEqual({ lang: 'en', dir: 'ltr' });
+  } finally {
+    setLocale('en');
+    (globalThis as { document?: unknown }).document = saved;
+  }
 });

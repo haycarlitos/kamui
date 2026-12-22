@@ -12,18 +12,32 @@ import type { Strings } from './strings';
 
 export type { Strings };
 
-/** The tables the keychain has, by BCP 47 tag. Adding a language is one file and one line here. */
-const TABLES: Record<string, Strings> = { en, es, ar };
+/** The tables a native speaker has reviewed, by BCP 47 tag. Adding a language is one file and one line here, once it is reviewed. */
+const REVIEWED: Record<string, Strings> = { en, es };
 
-/** The languages the keychain speaks, as /config.json lists them (`locales`). */
-export const LOCALES: readonly string[] = Object.keys(TABLES);
+/**
+ * Tables written but not yet reviewed by a native speaker. The page uses one only where the
+ * operator turned it on (`KAMUI_UNREVIEWED_LOCALES`, see keychain/README.md, "Languages"): a
+ * review deployment, or the tests, which exercise Arabic as the right-to-left case.
+ */
+const UNREVIEWED: Record<string, Strings> = { ar };
+
+const TABLES: Record<string, Strings> = { ...REVIEWED, ...UNREVIEWED };
+
+export const REVIEWED_LOCALES: readonly string[] = Object.keys(REVIEWED);
+export const UNREVIEWED_LOCALES: readonly string[] = Object.keys(UNREVIEWED);
+
+/** The languages the page speaks: the reviewed ones, and the unreviewed ones named in `enabled`. */
+export function availableLocales(enabled: readonly string[] = []): string[] {
+  return [...REVIEWED_LOCALES, ...UNREVIEWED_LOCALES.filter((tag) => enabled.includes(tag))];
+}
 
 /** The active table. */
 export const t: Strings = { ...en };
 
 let active = 'en';
 
-/** Loads the table for `locale` (one of LOCALES); anything else loads English. */
+/** Loads the table for `locale` (a key of TABLES); anything else loads English. */
 export function setLocale(locale: string) {
   const table = Object.hasOwn(TABLES, locale) ? TABLES[locale]! : en;
   Object.assign(t, table);
@@ -69,10 +83,19 @@ export function pickLocale(
  * Chooses the language before the first page is drawn, and says it on the page: `lang` is the
  * table's, so a screen reader pronounces what is written, and `dir` is the table's too, so the
  * direction always agrees with the words (an app in Hebrew gets English, left to right, until
- * there is a Hebrew table; an Arabic browser gets the Arabic table, right to left).
+ * there is a Hebrew table; an Arabic browser gets the Arabic table, right to left). `available`
+ * is what the server serves (`<html data-locales>`); a tag the page has no table for is ignored.
  */
-export function applyLocale(requested: string | undefined, navigatorLanguages: readonly string[]) {
-  const locale = pickLocale(requested, navigatorLanguages, LOCALES);
+export function applyLocale(
+  requested: string | undefined,
+  navigatorLanguages: readonly string[],
+  available: readonly string[],
+) {
+  const locale = pickLocale(
+    requested,
+    navigatorLanguages,
+    available.filter((tag) => Object.hasOwn(TABLES, tag)),
+  );
   setLocale(locale);
   document.documentElement.lang = locale;
   document.documentElement.dir = directionFor(locale);

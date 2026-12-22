@@ -367,13 +367,19 @@ test('chunked yields every byte once, in views of the given size, and closes on 
   expect(await read(chunked(new Uint8Array(0), 4))).toEqual([]);
 });
 
-test('/config.json lists the languages the page has a complete table for, English first', async () => {
-  const { LOCALES, setLocale, currentLocale } = await import('./src/i18n');
-  const locales = keychainLocales();
+test('/config.json lists the reviewed languages, English first, and an unreviewed one only where the operator turned it on', async () => {
+  const { availableLocales, setLocale, currentLocale } = await import('./src/i18n');
+  const locales = keychainLocales(undefined);
   expect(locales[0]).toBe('en');
-  expect(locales).toEqual(['en', 'es', 'ar']);
-  expect(locales).toEqual([...LOCALES]);
-  for (const locale of locales) {
+  expect(locales).toEqual(['en', 'es']);
+  expect(locales).toEqual(availableLocales());
+  expect(keychainLocales('')).toEqual(['en', 'es']);
+  // The Arabic table awaits its native review: served only with KAMUI_UNREVIEWED_LOCALES=ar.
+  expect(keychainLocales('ar')).toEqual(['en', 'es', 'ar']);
+  expect(keychainLocales(' ar, ')).toEqual(['en', 'es', 'ar']);
+  expect(() => keychainLocales('he')).toThrow(/KAMUI_UNREVIEWED_LOCALES names a language with no unreviewed table: he/);
+  expect(() => keychainLocales('es')).toThrow(/no unreviewed table: es/);
+  for (const locale of keychainLocales('ar')) {
     setLocale(locale);
     expect(currentLocale()).toBe(locale);
   }

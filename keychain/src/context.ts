@@ -3,7 +3,7 @@
 import { RpcProvider } from 'starknet';
 import { loadPresetRegistry, type PresetRegistry } from '../../sdk/src';
 import { explain } from './explain';
-import { applyLocale, t } from './i18n';
+import { applyLocale, availableLocales, t } from './i18n';
 import { requestedLanguage } from './request';
 import { textNodes } from './bidi';
 
@@ -31,8 +31,13 @@ type Config = {
   /** The reviewed session presets, by file name, as the server read them. Checked below. */
   presets?: Record<string, unknown> };
 
-// The language, before anything is drawn: the app's, then the browser's (i18n/index.ts).
-applyLocale(requestedLanguage(), navigator.languages ?? []);
+// The language, before anything is drawn: the app's, then the browser's, among the tables this
+// server serves, which it writes on <html data-locales> (i18n/index.ts; server.ts).
+applyLocale(
+  requestedLanguage(),
+  navigator.languages ?? [],
+  document.documentElement.dataset.locales?.split(' ').filter(Boolean) ?? availableLocales(),
+);
 for (const span of document.querySelectorAll('footer.on-starknet span')) span.textContent = t.footerOnStarknet;
 
 export const view = document.getElementById('view')!;
