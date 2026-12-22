@@ -152,7 +152,8 @@ around it, so a right-to-left sentence never reorders its characters:
 - Inside a sentence, pass it through `ltr()` from `src/bidi.ts` before it goes into the table's
   function, and a name a site or a wallet chose through `isolate()` (its own direction).
   `el()`, `status()`, `table()` and `setText()` draw those marks as `<bdi>` elements; the marks
-  never reach the text a reader or a test sees.
+  never reach the text a reader or a test sees, and a value loses any mark it carries before it
+  is wrapped, so a name a site chose cannot end its own isolation.
 - Numbers go through `formatNumber()` and token amounts through `formatAmount()` (`src/time.ts`),
   which use the page's language for digits and separators and keep the SDK's rounding. Counts
   and dates in Arabic use the digits `Intl` writes for the browser's Arabic (Chrome writes `ar`

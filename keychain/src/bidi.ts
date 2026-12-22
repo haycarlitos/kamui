@@ -10,14 +10,17 @@ const AUTO = '';
 const END = '';
 const MARKS = /[-]/g;
 
-/** A machine value inside a sentence, drawn left to right whatever the page's direction. */
-export const ltr = (value: string) => `${LTR}${value}${END}`;
-
-/** A name inside a sentence (an app's, a wallet's), drawn in its own direction. */
-export const isolate = (value: string) => `${AUTO}${value}${END}`;
-
 /** The text without its marks: for a tab title, an attribute or an answer to a site. */
 export const plainText = (text: string) => text.replace(MARKS, '');
+
+// A value loses any mark it carries before it is wrapped: a name a site chose could otherwise end
+// its own isolation early and run the rest of itself into the sentence around it.
+
+/** A machine value inside a sentence, drawn left to right whatever the page's direction. */
+export const ltr = (value: string) => `${LTR}${plainText(value)}${END}`;
+
+/** A name inside a sentence (an app's, a wallet's), drawn in its own direction. */
+export const isolate = (value: string) => `${AUTO}${plainText(value)}${END}`;
 
 export type Segment = { text: string; dir?: 'ltr' | 'auto' };
 

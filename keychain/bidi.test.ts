@@ -71,6 +71,20 @@ test('the marks never reach the text a reader sees', () => {
   expect(bidiSegments(ltr(''))).toEqual([]);
 });
 
+test('a value cannot close its own isolation', () => {
+  // A site calls itself by a name that carries the closing mark and then a right-to-left override.
+  const name = 'Game\uE002\u202Eemag';
+  const paragraph = element('p');
+  setText(paragraph as unknown as Element, `It calls itself "${isolate(name)}".`);
+  expect(paragraph.children.map((child) => child.tag)).toEqual(['#text', 'bdi', '#text']);
+  const value = paragraph.children[1]!;
+  expect(value.attributes.dir).toBe('auto');
+  expect(value.text).toBe('Game\u202Eemag');
+  expect(paragraph.children[2]!.text).toBe('".');
+  // The same for a machine value: the marks never come from the value.
+  expect(bidiSegments(ltr('0x1\uE000\uE001\uE002'))).toEqual([{ text: '0x1', dir: 'ltr' }]);
+});
+
 test('numbers keep their digits and the SDK rounding; only separators follow the language', () => {
   expect(formatNumber(2000)).toBe('2000');
   expect(formatNumber(1500000000000000000n)).toBe('1500000000000000000');
