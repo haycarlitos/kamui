@@ -30,18 +30,28 @@ test('no English sentence uses an em dash or an en dash', () => {
   for (const [key, text] of rendered(en)) expect(/[–—]/.test(text as string), key).toBe(false);
 });
 
-test('the language is the app one, then the browser ones, each by exact tag then base language, then English', () => {
+test('the language is the app one when the browser lists it, then the browser ones, each by exact tag then base language, then English', () => {
   const available = ['en', 'es', 'pt-BR'];
-  expect(pickLocale('es', ['en-US'], available)).toBe('es');
-  expect(pickLocale('es-MX', [], available)).toBe('es');
-  expect(pickLocale('pt-BR', [], available)).toBe('pt-BR');
-  expect(pickLocale('PT-br', [], available)).toBe('pt-BR');
-  expect(pickLocale('pt', [], available)).toBe('en');
+  expect(pickLocale('es', ['en-US', 'es-AR'], available)).toBe('es');
+  expect(pickLocale('es-MX', ['en', 'es'], available)).toBe('es');
+  expect(pickLocale('pt-BR', ['pt'], available)).toBe('pt-BR');
+  expect(pickLocale('PT-br', ['pt-PT', 'en'], available)).toBe('pt-BR');
+  expect(pickLocale('pt', ['pt-PT', 'en'], available)).toBe('en');
   expect(pickLocale(undefined, ['fr-FR', 'es-AR', 'en'], available)).toBe('es');
   expect(pickLocale('xx', ['en-US'], available)).toBe('en');
   expect(pickLocale('xx', ['es-CO'], available)).toBe('es');
   expect(pickLocale(undefined, [], available)).toBe('en');
   expect(pickLocale('', ['th-TH', 'vi'], available)).toBe('en');
+});
+
+test('the app cannot pick a language the browser does not list', () => {
+  const available = ['en', 'es', 'ar'];
+  expect(pickLocale('es', ['en-US'], available)).toBe('en');
+  expect(pickLocale('ar', ['en-US', 'fr'], available)).toBe('en');
+  expect(pickLocale('es', [], available)).toBe('en');
+  // The browser's second language is enough, and the app's choice then beats the browser's first.
+  expect(pickLocale('ar', ['en-US', 'ar-EG'], available)).toBe('ar');
+  expect(pickLocale('es', ['en-US', 'es'], available)).toBe('es');
 });
 
 test('Arabic, Hebrew, Persian and Urdu are written right to left, in any region', () => {
@@ -152,6 +162,6 @@ test('Arabic counts take the plural form of their number', () => {
 
 test('an Arabic browser with no language from the app gets the Arabic table, right to left', () => {
   expect(pickLocale(undefined, ['ar-EG', 'en'], ['en', 'es', 'ar'])).toBe('ar');
-  expect(pickLocale('ar', ['en-US'], ['en', 'es', 'ar'])).toBe('ar');
+  expect(pickLocale('ar', ['en-US', 'ar'], ['en', 'es', 'ar'])).toBe('ar');
   expect(directionFor('ar')).toBe('rtl');
 });

@@ -123,10 +123,13 @@ sentence inline; it reads `t`, the active table (`src/i18n/index.ts`).
 
 **How the language is chosen.** Before the first page is drawn (`src/context.ts`), the keychain
 takes the app's `lang` from the request (BCP 47, at most 35 characters, ignored when not well
-formed; see [the protocol](../docs/reference/protocol.md#connect)), then the browser's
-`navigator.languages` in order. Each is matched by its exact tag, then by its base language
-(`es-MX` finds `es`); when none matches, English. The account page, with no request, follows the
-browser. The request's language survives the trip to the issuer with the pending request. The
+formed; see [the protocol](../docs/reference/protocol.md#connect)), but only when the browser's
+`navigator.languages` lists that language too, in any region; then the browser's languages in
+order. Each is matched by its exact tag, then by its base language (`es-MX` finds `es`); when
+none matches, English. The app's choice counts only among the languages the player reads, so a
+site cannot put the approval screen and its warnings in a language the player does not
+understand; it still lets a Spanish app win over a browser that lists English first and Spanish
+second. The account page, with no request, follows the browser. The request's language survives the trip to the issuer with the pending request. The
 page sets `<html lang>` to the table it uses and `<html dir>` to that table's direction (`rtl`
 for Arabic, Hebrew, Persian and Urdu), so the direction always agrees with the words: an Arabic
 browser gets the Arabic table right to left, and an app in Hebrew gets English left to right

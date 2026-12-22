@@ -40,10 +40,14 @@ export function directionFor(locale: string): 'rtl' | 'ltr' {
   return RIGHT_TO_LEFT.has((locale.split('-')[0] ?? '').toLowerCase()) ? 'rtl' : 'ltr';
 }
 
+const baseOf = (tag: string) => tag.toLowerCase().split('-')[0] ?? '';
+
 /**
- * The table to use: the language the app asked for, then the browser's languages in order, each
- * by its exact tag and then by its base language ("es-MX" finds "es"), and English when none is
- * available. Tags are compared without regard to case.
+ * The table to use: the language the app asked for, when the browser lists that language too,
+ * then the browser's languages in order, each by its exact tag and then by its base language
+ * ("es-MX" finds "es"), and English when none is available. Tags are compared without regard to
+ * case. The app's choice counts only among the languages the player reads: otherwise a site could
+ * put the approval screen, and its warnings, in a language the player does not understand.
  */
 export function pickLocale(
   requested: string | undefined,
@@ -51,10 +55,11 @@ export function pickLocale(
   available: readonly string[],
 ): string {
   const byLower = new Map(available.map((tag) => [tag.toLowerCase(), tag]));
-  for (const wanted of [requested, ...navigatorLanguages]) {
+  const reads = requested && navigatorLanguages.some((tag) => baseOf(tag) === baseOf(requested));
+  for (const wanted of [reads ? requested : undefined, ...navigatorLanguages]) {
     if (!wanted) continue;
     const lower = wanted.toLowerCase();
-    const found = byLower.get(lower) ?? byLower.get(lower.split('-')[0] ?? '');
+    const found = byLower.get(lower) ?? byLower.get(baseOf(wanted));
     if (found) return found;
   }
   return 'en';

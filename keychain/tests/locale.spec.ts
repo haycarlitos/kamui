@@ -1,5 +1,6 @@
-// The keychain's language: the app's `lang`, then the browser's languages, then English; the page
-// says it in `lang` and `dir`, and machine values stay left to right inside a right-to-left page.
+// The keychain's language: the app's `lang` when the browser lists that language, then the
+// browser's languages, then English; the page says it in `lang` and `dir`, and machine values stay
+// left to right inside a right-to-left page.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, beginExecute, finishExecute, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
 import { ACCOUNT, KEYCHAIN, installApp, installFakes, newWorld, signingIn } from './fakes';
@@ -51,14 +52,27 @@ async function connectFrom(page: Page, options: Partial<ConnectOptions> = {}) {
 test.describe('an English browser', () => {
   test.use({ locale: 'en-US' });
 
-  test('the app asking for Spanish wins over the browser', async ({ page, context }) => {
+  test('the app asking for Spanish wins over the browser when the player reads Spanish too', async ({
+    page,
+    context,
+  }) => {
     await setup(context);
+    await speaks(context, ['en-US', 'es']);
     await connectFrom(page, { lang: 'es' });
     await expect(page.getByRole('heading', { name: 'Iniciar sesión' })).toBeVisible();
     await expect(page.locator('p.origin')).toHaveText(`${APP} quiere conectarse. Primero inicia sesión.`);
     await expect(page.getByRole('button', { name: 'Continuar con Google' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cancelar' })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+    await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  });
+
+  test('the app asking for a language the player does not read is ignored', async ({ page, context }) => {
+    await setup(context);
+    await connectFrom(page, { lang: 'ar' });
+    await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByText(`${APP} wants to connect. Sign in first.`)).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
   });
 
@@ -86,6 +100,7 @@ test.describe('an English browser', () => {
     context,
   }) => {
     const world = await setup(context);
+    await speaks(context, ['en-US', 'es']);
     await page.goto('/');
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
@@ -114,11 +129,12 @@ test.describe('an English browser', () => {
     expect(world.sponsorRequests).toHaveLength(0);
   });
 
-  test('an app asking for Arabic gets the Arabic table, right to left, and the origin stays left to right', async ({
+  test('an app asking for Arabic, which the player reads, gets the Arabic table, right to left, and the origin stays left to right', async ({
     page,
     context,
   }) => {
     await setup(context);
+    await speaks(context, ['en-US', 'ar']);
     await connectFrom(page, { lang: 'ar' });
     await expect(page.getByRole('heading', { name: 'تسجيل الدخول' })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
