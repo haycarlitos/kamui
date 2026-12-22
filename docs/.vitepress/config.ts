@@ -1,10 +1,11 @@
+import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vitepress';
 import { writeLlmsFiles } from './llms';
 
 // GitHub Pages serves a project site under /<repo>/. Override with DOCS_BASE for a custom domain.
-const base = process.env.DOCS_BASE ?? '/kamui/';
+const base = process.env.DOCS_BASE || '/kamui/';
 // Where the site is served, for the absolute links in llms.txt.
-const siteUrl = process.env.DOCS_SITE_URL ?? 'https://starknet-innovation.github.io';
+const siteUrl = process.env.DOCS_SITE_URL || 'https://starknet-innovation.github.io';
 
 export default defineConfig({
   title: 'Kamui',
@@ -20,6 +21,13 @@ export default defineConfig({
     ['link', { rel: 'icon', href: `${base}starknet-symbol.svg`, type: 'image/svg+xml' }],
   ],
   appearance: 'dark',
+  // The home page is React (see theme/landing); Tailwind styles it, esbuild compiles its JSX.
+  vite: {
+    plugins: [tailwindcss()],
+    esbuild: { jsx: 'automatic' },
+    // framer-motion ships "use client" directives; Rollup warns once per file and drops them.
+    build: { rollupOptions: { onwarn: (warning, warn) => { if (warning.code !== 'MODULE_LEVEL_DIRECTIVE') warn(warning); } } },
+  },
   // The whole site as plain text at /llms.txt and /llms-full.txt, for coding agents.
   buildEnd: (config) => writeLlmsFiles(config, siteUrl),
   themeConfig: {
