@@ -5,7 +5,7 @@ export default function Agents() {
     <section className="relative mx-auto max-w-6xl px-5 pb-24 sm:pb-32" aria-label="Coding agents">
       <div className="relative overflow-hidden rounded-[var(--radius-l)] bg-surface p-8 ring-1 ring-line sm:p-12">
         <div className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-[image:var(--k-gradient)] opacity-20 blur-3xl" />
-        <div className="grid gap-8 lg:grid-cols-[1.2fr_1fr] lg:items-center">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-center">
           <div>
             <p className="font-mono text-[11px] uppercase tracking-[0.4em] text-accent">For coding agents</p>
             <h2 className="mt-4 text-3xl font-bold tracking-[-0.03em] sm:text-4xl">Point your agent at Kamui.</h2>

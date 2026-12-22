@@ -137,7 +137,9 @@ export default function TunnelHero({ onOpen }: { onOpen: (game: Game) => void })
   const outroOpacity = useTransform(progress, [0.8, 0.95], [0, 1]);
 
   return (
-    <section ref={sectionRef} className="relative isolate z-0 h-[180svh]" aria-label="Kamui">
+    // Phones get more scroll room: the tunnel runs over the section height minus one viewport, and a
+    // phone viewport is short, so 180svh would be over in half a thumb.
+    <section ref={sectionRef} className="relative isolate z-0 h-[260svh] md:h-[180svh]" aria-label="Kamui">
       <div
         className="sticky top-0 flex h-[100svh] w-full items-center justify-center overflow-hidden"
         style={{ perspective: stage.isMobile ? '900px' : '1200px', transformStyle: 'preserve-3d' }}
@@ -163,8 +165,9 @@ export default function TunnelHero({ onOpen }: { onOpen: (game: Game) => void })
           </div>
         </motion.div>
 
-        <motion.div style={{ opacity: promptOpacity }} className="pointer-events-none absolute bottom-8 z-20 flex flex-col items-center gap-2 font-mono text-[11px] uppercase tracking-[0.3em] text-mute">
-          <span>Scroll to fly through what you could build</span>
+        <motion.div style={{ opacity: promptOpacity }} className="pointer-events-none absolute bottom-8 z-20 flex flex-col items-center gap-2 px-6 text-center font-mono text-[11px] uppercase tracking-[0.3em] text-mute">
+          <span className="sm:hidden">Scroll to fly through</span>
+          <span className="hidden sm:inline">Scroll to fly through what you could build</span>
           <div className="h-6 w-px bg-gradient-to-b from-accent to-transparent" />
         </motion.div>
 

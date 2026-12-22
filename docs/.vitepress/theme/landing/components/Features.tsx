@@ -49,7 +49,7 @@ export default function Features() {
   const [active, setActive] = useState(0);
   return (
     <section className="relative mx-auto max-w-6xl px-5 py-24 sm:py-32" id="features" aria-label="What Kamui does">
-      <div className="grid grid-cols-1 gap-10 lg:grid-cols-2 lg:items-start lg:gap-16">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-2 lg:items-start lg:gap-16">
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[0.4em] text-accent">What Kamui does for a game</p>
           <h2 className="mt-4 text-4xl font-bold tracking-[-0.03em] sm:text-5xl">The wallet work, done.</h2>

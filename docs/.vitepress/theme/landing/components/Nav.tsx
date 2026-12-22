@@ -13,8 +13,8 @@ export default function Nav() {
         <nav className="flex items-center gap-1 rounded-full bg-bg/85 p-1 text-[14px] ring-1 ring-line backdrop-blur-md">
           <a className="rounded-full px-3 py-1.5 text-mute transition hover:text-ink" href={LINKS.docs}>Docs</a>
           <a className="hidden rounded-full px-3 py-1.5 text-mute transition hover:text-ink sm:inline" href={LINKS.games}>Build a game</a>
-          <a className="rounded-full px-3 py-1.5 text-mute transition hover:text-ink" href={LINKS.github}>GitHub</a>
-          <a className="rounded-full bg-surface-2 px-3 py-1.5 font-medium text-ink ring-1 ring-line-strong transition hover:ring-mute" href={LINKS.keychain}>Open the keychain</a>
+          <a className="hidden rounded-full px-3 py-1.5 text-mute transition hover:text-ink sm:inline" href={LINKS.github}>GitHub</a>
+          <a className="whitespace-nowrap rounded-full bg-surface-2 px-3 py-1.5 font-medium text-ink ring-1 ring-line-strong transition hover:ring-mute" href={LINKS.keychain}><span className="sm:hidden">Keychain</span><span className="hidden sm:inline">Open the keychain</span></a>
         </nav>
       </div>
     </header>

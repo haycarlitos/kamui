@@ -36,7 +36,7 @@ const hash = await sponsor('/api/kamui/sponsor', prepared.call);`,
 export default function Quickstart() {
   return (
     <section className="relative mx-auto max-w-6xl px-5 py-24 sm:py-32" id="quickstart" aria-label="Quickstart">
-      <div className="grid gap-10 lg:grid-cols-[1fr_1.4fr] lg:gap-16">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] lg:gap-16">
         <div className="lg:sticky lg:top-24 lg:self-start">
           <p className="font-mono text-[11px] uppercase tracking-[0.4em] text-accent">Quickstart</p>
           <h2 className="mt-4 text-4xl font-bold tracking-[-0.03em] sm:text-5xl">From nothing to a sponsored call.</h2>
@@ -46,9 +46,9 @@ export default function Quickstart() {
             <a className="k-button k-button-ghost" href={LINKS.npm}>SDK on npm</a>
           </div>
         </div>
-        <ol className="flex flex-col gap-4">
+        <ol className="flex min-w-0 flex-col gap-4">
           {STEPS.map((step, i) => (
-            <li key={step.title} className="overflow-hidden rounded-[var(--radius-l)] bg-surface ring-1 ring-line">
+            <li key={step.title} className="min-w-0 overflow-hidden rounded-[var(--radius-l)] bg-surface ring-1 ring-line">
               <div className="flex items-center gap-3 px-5 pt-5">
                 <span className="grid size-7 place-items-center rounded-full bg-[image:var(--k-gradient)] font-mono text-xs text-on-accent">{i + 1}</span>
                 <h3 className="font-semibold">{step.title}</h3>
