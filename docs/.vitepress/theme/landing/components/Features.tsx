@@ -11,32 +11,32 @@ const FEATURES: Feature[] = [
   {
     title: 'Sign in with Google or a passkey. No seed phrase.',
     body: "A player's account is a Starknet smart account owned by a key on their device. Google sign-in creates it in a few minutes, a passkey can replace that key, and there is nothing to install.",
-    video: withBase('/media/t1.mp4'), poster: withBase('/media/t1.png'), link: LINKS.owners, linkText: 'Owners',
+    video: withBase('/media/t1.mp4'), poster: withBase('/media/t1.webp'), link: LINKS.owners, linkText: 'Owners',
   },
   {
     title: 'Approve once. Then they just play.',
     body: 'Your game asks for a session in plain words: which contracts, which functions, what limits, until when. One approval, then your game signs its own calls with no more prompts.',
-    video: withBase('/media/t2.mp4'), poster: withBase('/media/t2.png'), link: LINKS.sessions, linkText: 'Sessions',
+    video: withBase('/media/t2.mp4'), poster: withBase('/media/t2.webp'), link: LINKS.sessions, linkText: 'Sessions',
   },
   {
     title: 'Your game pays the gas.',
     body: "Sponsored transactions through Kamui's relayer, or through your own paymaster with the same signed call. Players never need STRK to start playing.",
-    video: withBase('/media/t3.mp4'), poster: withBase('/media/t3.png'), link: LINKS.sponsorship, linkText: 'Sponsorship',
+    video: withBase('/media/t3.mp4'), poster: withBase('/media/t3.webp'), link: LINKS.sponsorship, linkText: 'Sponsorship',
   },
   {
     title: 'Players see and end every session.',
     body: 'The keychain lists every session, what it may call and how much it may spend. One tap ends it. A reviewed preset shows your game in words the player reads, next to the addresses.',
-    video: withBase('/media/t4.mp4'), poster: withBase('/media/t4.png'), link: LINKS.presets, linkText: 'Presets',
+    video: withBase('/media/t4.mp4'), poster: withBase('/media/t4.webp'), link: LINKS.presets, linkText: 'Presets',
   },
   {
     title: 'Lose the phone, keep the account.',
     body: 'Passkeys, Starknet and Ethereum wallets, and guardians can all own the account. A guardian recovery runs with a 7-day window the owner can veto.',
-    video: withBase('/media/t5.mp4'), poster: withBase('/media/t5.png'), link: LINKS.guardians, linkText: 'Guardians',
+    video: withBase('/media/t5.mp4'), poster: withBase('/media/t5.webp'), link: LINKS.guardians, linkText: 'Guardians',
   },
   {
     title: 'Build it with Dojo in an afternoon.',
     body: 'The reference game ships a world, a client on the SDK and a reviewed preset, followed from an empty machine to mainnet. Copy it, rename the action, ship.',
-    video: withBase('/media/t6.mp4'), poster: withBase('/media/t6.png'), link: LINKS.games, linkText: 'Build a game',
+    video: withBase('/media/t6.mp4'), poster: withBase('/media/t6.webp'), link: LINKS.games, linkText: 'Build a game',
   },
 ];
 
