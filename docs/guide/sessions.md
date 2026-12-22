@@ -42,23 +42,35 @@ The keychain refuses these requests whatever the user clicks:
 | Rule | Why |
 |---|---|
 | A `transfer`, `approve`, `increase_allowance` or `increaseAllowance` in scope needs a spending limit for that token. | Under SNIP-41, a token with no policy is unrestricted for a session. |
+| Outside a [reviewed preset](/guide/presets), no [token call that no limit covers](#token-calls-outside-a-preset). | A limit on the screen would not bound that call. |
 | No call to the user's account itself, and none of the blocked entry points (`upgrade`, session and owner management). | A site must never be able to change who controls the account. |
 | The scope names at least one contract and at most 64 entries. | No wildcard sessions from apps. |
 | `validUntil` is in the future, `maxCalls` is a positive integer. | |
+
+### Token calls outside a preset
+
+A request is outside a reviewed preset when it names none, sets `override: true`, or names one with no scope for the account's network. The keychain then refuses a scope that lists:
+
+- **a name no limit counts**: any entry point in [`UNMETERED_SPENDING_ENTRYPOINTS`](/reference/sdk#constants), such as `transfer_from`, `permit` or `set_approval_for_all`, on any contract;
+- **`transfer`, `approve`, `increase_allowance` or `increaseAllowance` on a contract that does not show it is a fungible token**, even with a limit. The contract must answer `decimals()` with a number up to 36 and must not report ERC-721 or ERC-1155 through `supports_interface` or `supportsInterface`. STRK is accepted without this check. If the keychain cannot read the contract, it refuses; the user can reload the page to try again.
+
+A renewal follows the same rule. The refusal comes from the keychain, not from the SDK: `beginConnect` does not throw, and your app gets [`refused by the keychain: ...`](/reference/errors#from-the-keychain).
+
+If your app needs one of these calls, ask for it as a [one-off approval](#outside-the-session-one-off-approvals), or [submit a preset](/guide/presets#submitting-a-preset). In a preset the calls are allowed, and the approval screen warns the user that no limit covers them. The keychain's account page shows a warning on a live session that holds one of the names no limit counts.
 
 ## What a spending limit covers
 
 A spending limit is keyed by the session and one token, and the account checks it when the session calls **that token** with one of four functions: `transfer`, `approve`, `increase_allowance` or `increaseAllowance`. The amount in the call's second argument is counted against the per-call and per-window amounts. Nothing else is metered:
 
-- `transfer_from` and `transferFrom` on the token, and `permit`, are not counted.
+- Other functions that move or release tokens, such as `transfer_from` and `permit`, are not counted. The keychain refuses the ones it knows by name [outside a preset](#token-calls-outside-a-preset); it does not recognize a function with another name, `burn` included.
 - A contract in the session's scope that already holds an allowance from the account (a router, a game, a marketplace the user approved earlier as an owner) can pull that allowance with `transferFrom` from inside its own function, and no limit is consulted, because the session never called the token.
-- NFT contracts: `approve(to, token_id)` and `transfer_from` on an ERC-721 are not spending calls; a limit set on an NFT contract bounds nothing.
+- NFT contracts: the second argument of `approve(to, token_id)` is not an amount, so a limit set on an NFT contract bounds nothing. The keychain's check relies on what the contract says about itself.
 
 So a limit bounds what the session itself moves out of the account through the token's own transfer and approval functions. Keep contracts that hold an allowance from the account out of a session's scope unless you accept that exposure, and never present a limit to users as a cap on everything the session can cost them.
 
 ### Finding the entries no limit meters
 
-On chain, a limit counts only `transfer`, `approve`, `increase_allowance` and `increaseAllowance` on the token it names (`is_spending_selector` in `contracts/src/session/spending.cairo`). A scope that lists `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from` or `safeTransferFrom` on a token lets the session move whatever an allowance permits with no limit. `unmeteredSpendingEntrypoints(scope)` lists those entries, so you can leave them out of the scope, or show them for what they are:
+`unmeteredSpendingEntrypoints(scope)` lists the entries of a scope whose name is in [`UNMETERED_SPENDING_ENTRYPOINTS`](/reference/sdk#constants), so you can leave them out before you send a request the keychain would refuse. It checks names only, not whether a contract is a fungible token:
 
 ```ts
 import { unmeteredSpendingEntrypoints } from '@starknetfoundation/kamui-sdk';
@@ -84,9 +96,24 @@ if (!prepared) {
 }
 ```
 
-Prepare one call at a time per connection: two `sessionCall`s running at once get the same nonce, and the second transaction is refused. A call you prepared and never sent leaves its nonce free; `sessionCall` finds such leftovers once the rest of the range is used, at the cost of one read per nonce, once.
+Prepare one call at a time per connection (you can send them [at once](#sending-several-calls-at-once)): two `sessionCall`s running at once get the same nonce, and the second transaction is refused. A call you prepared and never sent leaves its nonce free; `sessionCall` finds such leftovers once the rest of the range is used, at the cost of one read per nonce, once.
 
 When the range is used up, `sessionCall` returns `null`.
+
+### Sending several calls at once
+
+The account accepts a session's nonces in any order, so calls do not have to wait for each other. `KamuiWallet.execute` picks the nonce and signs one call at a time, in the order you call it, and does not wait for one send to be answered before the next. With `sessionCall`, do the same: `await` each `sessionCall`, then send without waiting.
+
+- **Order is not guaranteed.** Calls in flight together can overtake each other. If one depends on another, put both in one `execute` (a multicall: they run in order, and all or none take effect), or wait until the first transaction is confirmed (`provider.waitForTransaction`) before you send the second. The hash alone is not enough.
+- **Two tabs can still collide.** `KamuiWallet` keeps calls apart within one page. Two tabs that share a session can sign the same nonce; the account accepts one of the two calls, and Kamui's backend refuses the other with `SPONSOR_NONCE_IN_FLIGHT` or `SPONSOR_NONCE_USED`.
+- **Rate limits count each call.** A burst can reach the sponsor route's limit (`RATE_LIMITED`, see [Errors](/reference/errors#the-request)), or your own route's. A multicall is one request.
+
+What `KamuiWallet` does with the nonce of a call that failed:
+
+- **The sponsor refused it**, with a code that means nothing was sent (`RATE_LIMITED`, `FUNDING_CAP`, `REVERTED`, ...): the next call uses the nonce.
+- **The outcome is unknown** (`NETWORK`, `RPC_ERROR`, `PAYMASTER_SUBMISSION_UNCERTAIN`, a code the SDK does not know, or an error from your own `sponsor` function that is not a `KamuiSponsorError`): the nonce stays reserved, because the signed call may still land. It is used again at the end of the range, once the account reports it free and a block is past the call's `executeBefore`.
+
+When the last nonces of the session are all in flight, `execute` waits for those sends. It throws `SESSION_EXHAUSTED` if none of them gives its nonce back. If some of them may still land, the wallet looks again on the next `execute`.
 
 ## How long a signed call stays valid
 
@@ -107,7 +134,7 @@ new KamuiWallet({ keychainUrl, provider, session, sponsor, window: { validFor: 6
 | `validFor` | Seconds from now (default 600). Never past the session's `validUntil`. |
 | `executeBefore` | The end of the window, unix seconds, taken as is; `validFor` is then ignored. |
 | `executeAfter` | The start of the window, unix seconds (default 0: none). |
-| `caller` | The only address that may submit the call (default anyone). Kamui's backend refuses a named caller with `PAYMASTER_CALLER_MUST_BE_ANY` when it sends through its external paymaster. |
+| `caller` | The only address that may submit the call (default anyone). Kamui's backend refuses a named caller with `PAYMASTER_CALLER_MUST_BE_ANY` when it sends through its external paymaster, and so does the SDK for [your own](/guide/sponsorship#paying-with-your-own-paymaster). |
 
 What to know:
 
@@ -252,7 +279,7 @@ try {
 
 `checkSessionEnded` is local for an expired session and one read of the account otherwise. It cannot tell a revocation from a change of devices; `watchSession` can, because it sees the event.
 
-In the unreleased SDK, a refusal from the sponsor route is a `KamuiSponsorError`: `error.code` is `REVERTED` for the account's refusal, with the contract's reason in `error.detail` (`isSessionRefusal` is true when that reason is `Kamui: invalid session`), and `describeSponsorError(error.code).retry` says whether to send again, wait, or check the chain first. See [Errors](/reference/errors#from-the-sponsor-route).
+Since SDK 0.3.0, a refusal from the sponsor route is a `KamuiSponsorError`: `error.code` is `REVERTED` for the account's refusal, with the contract's reason in `error.detail` (`isSessionRefusal` is true when that reason is `Kamui: invalid session`), and `describeSponsorError(error.code).retry` says whether to send again, wait, or check the chain first. See [Errors](/reference/errors#from-the-sponsor-route).
 
 ### Watching the events yourself
 

@@ -76,8 +76,8 @@ test('every table is complete: a non-empty string or a function for every key of
   }
 });
 
-// The parameters a function declares, from its source: `count` takes a number, `unidentified` a
-// flag, and every other one a marker that must come out in the sentence.
+// The parameters a function declares, from its source: `count` takes a number, `unidentified` and
+// `notFungible` a flag, and every other one a marker that must come out in the sentence.
 const parameters = (value: (...args: unknown[]) => unknown) =>
   (/^\(([^)]*)\)/.exec(value.toString())?.[1] ?? '')
     .split(',')
@@ -89,10 +89,11 @@ test('every translation keeps every value it is given', () => {
     for (const [key, value] of Object.entries(table)) {
       if (typeof value !== 'function') continue;
       const names = parameters(value);
-      const args = names.map((name, index) => (name === 'count' ? 2 : name === 'unidentified' ? false : `<${index}>`));
+      const flags = new Set(['unidentified', 'notFungible']);
+      const args = names.map((name, index) => (name === 'count' ? 2 : flags.has(name) ? false : `<${index}>`));
       const text = (value as (...args: unknown[]) => string)(...args);
       names.forEach((name, index) => {
-        if (name !== 'count' && name !== 'unidentified')
+        if (name !== 'count' && !flags.has(name))
           expect(text.includes(`<${index}>`), `${locale}.${key} ${name}`).toBe(true);
       });
     }

@@ -38,14 +38,14 @@ Send the user to `GET {keychainUrl}/connect#kamui=<payload>`:
 
 | Field | Rule |
 |---|---|
-| `redirectUri` | `https:`, or `http:` with host `localhost`. No fragment. Its origin must equal the origin of the page that navigated to the keychain (`document.referrer`). |
+| `redirectUri` | `https:`, or `http:` on a loopback host (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`). No fragment. Its origin must equal the origin of the page that navigated to the keychain (`document.referrer`). |
 | `appName` | Optional, at most 60 characters. Shown as text next to the origin. |
 | `lang` | Optional. The app's language, a BCP 47 tag of at most 35 characters matching `[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*` (`es`, `es-MX`, `pt-BR`). The keychain shows its screens in that language when it has it (exact tag, then the base language) and the browser's `navigator.languages` lists that language too, in any region; otherwise it follows the browser's languages, then English. An app cannot put the approval screen in a language the player does not read. A value that is not well formed is ignored, never refused. A right-to-left language the keychain has a table for lays the screens out right to left. `GET {keychainUrl}/config.json` lists the languages the keychain has in `locales`. The same field is accepted on [execute](#execute) and [sign](#sign-a-message) requests. |
 | `preset` | Optional. The id of a [reviewed preset](/guide/presets), `[a-z0-9][a-z0-9-]{0,39}`. When the keychain has it for the request's origin and the account's network, the preset's scope and limits replace `session.calls` and `session.limits`. A preset the keychain does not have, or that does not list the origin, refuses the request. |
 | `override` | Optional, only with `preset`. `true` asks for `session.calls` and `session.limits` as sent even where the preset has a scope; the user sees the request as unverified. |
 | `session.publicKey` | The Stark public key (x coordinate) of the session key. You keep the private key. |
 | `session.validUntil`, `session.maxCalls` | Positive integers. `validUntil` is unix seconds. |
-| `session.calls` | At least one entry (may be empty with `preset`), at most 64. `entrypoint` matches `[A-Za-z_][A-Za-z0-9_]{0,63}`. |
+| `session.calls` | At least one entry (may be empty with `preset`), at most 64. `entrypoint` matches `[A-Za-z_][A-Za-z0-9_]{0,63}`. Unless a preset's scope replaces them, the keychain refuses [token calls no spending limit covers](/guide/sessions#token-calls-outside-a-preset). |
 | `session.limits` | Required for each token whose `transfer`, `approve`, `increase_allowance` or `increaseAllowance` is in `calls`. |
 
 The keychain redirects to `redirectUri#kamui=<answer>`:

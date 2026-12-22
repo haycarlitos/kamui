@@ -1,6 +1,6 @@
 # Sponsorship
 
-Kamui pays the fees of session calls for **approved apps**. Your browser code signs a call with the session key; your **server** forwards it with your app's credential; Kamui checks the credential, the account and your budget, and submits it.
+Kamui pays the fees of session calls for **approved apps**. Your browser code signs a call with the session key; your **server** forwards it with your app's credential; Kamui checks the credential, the account and your budget, and submits it. An app that has a paymaster of its own can [pay with that](#paying-with-your-own-paymaster) instead, without approval from Kamui.
 
 ```
 browser ──{ account, calldata }──▶ your server ──+ x-kamui-app-key
@@ -48,24 +48,65 @@ A server that holds the credential itself can call Kamui directly, see the [Node
 
 The **account** is the authority over what the call may do: a call outside the session's scope or limits fails on chain no matter who submits it.
 
+## Paying with your own paymaster
+
+If you have an account with a paymaster that speaks [SNIP-29](https://github.com/starknet-io/SNIPs/blob/master/SNIPS/snip-29.md), it can pay for your users' calls in place of Kamui's `/sponsor`. You need no app key, sponsor token or Kamui budget. The wallet is the same; `sponsor` names another route:
+
+<<< @/snippets/paymaster/wallet.ts
+
+The route turns the signed call into the paymaster's request with [`paymasterInvoke`](/reference/sdk#paymasterinvoke-call-chainid-paymasterinvoke), and starknet.js's `PaymasterRpc.executeTransaction` sends it. Put the handler on your server:
+
+<<< @/snippets/paymaster/handler.ts
+
+and give it your settings:
+
+<<< @/snippets/paymaster/route.ts
+
+**What stays with Kamui.** Your paymaster pays for session calls and for [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals). Approving, renewing or revoking the session itself still goes through Kamui: the keychain sends those transactions, and Kamui's backend pays for them.
+
+::: warning Your route decides what you pay for
+Anyone can post to the route, and the paymaster sees only your key. The handler refuses calls outside `paidCalls`, and accounts whose class is not in `accountClasses`. The rest is yours to check:
+
+- **Who is asking.** `isAllowed` refuses everyone until you write it: your login, and a rate limit per user.
+- **Repeats.** The account runs a signed call once, but the route may be sent it twice, and the second transaction would revert. In `isAllowed`, record `invoke.account` with `invoke.nonce` until `invoke.executeBefore`, and answer `'in-flight'` for a pair that is on record: the wallet then leaves that nonce alone, while after `false` its next call uses it again. Do not keep the record longer: once `executeBefore` has passed, `KamuiWallet` can sign a new call with a nonce the account has not used.
+- **Bad signatures.** The route does not verify the signature; the account does, on chain. Ask your paymaster whether it simulates a transaction before it pays for it.
+- **How much.** A sponsored SNIP-29 request carries no fee limit. Set spending limits with your paymaster.
+:::
+
+What to know:
+
+- **Never call `buildTransaction`** (or starknet.js's `executePaymasterTransaction`, which does). The paymaster would build typed data of its own, and a session's nonce must be one of those reserved for it. The user has already signed; only `executeTransaction` is needed.
+- **Leave `caller` out of the wallet's `window`.** A call that names its caller is refused with `PAYMASTER_CALLER_MUST_BE_ANY`, since the paymaster's own relayer submits it.
+- **Use the right chain id.** The typed data includes it. With another network's id it does not match the signature.
+- **A passkey costs more to verify** than a device key or a session key. A one-off call approved with a passkey may exceed what a paymaster accepts: one service refused such a transaction in [our mainnet run](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md). Try one before you rely on it.
+- **After `PAYMASTER_SUBMISSION_UNCERTAIN`**, check the chain before you sign the same work again: the transaction may have been sent.
+
+Without starknet.js, the request is one JSON-RPC POST, with `account`, `typedData` and `signature` from `paymasterInvoke`:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "paymaster_executeTransaction",
+  "params": {
+    "transaction": {
+      "type": "invoke",
+      "invoke": { "user_address": "<account>", "typed_data": "<typedData, an object>", "signature": ["0x..."] }
+    },
+    "parameters": { "version": "0x1", "fee_mode": { "mode": "sponsored" } }
+  }
+}
+```
+
 ## Errors
 
-Errors come back as `{ "error": "CODE" }` with an HTTP status, and SDK 0.2.0 includes the refusal code in the error message. The unreleased SDK adds typed errors and retry guidance. The common ones:
+Errors come back as `{ "error": "CODE" }` with an HTTP status, and `sponsor()` throws them as a `KamuiSponsorError` (since SDK 0.3.0). [Errors](/reference/errors#from-the-sponsor-route) lists every code with its cause, what to do and whether your budget was spent. The ones you meet while setting up:
 
-| Code | Status | Meaning | What to do |
-|---|---|---|---|
-| `APP_AUTH_REQUIRED` | 403 | No credential, or a wrong one | Check your server's headers and secrets |
-| `UNKNOWN_APP_KEY` | 403 | App key not registered | Check `KAMUI_APP_KEY` |
-| `CALL_NOT_SPONSORED` | 403 | A call is not one your preset sponsors | Pay for it yourself, or ask for the method to be marked sponsored in your preset |
-| `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP` | 429 | Your app's, the global or this account's budget is spent for this period | Wait (`retryAfterMs`), or ask for a larger budget |
-| `SPENDING_PAUSED`, `FUNDING_DISABLED`, `SPONSOR_DISABLED` | 503, 403, 403 | Sponsorship is paused or off | Retry later, or ask the Kamui team |
-| `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | 402 | The call costs more than allowed | Split the work into smaller calls |
-| `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | The address is not a Kamui account | Check the connection |
-| `SPONSOR_NONCE_USED`, `SPONSOR_NONCE_IN_FLIGHT` | 409 | The same signed call was already sent (the account has consumed its nonce), or was already paid for by an earlier request and may be in the pool | Do not resend it; check the chain, then sign a fresh call with the next nonce |
-| `REVERTED: <reason>` | 400 | The account refused the call; `detail` carries the reason | `checkSessionEnded`, see [When a call fails](/guide/sessions#when-a-call-fails) |
-| `RELAYER_BUSY` | 503 | The relayer's nonce was out of step; it is re-read on the next send. Nothing was sent or spent | Send again (`retry-after: 1`) |
-| `RELAYER_VALIDATION_FAILED` | 503 | Starknet could not validate the relayer as the transaction sender | Retry later |
-| `RATE_LIMITED` | 429 | Too many attempts from one client or overall | Wait `retryAfterMs`; rate-limit your own route |
-| `PAYMASTER_SUBMISSION_UNCERTAIN`, `RPC_ERROR`, `UPSTREAM_UNAVAILABLE` | 502 | The transaction may have been sent | Check the chain before you retry |
+| Code | Status | Check |
+|---|---|---|
+| `APP_AUTH_REQUIRED` | 403 | Your server's headers and secrets: no credential, or a wrong one |
+| `UNKNOWN_APP_KEY` | 403 | `KAMUI_APP_KEY`: the app key is not registered |
+| `CALL_NOT_SPONSORED` | 403 | Your preset: a call is not one it marks as sponsored |
+| `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | The connection: the address is not a Kamui account of a class served here |
 
-A timeout or a lost answer may still have spent a nonce and budget. Reconcile with the chain before you send the same work again. Full list, with what was spent: [Errors](/reference/errors#from-the-sponsor-route).
+A timeout or a lost answer may still have spent a nonce and budget. Reconcile with the chain before you send the same work again.

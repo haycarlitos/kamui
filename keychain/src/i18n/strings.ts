@@ -124,6 +124,7 @@ export type Strings = {
   recoveryReverted: string;
   recoveryJobNotFound: string;
   couldNotVerifySignIn: string;
+  recoveryInvalidProof: string;
   proofTooRecent: string;
   recoveryJobsFull: string;
   cannotSignInHere: string;
@@ -250,6 +251,8 @@ export type Strings = {
   problemForbiddenEntrypoint: (entrypoint: string) => string;
   problemSelfCall: string;
   problemNoLimit: (entrypoint: string, token: string) => string;
+  problemUncovered: (entrypoint: string, token: string, notFungible: boolean) => string;
+  problemCouldNotCheckToken: (token: string) => string;
   problemUnknownPreset: (preset: string) => string;
   problemPresetOrigin: (preset: string, origin: string) => string;
   problemRenewOtherSite: (origin: string) => string;
@@ -511,6 +514,10 @@ export type Strings = {
   statusPreparingSignIn: string;
   statusPreparingProof: string;
   statusLoadingVerifier: string;
+
+  // token-calls.ts: session scope entries no spending limit protects
+  uncoveredUnreadable: (entrypoint: string) => string;
+  uncoveredCanMove: (entrypoint: string) => string;
 
   // wallets.ts: wallets as owners
   walletAlreadyOwner: string;

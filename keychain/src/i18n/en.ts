@@ -149,6 +149,8 @@ export const en: Strings = {
   recoveryJobNotFound:
     'Kamui lost track of this sign-in. It may still have completed: reload the page, and sign in again only if this device is not signed in.',
   couldNotVerifySignIn: 'Kamui could not verify your sign-in. Sign in again.',
+  recoveryInvalidProof:
+    "Starknet did not accept Kamui's check of your sign-in, so this device was not added. The problem may be on Kamui's side: if signing in again fails too, try later.",
   proofTooRecent: 'Kamui could not verify your sign-in yet. Wait a minute, then sign in again.',
   recoveryJobsFull: 'Kamui is busy adding other devices right now.',
   cannotSignInHere: "This site cannot sign in to Kamui's service for this network.",
@@ -320,6 +322,10 @@ export const en: Strings = {
   problemSelfCall: 'The site asked for a session that acts on your account itself, which a session may never do.',
   problemNoLimit: (entrypoint: string, token: string) =>
     `The site set no spending limit for ${entrypoint} on the token ${token}. Kamui approves a token call only with a limit.`,
+  problemUncovered: (entrypoint: string, token: string, notFungible: boolean) =>
+    `The site asked to call '${entrypoint}' on ${token}${notFungible ? ', which is not a token Kamui can set a limit for' : ''}, without asking you each time. No spending limit protects you there. The site can ask you to approve it one transaction at a time instead.`,
+  problemCouldNotCheckToken: (token: string) =>
+    `Kamui could not check that ${token} is a token a spending limit works on. Reload this page to try again.`,
   problemUnknownPreset: (preset: string) =>
     `The site asked for a description reviewed by Kamui ("${preset}") that this site does not have. Nothing was approved; tell the site.`,
   problemPresetOrigin: (preset: string, origin: string) =>
@@ -653,7 +659,13 @@ export const en: Strings = {
   statusVerifying: 'Verifying your sign-in in this browser. Keep this page open…',
   statusPreparingSignIn: 'Preparing your sign-in in this browser…',
   statusPreparingProof: 'Preparing the browser proof…',
-  statusLoadingVerifier: 'Loading the verifier (about 98 MiB on first use)…',
+  statusLoadingVerifier: 'Loading the verifier (about 100 MB on first use)…',
+
+  // token-calls.ts
+  uncoveredUnreadable: (entrypoint: string) =>
+    `Kamui could not check whether a spending limit protects you when this site calls '${entrypoint}'. Reload this page to check again.`,
+  uncoveredCanMove: (entrypoint: string) =>
+    `This site can move or hand over your tokens or NFTs with '${entrypoint}' without asking you again, and no spending limit applies to it.`,
 
   // wallets.ts: wallets as owners
   walletAlreadyOwner: 'This wallet is already an owner of your account.',

@@ -78,3 +78,10 @@ test('a sentence in a script without capitals is shown as is, not hidden under a
   expect(explain(new Error('fetch failed')).title).not.toBe('fetch failed');
   expect(explain(new Error('fetch failed')).raw).toBe('fetch failed');
 });
+
+test('a sign-in proof that Starknet refused says the problem may be on our side', () => {
+  const { title } = explain(new KamuiServiceError('recovery', 'RECOVERY_INVALID_PROOF', 400, {}));
+  expect(title).toBe(
+    "Starknet did not accept Kamui's check of your sign-in, so this device was not added. The problem may be on Kamui's side: if signing in again fails too, try later.",
+  );
+});

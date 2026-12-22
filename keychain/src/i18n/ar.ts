@@ -158,6 +158,8 @@ export const ar: Strings = {
   recoveryJobNotFound:
     'فقد Kamui أثر تسجيل الدخول هذا. ربما اكتمل مع ذلك: أعد تحميل الصفحة، ولا تسجّل الدخول مرة أخرى إلا إذا لم يكن هذا الجهاز مسجَّل الدخول.',
   couldNotVerifySignIn: 'لم يتمكن Kamui من التحقق من تسجيل دخولك. سجّل الدخول مرة أخرى.',
+  recoveryInvalidProof:
+    'لم تقبل Starknet تحقق Kamui من تسجيل دخولك، لذلك لم تتم إضافة هذا الجهاز. قد تكون المشكلة من جانب Kamui: إذا فشل تسجيل الدخول مرة أخرى أيضًا، فحاول لاحقًا.',
   proofTooRecent: 'لم يتمكن Kamui من التحقق من تسجيل دخولك بعد. انتظر دقيقة، ثم سجّل الدخول مرة أخرى.',
   recoveryJobsFull: 'Kamui مشغول الآن بإضافة أجهزة أخرى.',
   cannotSignInHere: 'لا يستطيع هذا الموقع تسجيل الدخول إلى خدمة Kamui لهذه الشبكة.',
@@ -320,6 +322,10 @@ export const ar: Strings = {
   problemSelfCall: 'طلب الموقع جلسة تتصرف في حسابك نفسه، وهذا ما لا يجوز لأي جلسة أن تفعله.',
   problemNoLimit: (entrypoint: string, token: string) =>
     `لم يضع الموقع حد إنفاق لـ ${entrypoint} على الرمز المميز ${token}. لا يوافق Kamui على استدعاء رمز مميز إلا بحد.`,
+  problemUncovered: (entrypoint: string, token: string, notFungible: boolean) =>
+    `طلب الموقع استدعاء '${entrypoint}' على ${token}${notFungible ? '، وهو ليس رمزًا مميزًا يمكن لـ Kamui وضع حد له' : ''}، دون أن يسألك في كل مرة. لا يحميك أي حد إنفاق هناك. يمكن للموقع أن يطلب منك الموافقة عليه معاملة واحدة في كل مرة بدلًا من ذلك.`,
+  problemCouldNotCheckToken: (token: string) =>
+    `لم يتمكن Kamui من التحقق من أن ${token} رمز مميز يعمل عليه حد الإنفاق. أعد تحميل هذه الصفحة للمحاولة مرة أخرى.`,
   problemUnknownPreset: (preset: string) =>
     `طلب الموقع وصفًا راجعه Kamui ("${preset}") لا يملكه هذا الموقع. لم تتم الموافقة على أي شيء؛ أخبر الموقع بذلك.`,
   problemPresetOrigin: (preset: string, origin: string) =>
@@ -646,7 +652,13 @@ export const ar: Strings = {
   statusVerifying: 'جارٍ التحقق من تسجيل دخولك في هذا المتصفح. أبقِ هذه الصفحة مفتوحة…',
   statusPreparingSignIn: 'جارٍ تحضير تسجيل دخولك في هذا المتصفح…',
   statusPreparingProof: 'جارٍ تحضير إثبات المتصفح…',
-  statusLoadingVerifier: 'جارٍ تحميل أداة التحقق (نحو 98 MiB عند أول استخدام)…',
+  statusLoadingVerifier: 'جارٍ تحميل أداة التحقق (نحو 100 MB عند أول استخدام)…',
+
+  // token-calls.ts
+  uncoveredUnreadable: (entrypoint: string) =>
+    `لم يتمكن Kamui من التحقق مما إذا كان حد الإنفاق يحميك عندما يستدعي هذا الموقع '${entrypoint}'. أعد تحميل هذه الصفحة للتحقق مرة أخرى.`,
+  uncoveredCanMove: (entrypoint: string) =>
+    `يمكن لهذا الموقع نقل رموزك المميزة أو NFT أو تسليمها باستخدام '${entrypoint}' دون أن يسألك مرة أخرى، ولا ينطبق عليه أي حد إنفاق.`,
 
   // wallets.ts
   walletAlreadyOwner: 'هذه المحفظة مالك لحسابك بالفعل.',

@@ -25,8 +25,7 @@ export type Explained = {
   cancelled?: boolean;
 };
 
-/** The one short form of a felt or address: the first 10 and last 6 characters. */
-/** A felt for reading: leading zeros dropped, so one value has one short form wherever it came from. */
+/** The one short form of a felt or address: leading zeros dropped, then the first 10 and last 6 characters. */
 export const short = (felt: string) => {
   const plain = /^0x0+[0-9a-fA-F]/.test(felt) ? `0x${felt.slice(2).replace(/^0+/, '')}` : felt;
   return plain.length > 20 ? `${plain.slice(0, 10)}…${plain.slice(-6)}` : plain;
@@ -106,7 +105,7 @@ const CODES: Record<string, () => string> = {
   RECOVERY_SUPERSEDED: () => t.recoverySuperseded,
   RECOVERY_REVERTED: () => t.recoveryReverted,
   RECOVERY_JOB_NOT_FOUND: () => t.recoveryJobNotFound,
-  RECOVERY_INVALID_PROOF: () => t.couldNotVerifySignIn,
+  RECOVERY_INVALID_PROOF: () => t.recoveryInvalidProof,
   BAD_PROOF: () => t.couldNotVerifySignIn,
   BAD_PROOF_FACTS: () => t.couldNotVerifySignIn,
   BAD_PROOF_PROFILE: () => t.couldNotVerifySignIn,
@@ -500,6 +499,9 @@ export function explainProblem(problem: string): string {
   if ((match = /^session: '(.+)' can never be called by a session$/.exec(problem))) return t.problemForbiddenEntrypoint(ltr(match[1]!));
   if (/^session: a session can never call the account itself$/.test(problem)) return t.problemSelfCall;
   if ((match = /^no spending limit for (\S+) on (0x[0-9a-fA-F]+)$/.exec(problem))) return t.problemNoLimit(ltr(match[1]!), ltr(short(match[2]!)));
+  if ((match = /^no spending limit covers (\S+) on (0x[0-9a-fA-F]+)(, which is not a fungible token)?: /.exec(problem)))
+    return t.problemUncovered(ltr(match[1]!), ltr(short(match[2]!)), match[3] !== undefined);
+  if ((match = /^could not check that (0x[0-9a-fA-F]+) is a fungible token, /.exec(problem))) return t.problemCouldNotCheckToken(ltr(short(match[1]!)));
   if ((match = /^the keychain has no preset named "(.+)"$/.exec(problem))) return t.problemUnknownPreset(ltr(match[1]!));
   if ((match = /^the preset "(.+)" is not for (.+)$/.exec(problem))) return t.problemPresetOrigin(ltr(match[1]!), ltr(match[2]!));
   if ((match = /^this session key already belongs to a session approved for (.+)$/.exec(problem))) return t.problemRenewOtherSite(ltr(match[1]!));

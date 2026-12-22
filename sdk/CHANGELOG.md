@@ -7,6 +7,25 @@ Added:
 - `lang`, the app's language as a BCP 47 tag (`es`, `es-MX`), on the connect, execute and sign-message requests: `ConnectOptions.lang`, and `lang` on `beginExecute`, `beginSignMessage`, `executeWithPopup` and `signMessageWithPopup`. `KamuiWallet` takes a `lang` option and sends it with every keychain request it makes, unless the session request names its own. The keychain shows its screens in that language when it has it and the player's browser lists it too, and otherwise follows the browser. `isLanguageTag(value)` and `MAX_LANGUAGE_TAG_LENGTH` (35) say what is accepted; the keychain's parsers drop any other value instead of refusing the request.
 - `executeRequestProblems(account, calls)` and `signMessageRequestProblems(chainId, typedData)`: why the keychain refuses an execute or sign-message request, as `RequestProblem` values (`{ code: 'TARGETS_ACCOUNT', entrypoint }`, `{ code: 'OUTSIDE_EXECUTION_AS_MESSAGE' }`, `{ code: 'NO_NETWORK' }`, `{ code: 'OTHER_NETWORK' }`), so a keychain can say it in the page's language. `describeRequestProblem(problem)` gives the English sentence. `executeProblems` and `signMessageProblems` still return the same English sentences, now built from these.
 
+Changed:
+
+- `browserRecoverBackend` also accepts proofs of StarkWare's next proof circuit (`V2_HEADER_9EC459A7`, new export). A network accepts one circuit at a time, so your prover must still match it.
+
+## 0.4.0 (2026-12-22)
+
+Added:
+
+- `paymasterInvoke(call, chainId)`: what a SNIP-29 paymaster needs to pay for a signed `execute_from_outside_v2` call, so an app can pay through its own paymaster instead of Kamui's `/sponsor`. Its `transaction` goes to starknet.js's `PaymasterRpc.executeTransaction` as it is. See [Paying with your own paymaster](../docs/guide/sponsorship.md#paying-with-your-own-paymaster). Tested against a fake paymaster so far, not a real one.
+- `parseOutsideExecution(calldata, options?)` and `decodeOutsideExecution(calldata, chainId, options?)`, the decoder under it, now shared with the backend, and `OutsideExecutionError` with a `code`.
+
+Changed:
+
+- `KamuiWallet.execute` no longer waits for one sponsored call to be answered before it sends the next: only the nonce choice and the signature go one at a time. **Calls started together can now land in another order.** Put calls that depend on each other in one `execute`, or wait for the first to be confirmed; see [Sending several calls at once](../docs/guide/sessions.md#sending-several-calls-at-once).
+- After a failed send whose outcome is unknown (`NETWORK`, `RPC_ERROR`, any error from a `sponsor` function that is not a `KamuiSponsorError` with a known refusal), `KamuiWallet` keeps the nonce reserved until the signed call has landed or expired. It used to sign the next call with the same nonce. A nonce the sponsor refused is still used by the next call. `connection.session.nonces` has a new optional field, `unsettled`, for the calls without a clear answer.
+- `KamuiWallet` throws `SESSION_EXHAUSTED`, without marking the session as used up, while its last calls may still land.
+- `KamuiWallet` stores the nonce place before it sends a call instead of after, and writes only that place into the stored connection, so a late answer cannot overwrite a renewed session. A store that cannot be written no longer makes `execute` fail.
+- `UNMETERED_SPENDING_ENTRYPOINTS` grows from 7 to 19 names, so `unmeteredSpendingEntrypoints(scope)` reports more entries. Added: the `safe_transfer`, `safe_batch_transfer_from`, `batch_transfer_from`, `transfer_and_call`, `transfer_from_and_call` and `approve_and_call` families, each in snake case and camel case. The SDK does not throw for these names. The keychain refuses them in a session outside a reviewed preset; see [Token calls outside a preset](../docs/guide/sessions.md#token-calls-outside-a-preset).
+
 ## 0.3.0 (2026-12-21)
 
 Added:
@@ -20,7 +39,7 @@ Added:
 - One-off approvals the app sends itself: `beginExecute` and `executeWithPopup` take `send: 'app'`. The keychain then signs the transaction and hands it back unsent, and `finishExecute` returns `{ account, call }`, the owner-signed `execute_from_outside_v2` call for your own sponsor route, valid for ten minutes and accepted once by the account. Without `send` the answer is `{ transactionHash }` as before. `ExecuteApproval` is the type of either answer.
 - `KamuiWallet` asks for `send: 'app'` when it has a `sponsor`, and sends the handed-back call through it (`resume()` in redirect mode, `approveInKeychain` in popup mode). A call it could not send stays in `unsentApproval`, and `sendApproved()` sends the same call again.
 - `KamuiServiceError` (`service`, `code`, `status`, `detail`, `retryAfterMs`), thrown by the pepper service, recovery and registry clients; `KamuiSponsorError` extends it.
-- `deployedAccounts(classHashes, claims, pepper, provider)` and `findDeployedAccount(...)`: the user's deployed accounts across several account classes, current class first; `isContractNotFound(error)`.
+- `deployedAccounts(classHashes, claims, pepper, provider)` and `findDeployedAccount(...)`: the user's deployed accounts across several account classes, current class first.
 - `SPONSOR_ERRORS` describes the new backend codes: `SPONSOR_NONCE_IN_FLIGHT`, `SPONSOR_NONCE_USED`, `SWEEP_TOKEN`, `SWEEP_RECIPIENT`, `SWEEP_RECIPIENT_NOT_DEPLOYED`, `SWEEP_FROM_CURRENT_CLASS`, `WALLET_SESSION_TOO_LONG`, `WALLET_SESSION_TOO_MANY_CALLS`, `WALLET_SESSION_FEE_TOO_HIGH`.
 
 Changed:

@@ -19,23 +19,28 @@ file is taken from the docs' type-checked snippets; prefer those files over memo
   both. Node 22.12 or later, Bun, Vite, Next.js and SvelteKit need no loader or alias.
 - Two entry points: the default one, and `@starknetfoundation/kamui-sdk/starknet-start` for the
   wallet-standard wallet.
-- Hosted keychain on Sepolia: `https://sepolia.kamui.page`. Mainnet hosting is the Foundation's;
-  ask before hardcoding an origin.
+- Hosted keychains: `https://keychain.kamui.page` (mainnet) and `https://sepolia.kamui.page`
+  (Sepolia). No app has a sponsor budget on mainnet yet, so `/sponsor` refuses every call there.
 - **Redirects by default.** The app navigates to the keychain and the answer comes back in the
   URL fragment of `redirectUri`. The page reloads. Popup mode is opt-in (`connectWithPopup`), is
-  tested in Chromium only, and the redirect flow must still work as the fallback.
+  tested in Chrome and WebKit but not verified in Firefox, and the redirect flow must still work as the fallback.
 - **The session key lives in your app's store** (`localStorage` in a browser, a file for a bot),
   under `kamui.*` keys. It never goes to the keychain or to your server.
 - **The account enforces the session on chain.** Scope, expiry, call count and spending limits
   are checked by the account contract, not by Kamui's servers. A call outside the session is
   refused by the account whoever submits it.
+- **Some token calls cannot be in a session.** Without a reviewed preset, the keychain refuses a
+  scope with a token call no spending limit covers (`transfer_from`, `permit`, NFT approvals and
+  transfers, and others), and returns `refused by the keychain: ...`. The SDK does not throw
+  first. Use a one-off approval (step 6) for these calls. The rule is in the Sessions page,
+  "Token calls outside a preset".
 - **Sponsorship needs your server.** The app key is public; the sponsor token is private and
   only your server holds it. Kamui approves apps, not users: your route decides who may spend
   your budget.
 - **Any change of owners revokes every session** on the account (a passkey added, a device
   removed, a guardian recovery). Your app learns it through `watchSession` and reconnects.
-- **`http:` is allowed only on `localhost`.** The page that opens the keychain must send a
-  referrer of the same origin as `redirectUri`, and `redirectUri` carries no fragment.
+- **`http:` is allowed only on a loopback host** (`localhost`, `*.localhost`, `127.0.0.1`,
+  `[::1]`). The page that opens the keychain must send a referrer of the same origin as `redirectUri`, and `redirectUri` carries no fragment.
 
 ## The browser flow
 
@@ -92,6 +97,8 @@ if (!prepared) {
 ```
 
    Several calls may be in flight at once; prepare them in order and send without waiting.
+   `KamuiWallet.execute` does this itself. Calls in flight can overtake each other: put calls
+   that depend on each other in one multicall, or wait for the first to be confirmed.
 
 4. Use `watchSession` to disable session actions and show a reason when the session ends.
    For shared `localStorage`, copy `docs/snippets/browser/watch-session.ts`. Another tab
@@ -136,13 +143,14 @@ backed by a file replaces `localStorage`. Reuse the stored connection while
 
 `new KamuiWallet({ keychainUrl, provider, session, sponsor })` is a get-starknet style wallet
 and `injectKamuiWallet(wallet)` announces it; `@starknetfoundation/kamui-sdk/starknet-start`
-has the wallet-standard wallet for Starknet Start and starknet-react apps. They cover a session:
+has the wallet-standard wallet for Starknet Start. A starknet-react 5 app uses `injectKamuiWallet`
+and starknet-react's own injected connector with the id `kamui`. They cover a session:
 no declares, no `wallet_deploymentData`, no `watchAsset`.
 
 ## Errors
 
-The sponsor route answers `{ error: CODE }` with an HTTP status. SDK 0.2.0 (on npm) throws a
-plain error whose message is `sponsor: CODE`; the next release throws `KamuiSponsorError` with
+The sponsor route answers `{ error: CODE }` with an HTTP status. Since SDK 0.3.0
+`sponsor()` throws a `KamuiSponsorError` (0.2.0 threw a plain error, `sponsor: CODE`) with
 `code`, `status`, `retryAfterMs` and `detail`, and `describeSponsorError(code)` returns
 `{ title, hint, retry, spent }` so the app does not keep its own table. From
 `docs/snippets/errors/send-sponsored.ts`: it waits `retryAfterMs` before a retry, stops after

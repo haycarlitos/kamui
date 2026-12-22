@@ -60,6 +60,8 @@ Calls inside the session are signed in the browser and sent through your [sponso
 
 <<< @/snippets/react/PlayButtons.tsx
 
+The button waits with `preConfirmed`, from [Faster feedback](/guide/games#faster-feedback): copy that file into your app too.
+
 ::: tip One-off approvals
 `execute()` asks with `send: 'app'`: the keychain hands the signed transaction back, and the page sends it through your sponsor route when the user returns. An app tied to a [preset](/guide/presets) is paid only for the calls its preset sponsors. See [one-off approvals](/guide/sessions#outside-the-session-one-off-approvals).
 :::
@@ -83,7 +85,7 @@ With Vite only, run any small server for it, or use Vite's `server.proxy` during
 
 - `http://localhost:<port>` works as a redirect target; any other `http:` origin is refused. For a LAN IP or a phone on your network, use HTTPS (for example `vite-plugin-mkcert`).
 - Don't set a `no-referrer` policy on your app. The keychain refuses requests it cannot attribute to your origin. See [Requirements for your page](/guide/quickstart#requirements-for-your-page).
-- The first sign-in on a new device makes a zero-knowledge proof in the browser. It needs a recent **desktop Chromium** browser and takes tens of seconds. See [limitations](/guide/limitations).
+- The first sign-in on a new device makes a zero-knowledge proof in the browser. It needs a recent **desktop Chromium** browser and takes a few minutes. See [limitations](/guide/limitations).
 
 ## Starknet Start
 

@@ -24,7 +24,7 @@ type Connection = {
     maxCalls: number;
     /** The scope the session covers: what was asked for, or the preset's scope when one applied. Absent on a connection stored by an older SDK. */
     calls?: { to: string; entrypoint: string }[];
-    nonces?: { base: string; next: number; exhausted?: boolean }; // kept by sessionCall
+    nonces?: { base: string; next: number; exhausted?: boolean; unsettled?: [offset: number, executeBefore: number][] }; // kept by sessionCall and KamuiWallet
   };
 };
 ```
@@ -52,16 +52,7 @@ Calls `onEnded({ reason, transactionHash?, blockNumber? })` once when the sessio
 | `onError` | none | Called with a failed read. The watcher retries at the next interval |
 | `now`, `timers` | system | Clock (unix seconds) and timers, for tests |
 
-`reason` is one of:
-
-| | |
-|---|---|
-| `expired` | `validUntil` passed |
-| `revoked` | The user revoked this session |
-| `all-revoked` | The user revoked every session |
-| `owners-changed` | The user added or removed a device |
-| `replaced` | The same session key was registered again with another expiry. A renewal by this app reads this way to a watcher holding the connection from before it: see `renewedConnection` |
-| `gone` | The account no longer has the session, and the cause was not seen |
+`reason` is `expired`, `revoked`, `all-revoked`, `owners-changed`, `replaced` or `gone`; [Being told when it ends](/guide/sessions#being-told-when-it-ends) says how each one is seen. A renewal by this app reads as `replaced` to a watcher holding the connection from before it: see `renewedConnection`.
 
 ### `checkSessionEnded(connection, provider, now?): Promise<SessionEnd | null>`
 
@@ -93,7 +84,7 @@ Which answer the app is waiting for. Call it before `finishConnect`/`finishExecu
 
 ### `unmeteredSpendingEntrypoints(scope): ScopedCall[]`
 
-The entries of a session scope whose entry point is one of `UNMETERED_SPENDING_ENTRYPOINTS` (`transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`): calls that move or release tokens and that no spending limit counts, since the account meters `SPENDING_ENTRYPOINTS` only. For an `entrypoints` scope the entries come back with `to: '*'`; a scope of kind `any` is `[{ to: '*', entrypoint: '*' }]`. See [Entry points a limit does not meter](/guide/sessions#finding-the-entries-no-limit-meters).
+The entries of a session scope whose entry point is one of [`UNMETERED_SPENDING_ENTRYPOINTS`](#constants): calls that move or release tokens and that no spending limit counts, since the account meters `SPENDING_ENTRYPOINTS` only. The SDK does not throw for them; the keychain refuses them [outside a reviewed preset](/guide/sessions#token-calls-outside-a-preset). For an `entrypoints` scope the entries come back with `to: '*'`; a scope of kind `any` is `[{ to: '*', entrypoint: '*' }]`. See [Entry points a limit does not meter](/guide/sessions#finding-the-entries-no-limit-meters).
 
 ## Sending
 
@@ -123,15 +114,34 @@ The search `sessionCall` uses, for apps that build outside executions themselves
 
 ### `sponsor(url, call, send?): Promise<string>`
 
-`POST {url}` with `{ account, calldata }` and returns `transaction_hash`. The unreleased SDK throws a [`KamuiSponsorError`](#kamuisponsorerror) on an error answer, a failed request or an answer without a hash. `send` defaults to `fetch`; pass your own to add headers server-side.
+`POST {url}` with `{ account, calldata }` and returns `transaction_hash`. It throws a [`KamuiSponsorError`](#kamuisponsorerror) on an error answer, a failed request or an answer without a hash. `send` defaults to `fetch`; pass your own to add headers server-side.
 
 ### `KamuiSponsorError`
 
-What `sponsor()` throws. `code` is the backend's code (`REVERTED` for `REVERTED: <reason>`, the reason in `detail`), or `NETWORK` (the request never got an answer, `status` 0), `HTTP_ERROR` (an error answer without a code) or `NO_TRANSACTION_HASH`. `status` is the HTTP status, `retryAfterMs` the `retry-after` header when the answer sent one. `message` is `sponsor: <code>` or `sponsor: <code>: <detail>` (`sponsor: REVERTED: Kamui: invalid session`), so text matching keeps working, or `sponsor: <status>` when the answer had no code or its `error` was not shaped like one. The route is the app's own, so its text is not put into the message as is: the detail there is cleaned of control characters and cut at 120 characters (`safeServiceText`); `code` and `detail` hold what was sent. The codes: [Errors](/reference/errors#from-the-sponsor-route).
+What `sponsor()` throws since SDK 0.3.0, with `code`, `status`, `retryAfterMs`, `detail` and `message`. The fields and every code: [Errors](/reference/errors#from-the-sponsor-route).
 
 ### `describeSponsorError(code): { title, hint, retry, spent }`
 
-What a code means and what to do: a sentence for a person, a hint for the developer, `retry` (`now`, `later`, `never`, `check-chain`) and whether the sponsorship budget was spent (`true`, `false`, `'unknown'`). Answers for every backend code and a generic entry for an unknown one. `SPONSOR_ERRORS` is the table; `parseRetryAfter(header)` reads a `retry-after` value as milliseconds.
+What a code means and what to do, for every backend code and generically for one it does not know. The values of `retry` and `spent` are described in [Errors](/reference/errors#from-the-sponsor-route). `SPONSOR_ERRORS` is the table; `parseRetryAfter(header)` reads a `retry-after` value as milliseconds.
+
+### `paymasterInvoke(call, chainId): PaymasterInvoke`
+
+Turns the signed `execute_from_outside_v2` call that `KamuiWallet` hands to its `sponsor` function (and that `sessionCall` and `finishExecute` return) into what a SNIP-29 paymaster needs. Takes a session's signature, an owner's `[r, s]` or an owner envelope. Meant for a server: see [Paying with your own paymaster](/guide/sponsorship#paying-with-your-own-paymaster).
+
+| Field | |
+|---|---|
+| `transaction` | The first argument of starknet.js's `PaymasterRpc.executeTransaction`: `{ type: 'invoke', invoke: { userAddress, typedData, signature } }` |
+| `account` | The Kamui account the call runs on |
+| `typedData` | The SNIP-12 typed data; it hashes to what was signed when `chainId` is the network it was signed for |
+| `signature` | The signature, unchanged |
+| `calls` | `{ contractAddress, selector, calldata }[]`, unchanged. The signed payload holds selectors, so compare with `hash.getSelectorFromName(name)` |
+| `nonce`, `executeAfter`, `executeBefore` | The SNIP-9 nonce, and the window in unix seconds |
+
+It checks the shape of the call, not its signature. It throws an `OutsideExecutionError`, whose `code` is `NOT_OUTSIDE_EXECUTION` (another entry point), `BAD_ACCOUNT`, `BAD_CALLDATA`, `BAD_OUTSIDE_WINDOW` or `PAYMASTER_CALLER_MUST_BE_ANY` (the call names its caller).
+
+### `parseOutsideExecution(calldata, { anyCaller? }?)`, `decodeOutsideExecution(calldata, chainId, { anyCaller? }?)`
+
+The decoder under `paymasterInvoke`, which Kamui's backend uses too. `parseOutsideExecution` returns the fields (`caller`, `nonce`, `executeAfter`, `executeBefore`, `calls`, `signature`); `decodeOutsideExecution` adds `typedData`. `anyCaller: false` accepts a call that names its caller.
 
 ### `createSessionAccount({ provider, address, sessionPrivateKey, validUntil }): SessionAccount`
 
@@ -187,7 +197,7 @@ A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, 
 | `connect(): Promise<Connection>` | Settles at once with a live session. Otherwise, in redirect mode, navigates to the keychain and never settles; in popup mode, settles with the keychain's answer. |
 | `renew(): Promise<Connection>` | Renews the session under the same key, with the `session` option's terms. In redirect mode it navigates to the keychain and never settles; `resume()` picks up the renewed session. In popup mode it settles with it. Use it on `SESSION_EXHAUSTED`, or before the session expires. |
 | `disconnect(): void` | Forgets the session key and emits `accountsChanged` with `[]`. |
-| `execute(calls, window?): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are sent one at a time; the place in the session's nonces is kept on the connection and in `store`. A sponsored call is valid for 600 seconds (capped at the session's `validUntil`) for any caller; `window` takes `sessionCall`'s `validFor`, `executeBefore`, `executeAfter` and `caller`, on top of the wallet's `window` option. |
+| `execute(calls, window?): Promise<{ transaction_hash }>` | Sends calls inside the session, sponsored if `sponsor` is set. Sponsored calls are signed in order and sent without waiting for each other, so they can land in another order: see [Sending several calls at once](/guide/sessions#sending-several-calls-at-once). The place in the session's nonces is kept on the connection and in `store`. A sponsored call is valid for 600 seconds (capped at the session's `validUntil`) for any caller; `window` takes `sessionCall`'s `validFor`, `executeBefore`, `executeAfter` and `caller`, on top of the wallet's `window` option. |
 | `signTypedData(typedData): string[]` | Signs an app authentication message with the session key (`sessionSignTypedData`). Refuses a message whose domain names another chain. Locally instantiated session accounts also use this signature format for `signMessage`. |
 | `watch(onEnded?, options?): () => void` | `watchSession` for the live session. When it ends the wallet disconnects (emitting `accountsChanged` with `[]`), keeps the reason in `lastEnd` and calls `onEnded`. A renewal stored by this app is carried on with, not reported. Returns a stop function. |
 | `approveInKeychain(calls, appName?): Promise<{ transactionHash }>` | One transaction with the account's full authority. With a `sponsor`, the keychain hands the signed transaction back and the wallet sends it through `sponsor`; without one, the keychain sends it. In redirect mode it navigates to the keychain's `/execute` page and never settles; `resume()` then sends it and fills `lastApproved`. In popup mode it settles with the hash. |
@@ -204,7 +214,7 @@ A get-starknet-style wallet object (`id`, `name`, `version`, `icon`, `request`, 
 
 ### `KamuiWalletError`
 
-`code` is `NOT_CONNECTED`, `OUT_OF_SCOPE` (with `calls`), `SESSION_EXHAUSTED`, `SESSION_EXPIRED` or `UNSUPPORTED`.
+`code` is `NOT_CONNECTED`, `OUT_OF_SCOPE` (with `calls`), `SESSION_EXHAUSTED`, `SESSION_EXPIRED` or `UNSUPPORTED`; see [Errors](/reference/errors#from-the-wallet-connectors).
 
 ### `callsOutsideSession(connection, calls): Call[]`
 
@@ -269,7 +279,7 @@ Call first on the page `redirectUri` names. Returns `true` when the page is the 
 
 ### `KeychainPopupError`
 
-Thrown when a popup request ends without an answer. `code` is `'blocked'`, `'closed'`, `'timeout'` or `'aborted'`.
+Thrown when a popup request ends without an answer. `code` is `'blocked'`, `'closed'`, `'timeout'` or `'aborted'`; see [Errors](/reference/errors#from-popup-mode).
 
 ## Owners and signers
 
@@ -351,7 +361,7 @@ The envelope `['KAMUI_SIGNER_V1', slot, kind, ...payload]`, 5 to 128 felts, slot
 
 ### `ownerKindName(kind): string`
 
-"device key", "passkey", "Starknet wallet" or "unknown signer".
+"device key", "passkey", "Starknet wallet", "Ethereum wallet" or "unknown signer".
 
 ### `signNewOwnerWith(signer, account, anchor): Promise<string[]>`
 
@@ -410,7 +420,7 @@ Symbol and exact amounts for display. The symbol and decimals are read from the 
 | `MAX_EXECUTE_CALLDATA` | `100` |
 | `MAX_SESSION_SCOPE_ENTRIES` | `64` |
 | `SPENDING_ENTRYPOINTS` | `transfer`, `approve`, `increase_allowance`, `increaseAllowance`: what a spending limit counts on chain |
-| `UNMETERED_SPENDING_ENTRYPOINTS` | `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`: token calls no limit counts |
+| `UNMETERED_SPENDING_ENTRYPOINTS` | `transfer_from`, `transferFrom`, `permit`, `set_approval_for_all`, `setApprovalForAll`, `safe_transfer_from`, `safeTransferFrom`, `safe_transfer`, `safeTransfer`, `safe_batch_transfer_from`, `safeBatchTransferFrom`, `batch_transfer_from`, `batchTransferFrom`, `transfer_and_call`, `transferAndCall`, `transfer_from_and_call`, `transferFromAndCall`, `approve_and_call`, `approveAndCall`: token calls no limit counts |
 | `DEFAULT_SESSION_CALL_VALID_FOR` | `600` seconds: how long a session call signed now stays valid, unless `sessionCall` is told otherwise |
 | `MAX_PEPPER` | `2^250 - 1`: the largest pepper the service can return; `fetchPepper` and the recovery file parsers refuse more |
 | `MAX_OWNERS` | `5` |

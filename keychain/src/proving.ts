@@ -1,11 +1,18 @@
 // Kamui adapter for the pinned Apache-2.0 SNIP-36 runtime. All witnesses stay in memory.
 import { CallData, byteArray, hash, RpcProvider, num } from 'starknet';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
-import { MAINNET_PROVER_RPC, PROVER_ASSETS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
-import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, type ClientProver } from '../../sdk/src';
+import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
+import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
 import { t } from './i18n';
 
-export { PROVER_ASSETS };
+/**
+ * What each pinned release makes: the circuit its proofs start with, and the prover module the
+ * loader must get. proving.test.ts checks both against the release's own files.
+ */
+export const PROVER_PROFILES: Record<ProverName, { header: string; wasm: { bytes: number; sha256: string } }> = {
+  'v1.1.2': { header: V2_HEADER, wasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } },
+  'v2.0.0': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69461373, sha256: '06a75c9c7b45fcdaebf46bbb5a2bcf8f99f1e6202d34b061e83657c7d4351116' } },
+};
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
 // back to PROVING_RPC_FALLBACK_ENDPOINT by itself, so both origins must be allowed to connect.
 // One definition, shared with server.ts's connect allow-list.
@@ -117,16 +124,16 @@ function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelle
   else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? t.statusVerifying : t.statusPreparingSignIn);
 }
 
-/** The proof and its output preimage, once the receipt is a proof of the expected profile. */
-function checkedReceipt(receipt: Receipt): { proof: Uint8Array; outputPreimage: string[] } {
+/** The proof and its output preimage, once the receipt is a proof of the chosen prover's circuit. */
+function checkedReceipt(receipt: Receipt, header: string): { proof: Uint8Array; outputPreimage: string[] } {
   if (receipt.kind !== 'proof' || !receipt.proof || !receipt.output_preimage) throw new Error('prover: no proof returned');
   const proof = Uint8Array.from(receipt.proof);
-  const expectedHeader = Uint8Array.from(V2_HEADER.match(/../g)!, x => parseInt(x, 16));
+  const expectedHeader = Uint8Array.from(header.match(/../g)!, x => parseInt(x, 16));
   if (proof.length > 480_000 || proof.length <= expectedHeader.length || !expectedHeader.every((b, i) => proof[i] === b)) throw new Error('prover: incompatible proof profile');
   return { proof, outputPreimage: receipt.output_preimage };
 }
 
-export function browserProver(args: { chain: string; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
+export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
   return async (request, anchor) => {
     assertBrowserProvingSupported(args.rpcUrl, args.chain, args.onPhone);
     const lifetime = new AbortController();
@@ -175,7 +182,7 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
       check();
       const calldata = CallData.compile([byteArray.byteArrayFromString(header!), byteArray.byteArrayFromString(payload!), byteArray.byteArrayFromString(kid), hint, request.newPubkey, request.blinding, request.pepper]);
       const virtual = createVirtualTransaction(chain, args.executor, request.account, calldata, nonce);
-      const base = new URL(PROVER_ASSETS, location.origin);
+      const base = new URL(PROVERS[args.prover].assets, location.origin);
       const module = await import(new URL('public-run-controller.mjs', base).href);
       check();
       const receipt = await new Promise<Receipt>((resolve, reject) => {
@@ -189,10 +196,10 @@ export function browserProver(args: { chain: string; rpcUrl: string; executor: s
         });
         check();
         args.onStatus(t.statusLoadingVerifier);
-        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } });
+        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: PROVER_PROFILES[args.prover].wasm });
       });
       check();
-      const { proof, outputPreimage } = checkedReceipt(receipt);
+      const { proof, outputPreimage } = checkedReceipt(receipt, PROVER_PROFILES[args.prover].header);
       args.onMetrics?.(receiptMetrics(receipt));
       const proofFacts = clientProofFacts(outputPreimage, recoveryMessage(request.account, identity(claims, request.pepper), request.newPubkey, anchor), chain);
       return { proof: base64(proof), proofFacts };
