@@ -15,10 +15,16 @@ export default defineConfig({
   // docs/legal is the beta's terms and privacy notice, not developer docs; snippets/ are included
   // into pages as snippets.
   srcExclude: ['legal/**', 'snippets/**', 'README.md'],
-  head: [['meta', { name: 'theme-color', content: '#e2502f' }]],
+  head: [
+    ['meta', { name: 'theme-color', content: '#0c0c4f' }],
+    ['link', { rel: 'icon', href: `${base}starknet-symbol.svg`, type: 'image/svg+xml' }],
+  ],
+  appearance: 'dark',
   // The whole site as plain text at /llms.txt and /llms-full.txt, for coding agents.
   buildEnd: (config) => writeLlmsFiles(config, siteUrl),
   themeConfig: {
+    logo: '/starknet-symbol.svg',
+    siteTitle: 'Kamui',
     nav: [
       { text: 'Guide', link: '/guide/introduction' },
       { text: 'Examples', link: '/examples/react' },
@@ -71,6 +77,6 @@ export default defineConfig({
       text: 'Edit this page on GitHub',
     },
     search: { provider: 'local' },
-    footer: { message: 'On Starknet mainnet and Sepolia. Not audited. MIT licensed.' },
+    footer: { message: 'Your account on Starknet. On mainnet and Sepolia, not audited, MIT licensed.' },
   },
 });

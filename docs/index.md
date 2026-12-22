@@ -2,8 +2,11 @@
 layout: home
 hero:
   name: Kamui
-  text: A wallet your users don't have to install
-  tagline: Google sign-in, scoped session keys and sponsored transactions for Starknet apps.
+  text: The wallet your players never install
+  tagline: Google sign-in, session keys the player can read, and transactions your game pays for. Open source, built with the Starknet Foundation.
+  image:
+    src: /starknet-symbol.svg
+    alt: Starknet
   actions:
     - theme: brand
       text: Quickstart
