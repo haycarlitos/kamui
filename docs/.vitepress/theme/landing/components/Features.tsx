@@ -1,7 +1,7 @@
 // A scrolling feature list with a sticky media panel that swaps as the reader clicks through it.
 // Adapted from "Features With Panel" by scrollxui on 21st.dev, restyled with Kamui's tokens.
 import { AnimatePresence, motion } from 'framer-motion';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { withBase } from 'vitepress';
 import { LINKS } from '../links';
 
@@ -40,6 +40,20 @@ const FEATURES: Feature[] = [
   },
 ];
 
+// Both panels exist in the markup, one for phones and one for the wide layout, and CSS hides the
+// other. A hidden video still downloads and decodes, so only the panel in use mounts a video.
+function useWide() {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1024px)');
+    const update = () => setWide(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return wide;
+}
+
 function Media({ feature }: { feature: Feature }) {
   return (
     <video key={feature.video} src={feature.video} poster={feature.poster} preload="metadata" autoPlay muted loop playsInline className="h-full w-full object-cover" />
@@ -48,6 +62,7 @@ function Media({ feature }: { feature: Feature }) {
 
 export default function Features() {
   const [active, setActive] = useState(0);
+  const wide = useWide();
   return (
     <section className="relative mx-auto max-w-6xl px-5 py-24 sm:py-32" id="features" aria-label="What Kamui does">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-2 lg:items-start lg:gap-16">
@@ -83,9 +98,11 @@ export default function Features() {
                           >
                             <p className="mt-2 text-[15px] leading-relaxed text-mute">{feature.body}</p>
                             <a className="mt-3 inline-block text-sm font-medium text-accent hover:underline" href={feature.link}>{feature.linkText} in the docs</a>
-                            <div className="mt-4 aspect-video overflow-hidden rounded-[var(--radius-m)] ring-1 ring-line lg:hidden">
-                              <Media feature={feature} />
-                            </div>
+                            {!wide && (
+                              <div className="mt-4 aspect-video overflow-hidden rounded-[var(--radius-m)] ring-1 ring-line lg:hidden">
+                                <Media feature={feature} />
+                              </div>
+                            )}
                           </motion.div>
                         )}
                       </AnimatePresence>
@@ -107,7 +124,7 @@ export default function Features() {
                 transition={{ duration: 0.35, ease: [0.4, 0, 0.2, 1] }}
                 className="absolute inset-0"
               >
-                <Media feature={FEATURES[active]!} />
+                {wide && <Media feature={FEATURES[active]!} />}
               </motion.div>
             </AnimatePresence>
           </div>
