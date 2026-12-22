@@ -1,6 +1,5 @@
-/* Kamui docs theme: Starknet's brand book palette (Infinite Blue, White Flare, the Nebula gradient)
-   and Inter, applied to VitePress's variables. Light mode is the keychain's Misaki theme, dark mode
-   its Threshold theme. */
+/* Kamui docs theme: Starknet's Nebula gradient and Inter on VitePress's variables. Dark mode is
+   near black, like kamui.page; light mode is the keychain's Misaki theme (White Flare, Infinite Blue). */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
 
 :root {
@@ -52,23 +51,24 @@
   --vp-c-brand-3: #d672ef;
   --vp-c-brand-soft: rgba(236, 121, 107, 0.16);
 
-  --vp-c-bg: #0c0c4f;
-  --vp-c-bg-alt: #0a0a42;
-  --vp-c-bg-soft: #131360;
-  --vp-c-bg-elv: #131360;
+  /* Near black, as on kamui.page and Starknet's social presence. */
+  --vp-c-bg: #0a0a0b;
+  --vp-c-bg-alt: #060607;
+  --vp-c-bg-soft: #151517;
+  --vp-c-bg-elv: #151517;
   --vp-c-text-1: #fbfbfb;
-  --vp-c-text-2: #a1a1d6;
-  --vp-c-text-3: #8686bf;
-  --vp-c-divider: rgba(161, 161, 214, 0.22);
-  --vp-c-border: rgba(161, 161, 214, 0.42);
-  --vp-c-gutter: #1c1c84;
+  --vp-c-text-2: #a3a3ad;
+  --vp-c-text-3: #8a8a94;
+  --vp-c-divider: rgba(255, 255, 255, 0.12);
+  --vp-c-border: rgba(255, 255, 255, 0.25);
+  --vp-c-gutter: #202024;
 
   --vp-c-warning-1: #fbf2b1;
   --vp-c-warning-2: #f3e68f;
   --vp-c-warning-3: #e9d86a;
   --vp-c-warning-soft: rgba(251, 242, 177, 0.1);
 
-  --vp-code-block-bg: #07072f;
+  --vp-code-block-bg: #000000;
   --vp-c-default-soft: rgba(161, 161, 214, 0.14);
 }
 

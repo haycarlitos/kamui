@@ -16,7 +16,7 @@ export default defineConfig({
   // into pages as snippets.
   srcExclude: ['legal/**', 'snippets/**', 'README.md'],
   head: [
-    ['meta', { name: 'theme-color', content: '#0c0c4f' }],
+    ['meta', { name: 'theme-color', content: '#0a0a0b' }],
     ['link', { rel: 'icon', href: `${base}starknet-symbol.svg`, type: 'image/svg+xml' }],
   ],
   appearance: 'dark',
