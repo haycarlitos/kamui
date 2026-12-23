@@ -112,3 +112,21 @@ html:not(.dark) .VPHome::before { opacity: 0.22; }
   background: url('/starknet-symbol.svg') center / contain no-repeat;
 }
 @media (prefers-reduced-motion: reduce) { .VPHome::before { display: none; } }
+
+/* The hero's static copy, in the HTML before the landing mounts (Layout.vue). */
+.k-landing-static {
+  min-height: 100vh;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 1.25rem;
+  padding: 2rem 1.5rem;
+  background: #0a0a0b;
+  color: #fbfbfb;
+  text-align: center;
+  font-family: var(--vp-font-family-base);
+}
+.k-landing-static h1 { max-width: 14ch; font-size: clamp(2.5rem, 8vw, 5.5rem); font-weight: 700; line-height: 0.95; letter-spacing: -0.03em; }
+.k-landing-static p { max-width: 40ch; color: #a3a3ad; }
+.k-landing-static .k-landing-static-eyebrow { font-family: var(--vp-font-family-mono); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.4em; color: #ec796b; }
+.k-landing-static a { color: #fbfbfb; margin: 0 0.5rem; text-decoration: underline; text-underline-offset: 4px; }
