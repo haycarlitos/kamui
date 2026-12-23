@@ -11,32 +11,50 @@ const FEATURES: Feature[] = [
   {
     title: 'Sign in with Google or a passkey. No seed phrase.',
     body: "A player's account is a Starknet smart account owned by a key on their device. Google sign-in creates it in a few minutes, a passkey can replace that key, and there is nothing to install.",
-    video: withBase('/media/t1.mp4'), poster: withBase('/media/t1.webp'), link: LINKS.owners, linkText: 'Owners',
+    video: withBase('/media/t1.mp4'),
+    poster: withBase('/media/t1.webp'),
+    link: LINKS.owners,
+    linkText: 'Owners',
   },
   {
     title: 'Approve once. Then they just play.',
     body: 'Your game asks for a session in plain words: which contracts, which functions, what limits, until when. One approval, then your game signs its own calls with no more prompts.',
-    video: withBase('/media/t2.mp4'), poster: withBase('/media/t2.webp'), link: LINKS.sessions, linkText: 'Sessions',
+    video: withBase('/media/t2.mp4'),
+    poster: withBase('/media/t2.webp'),
+    link: LINKS.sessions,
+    linkText: 'Sessions',
   },
   {
     title: 'Your game pays the gas.',
     body: "Sponsored transactions through Kamui's relayer, or through your own paymaster with the same signed call. Players never need STRK to start playing.",
-    video: withBase('/media/t3.mp4'), poster: withBase('/media/t3.webp'), link: LINKS.sponsorship, linkText: 'Sponsorship',
+    video: withBase('/media/t3.mp4'),
+    poster: withBase('/media/t3.webp'),
+    link: LINKS.sponsorship,
+    linkText: 'Sponsorship',
   },
   {
     title: 'Players see and end every session.',
     body: 'The keychain lists every session, what it may call and how much it may spend. One tap ends it. A reviewed preset shows your game in words the player reads, next to the addresses.',
-    video: withBase('/media/t4.mp4'), poster: withBase('/media/t4.webp'), link: LINKS.presets, linkText: 'Presets',
+    video: withBase('/media/t4.mp4'),
+    poster: withBase('/media/t4.webp'),
+    link: LINKS.presets,
+    linkText: 'Presets',
   },
   {
     title: 'Lose the phone, keep the account.',
     body: 'Passkeys, Starknet and Ethereum wallets, and guardians can all own the account. A guardian recovery runs with a 7-day window the owner can veto.',
-    video: withBase('/media/t5.mp4'), poster: withBase('/media/t5.webp'), link: LINKS.guardians, linkText: 'Guardians',
+    video: withBase('/media/t5.mp4'),
+    poster: withBase('/media/t5.webp'),
+    link: LINKS.guardians,
+    linkText: 'Guardians',
   },
   {
     title: 'Build it with Dojo in an afternoon.',
     body: 'The reference game ships a world, a client on the SDK and a reviewed preset, followed from an empty machine to mainnet. Copy it, rename the action, ship.',
-    video: withBase('/media/t6.mp4'), poster: withBase('/media/t6.webp'), link: LINKS.games, linkText: 'Build a game',
+    video: withBase('/media/t6.mp4'),
+    poster: withBase('/media/t6.webp'),
+    link: LINKS.games,
+    linkText: 'Build a game',
   },
 ];
 
@@ -56,7 +74,17 @@ function useWide() {
 
 function Media({ feature }: { feature: Feature }) {
   return (
-    <video key={feature.video} src={feature.video} poster={feature.poster} preload="metadata" autoPlay muted loop playsInline className="h-full w-full object-cover" />
+    <video
+      key={feature.video}
+      src={feature.video}
+      poster={feature.poster}
+      preload="metadata"
+      autoPlay
+      muted
+      loop
+      playsInline
+      className="h-full w-full object-cover"
+    />
   );
 }
 
@@ -69,7 +97,9 @@ export default function Features() {
         <div>
           <p className="font-mono text-[11px] uppercase tracking-[0.4em] text-accent">What Kamui does for a game</p>
           <h2 className="mt-4 text-4xl font-bold tracking-[-0.03em] sm:text-5xl">The wallet work, done.</h2>
-          <p className="mt-4 max-w-[52ch] text-mute">Six things every game needs from a wallet, and none of them in your codebase.</p>
+          <p className="mt-4 max-w-[52ch] text-mute">
+            Six things every game needs from a wallet, and none of them in your codebase.
+          </p>
           <ul className="mt-10 flex flex-col gap-1">
             {FEATURES.map((feature, index) => {
               const isActive = active === index;
@@ -84,9 +114,17 @@ export default function Features() {
                   className={`cursor-pointer rounded-[var(--radius-m)] px-4 py-3.5 ring-1 transition-all duration-200 ${isActive ? 'bg-surface ring-line-strong' : 'ring-transparent hover:bg-surface/50'}`}
                 >
                   <div className="flex items-start gap-4">
-                    <span className={`mt-0.5 grid size-7 shrink-0 place-items-center rounded-full font-mono text-xs transition-colors ${isActive ? 'bg-[image:var(--k-gradient)] text-on-accent' : 'bg-surface-2 text-mute'}`}>{index + 1}</span>
+                    <span
+                      className={`mt-0.5 grid size-7 shrink-0 place-items-center rounded-full font-mono text-xs transition-colors ${isActive ? 'bg-[image:var(--k-gradient)] text-on-accent' : 'bg-surface-2 text-mute'}`}
+                    >
+                      {index + 1}
+                    </span>
                     <div className="min-w-0">
-                      <div className={`text-[15px] font-semibold transition-colors ${isActive ? 'text-ink' : 'text-mute'}`}>{feature.title}</div>
+                      <div
+                        className={`text-[15px] font-semibold transition-colors ${isActive ? 'text-ink' : 'text-mute'}`}
+                      >
+                        {feature.title}
+                      </div>
                       <AnimatePresence initial={false}>
                         {isActive && (
                           <motion.div
@@ -97,7 +135,12 @@ export default function Features() {
                             className="overflow-hidden"
                           >
                             <p className="mt-2 text-[15px] leading-relaxed text-mute">{feature.body}</p>
-                            <a className="mt-3 inline-block text-sm font-medium text-accent hover:underline" href={feature.link}>{feature.linkText} in the docs</a>
+                            <a
+                              className="mt-3 inline-block text-sm font-medium text-accent hover:underline"
+                              href={feature.link}
+                            >
+                              {feature.linkText} in the docs
+                            </a>
                             {!wide && (
                               <div className="mt-4 aspect-video overflow-hidden rounded-[var(--radius-m)] ring-1 ring-line lg:hidden">
                                 <Media feature={feature} />
@@ -128,7 +171,9 @@ export default function Features() {
               </motion.div>
             </AnimatePresence>
           </div>
-          <p className="mt-3 text-center font-mono text-[11px] uppercase tracking-[0.25em] text-mute">Real keychain screens, recorded against a simulated backend</p>
+          <p className="mt-3 text-center font-mono text-[11px] uppercase tracking-[0.25em] text-mute">
+            Real keychain screens, recorded against a simulated backend
+          </p>
         </div>
       </div>
     </section>

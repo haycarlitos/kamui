@@ -2,7 +2,15 @@
 // Adapted from "Perspective Tunnel Hero" by daiwiikharihar on 21st.dev: the original drives the
 // tunnel from the wheel inside a fixed viewport and never lets the page scroll on; this one is a
 // tall section with a sticky stage, so it follows the page's own scroll, on touch screens too.
-import { motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform, type MotionValue } from 'framer-motion';
+import {
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform,
+  type MotionValue,
+} from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 import { GAMES, thumbnail, type Game } from '../games';
 import { LINKS } from '../links';
@@ -51,7 +59,14 @@ function useCameraParallax(enabled: boolean) {
   return { x, y };
 }
 
-function TunnelCard({ card, progress, pointer, total, stage, onOpen }: {
+function TunnelCard({
+  card,
+  progress,
+  pointer,
+  total,
+  stage,
+  onOpen,
+}: {
   card: CardData;
   progress: MotionValue<number>;
   pointer: { x: MotionValue<number>; y: MotionValue<number> };
@@ -90,16 +105,31 @@ function TunnelCard({ card, progress, pointer, total, stage, onOpen }: {
       aria-label={`Play the ${game.title} video`}
     >
       <div className="relative h-full w-full overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-white/15 transition-all duration-500 group-hover:ring-accent/70 group-focus-visible:ring-accent group-hover:shadow-[0_24px_64px_#ec796b40]">
-        <img src={thumbnail(game)} alt="" draggable={false} loading="lazy" className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-110" />
+        <img
+          src={thumbnail(game)}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-110"
+        />
         <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-[#000000]/90 via-[#000000]/10 to-transparent p-3 sm:p-4">
           <div className="flex justify-between">
             {game.onStarknet ? (
-              <span className="rounded-full bg-ok/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-ok backdrop-blur">On Starknet</span>
+              <span className="rounded-full bg-ok/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-ok backdrop-blur">
+                On Starknet
+              </span>
             ) : (
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-white/80 backdrop-blur">Could be next</span>
+              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-white/80 backdrop-blur">
+                Could be next
+              </span>
             )}
-            <span className="grid size-7 place-items-center rounded-full bg-white/10 text-white/90 opacity-0 backdrop-blur transition group-hover:opacity-100" aria-hidden="true">
-              <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor"><path d="M0 0l10 6-10 6z" /></svg>
+            <span
+              className="grid size-7 place-items-center rounded-full bg-white/10 text-white/90 opacity-0 backdrop-blur transition group-hover:opacity-100"
+              aria-hidden="true"
+            >
+              <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor">
+                <path d="M0 0l10 6-10 6z" />
+              </svg>
             </span>
           </div>
           <div className="text-left">
@@ -118,7 +148,8 @@ export default function TunnelHero({ onOpen }: { onOpen: (game: Game) => void })
   const [stage, setStage] = useState<Stage>({ width: 1440, height: 900, isMobile: false });
 
   useEffect(() => {
-    const update = () => setStage({ width: window.innerWidth, height: window.innerHeight, isMobile: window.innerWidth < 768 });
+    const update = () =>
+      setStage({ width: window.innerWidth, height: window.innerHeight, isMobile: window.innerWidth < 768 });
     update();
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
@@ -149,37 +180,65 @@ export default function TunnelHero({ onOpen }: { onOpen: (game: Game) => void })
         <div className="pointer-events-none absolute h-[48vmin] w-[48vmin] rounded-full border border-accent/20" />
         <div className="pointer-events-none absolute h-[76vmin] w-[76vmin] rounded-full border border-dashed border-white/10" />
 
-        <motion.div style={{ scale: titleScale, opacity: titleOpacity }} className="pointer-events-none z-0 flex max-w-3xl flex-col items-center px-6 text-center">
-          <p className="mb-5 font-mono text-[11px] uppercase tracking-[0.4em] text-accent sm:text-xs">Open source embedded wallet for Starknet</p>
+        <motion.div
+          style={{ scale: titleScale, opacity: titleOpacity }}
+          className="pointer-events-none z-0 flex max-w-3xl flex-col items-center px-6 text-center"
+        >
+          <p className="mb-5 font-mono text-[11px] uppercase tracking-[0.4em] text-accent sm:text-xs">
+            Open source embedded wallet for Starknet
+          </p>
           <h1 className="text-5xl font-bold leading-[0.95] tracking-[-0.03em] sm:text-7xl md:text-8xl">
             Sign in with Google.
             <br />
             <span className="k-gradient-text">Ship the game.</span>
           </h1>
           <p className="mt-6 max-w-[40ch] text-base text-mute sm:text-lg">
-            The wallet your players never install. One approval, then your game signs and pays. Open source, with the Starknet Foundation.
+            The wallet your players never install. One approval, then your game signs and pays. Open source, with the
+            Starknet Foundation.
           </p>
           <div className="pointer-events-auto mt-8 flex flex-wrap items-center justify-center gap-3">
-            <a className="k-button k-button-primary" href={LINKS.quickstart}>Start building</a>
-            <a className="k-button k-button-ghost" href={LINKS.games}>See how a game does it</a>
+            <a className="k-button k-button-primary" href={LINKS.quickstart}>
+              Start building
+            </a>
+            <a className="k-button k-button-ghost" href={LINKS.games}>
+              See how a game does it
+            </a>
           </div>
         </motion.div>
 
-        <motion.div style={{ opacity: promptOpacity }} className="pointer-events-none absolute bottom-8 z-20 flex flex-col items-center gap-2 px-6 text-center font-mono text-[11px] uppercase tracking-[0.3em] text-mute">
+        <motion.div
+          style={{ opacity: promptOpacity }}
+          className="pointer-events-none absolute bottom-8 z-20 flex flex-col items-center gap-2 px-6 text-center font-mono text-[11px] uppercase tracking-[0.3em] text-mute"
+        >
           <span className="sm:hidden">Scroll to fly through</span>
           <span className="hidden sm:inline">Scroll to fly through what you could build</span>
           <div className="h-6 w-px bg-gradient-to-b from-accent to-transparent" />
         </motion.div>
 
-        <motion.div style={{ opacity: outroOpacity }} className="pointer-events-none absolute z-0 flex max-w-2xl flex-col items-center px-6 text-center">
-          <p className="font-mono text-[11px] uppercase tracking-[0.4em] text-accent">Four on Starknet. Four could be next.</p>
+        <motion.div
+          style={{ opacity: outroOpacity }}
+          className="pointer-events-none absolute z-0 flex max-w-2xl flex-col items-center px-6 text-center"
+        >
+          <p className="font-mono text-[11px] uppercase tracking-[0.4em] text-accent">
+            Four on Starknet. Four could be next.
+          </p>
           <h2 className="mt-4 text-3xl font-bold tracking-[-0.03em] sm:text-5xl">One sign-in for all of them.</h2>
-          <p className="mt-4 max-w-[40ch] text-mute">Same keychain for every game. A player who signed in once is known everywhere.</p>
+          <p className="mt-4 max-w-[40ch] text-mute">
+            Same keychain for every game. A player who signed in once is known everywhere.
+          </p>
         </motion.div>
 
         <div className="pointer-events-none absolute inset-0" style={{ transformStyle: 'preserve-3d' }}>
           {CARDS.map((card) => (
-            <TunnelCard key={card.game.id} card={card} progress={progress} pointer={pointer} total={CARDS.length} stage={stage} onOpen={onOpen} />
+            <TunnelCard
+              key={card.game.id}
+              card={card}
+              progress={progress}
+              pointer={pointer}
+              total={CARDS.length}
+              stage={stage}
+              onOpen={onOpen}
+            />
           ))}
         </div>
       </div>

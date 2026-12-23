@@ -26,7 +26,13 @@ export default defineConfig({
     plugins: [tailwindcss()],
     esbuild: { jsx: 'automatic' },
     // framer-motion ships "use client" directives; Rollup warns once per file and drops them.
-    build: { rollupOptions: { onwarn: (warning, warn) => { if (warning.code !== 'MODULE_LEVEL_DIRECTIVE') warn(warning); } } },
+    build: {
+      rollupOptions: {
+        onwarn: (warning, warn) => {
+          if (warning.code !== 'MODULE_LEVEL_DIRECTIVE') warn(warning);
+        },
+      },
+    },
   },
   // The whole site as plain text at /llms.txt and /llms-full.txt, for coding agents.
   buildEnd: (config) => writeLlmsFiles(config, siteUrl),

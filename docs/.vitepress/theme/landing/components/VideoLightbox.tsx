@@ -40,9 +40,15 @@ export default function VideoLightbox({ game, onClose }: { game: Game | null; on
               <div className="flex items-baseline gap-3">
                 <span className="font-semibold">{game.title}</span>
                 <span className="font-mono text-xs uppercase tracking-[0.2em] text-mute">{game.genre}</span>
-                {game.onStarknet && <span className="rounded-full bg-ok/15 px-2 py-0.5 text-xs font-medium text-ok">On Starknet</span>}
+                {game.onStarknet && (
+                  <span className="rounded-full bg-ok/15 px-2 py-0.5 text-xs font-medium text-ok">On Starknet</span>
+                )}
               </div>
-              <button onClick={onClose} className="rounded-full px-3 py-1 text-sm text-mute ring-1 ring-line transition hover:text-ink" aria-label="Close">
+              <button
+                onClick={onClose}
+                className="rounded-full px-3 py-1 text-sm text-mute ring-1 ring-line transition hover:text-ink"
+                aria-label="Close"
+              >
                 Close
               </button>
             </div>

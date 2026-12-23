@@ -10,23 +10,34 @@ export default function Agents() {
             <p className="font-mono text-[11px] uppercase tracking-[0.4em] text-accent">For coding agents</p>
             <h2 className="mt-4 text-3xl font-bold tracking-[-0.03em] sm:text-4xl">Point your agent at Kamui.</h2>
             <p className="mt-4 max-w-[52ch] text-mute">
-              The whole documentation is one text file, and the repository carries a skill that tells an agent how a Kamui game is put together: the words the keychain uses, the session it should ask for, the sponsor route, the tests to run.
+              The whole documentation is one text file, and the repository carries a skill that tells an agent how a
+              Kamui game is put together: the words the keychain uses, the session it should ask for, the sponsor route,
+              the tests to run.
             </p>
           </div>
           <ul className="flex flex-col gap-3">
             {[
               { href: LINKS.llms, label: 'llms.txt', text: 'Every docs page, indexed' },
               { href: LINKS.llmsFull, label: 'llms-full.txt', text: 'The whole site in one file' },
-              { href: LINKS.skill, label: 'skills/build-on-kamui', text: 'A skill for Claude Code, Cursor and friends' },
+              {
+                href: LINKS.skill,
+                label: 'skills/build-on-kamui',
+                text: 'A skill for Claude Code, Cursor and friends',
+              },
               { href: LINKS.agents, label: 'Coding agents guide', text: 'How to brief an agent on Kamui' },
             ].map((item) => (
               <li key={item.href}>
-                <a href={item.href} className="flex items-center justify-between gap-4 rounded-[var(--radius-m)] bg-bg/60 px-4 py-3 ring-1 ring-line transition hover:ring-line-strong">
+                <a
+                  href={item.href}
+                  className="flex items-center justify-between gap-4 rounded-[var(--radius-m)] bg-bg/60 px-4 py-3 ring-1 ring-line transition hover:ring-line-strong"
+                >
                   <span>
                     <span className="block font-mono text-sm text-ink">{item.label}</span>
                     <span className="block text-sm text-mute">{item.text}</span>
                   </span>
-                  <span aria-hidden="true" className="text-mute">↗</span>
+                  <span aria-hidden="true" className="text-mute">
+                    ↗
+                  </span>
                 </a>
               </li>
             ))}
