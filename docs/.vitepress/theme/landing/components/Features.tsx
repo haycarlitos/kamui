@@ -120,11 +120,14 @@ export default function Features() {
                       {index + 1}
                     </span>
                     <div className="min-w-0">
-                      <div
-                        className={`text-[15px] font-semibold transition-colors ${isActive ? 'text-ink' : 'text-mute'}`}
+                      {/* A button, so the keyboard reaches it; its click bubbles to the row. */}
+                      <button
+                        type="button"
+                        aria-expanded={isActive}
+                        className={`cursor-pointer text-left text-[15px] font-semibold transition-colors ${isActive ? 'text-ink' : 'text-mute'}`}
                       >
                         {feature.title}
-                      </div>
+                      </button>
                       <AnimatePresence initial={false}>
                         {isActive && (
                           <motion.div
