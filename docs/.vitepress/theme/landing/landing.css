@@ -10,7 +10,6 @@
 /* Kamui tokens. Accent, ok, warn and type are the keychain's (keychain/theme/tokens.css); the
    surfaces are near black, like Starknet's social presence, instead of the keychain's Infinite Blue. */
 :root {
-  color-scheme: dark;
   --k-bg: #0a0a0b;
   --k-surface: #151517;
   --k-surface-2: #202024;
@@ -62,6 +61,7 @@
 
 @layer base {
 .k-landing {
+  color-scheme: dark;
   background: var(--k-bg);
   color: var(--k-ink);
   font-family: var(--k-font);
