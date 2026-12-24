@@ -13,6 +13,8 @@ type Config = {
   browserProving?: boolean;
   /** Sepolia test setting (issue #44): offer a sign-in that only measures the proof. Absent means false. */
   measureProof?: boolean;
+  /** With measureProof: the measuring sign-in also downloads the PIE and the proof (issue #44, step 3). Absent means false. */
+  exportPie?: boolean;
   /** The pinned prover release the server serves (KEYCHAIN_PROVER). */
   prover: ProverName;
   proverReady: boolean;

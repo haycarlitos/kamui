@@ -1,13 +1,15 @@
 // The measure-only sign-in of issue #44 (KAMUI_MEASURE_PROOF=1, Sepolia only): it makes the login
 // proof, shows how long it took and stops. Nothing is deployed, relayed or stored as a login.
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { expect, test, type BrowserContext, type Download, type Page } from '@playwright/test';
 import { KEYCHAIN, installFakes, newWorld, signingIn, type World } from './fakes';
+import { PROVER_HEADER } from './prover-fake';
 
-async function measuring(context: BrowserContext, world: World, { phone = true, on = true } = {}) {
+async function measuring(context: BrowserContext, world: World, { phone = true, on = true, exportPie = false } = {}) {
   await installFakes(context, world);
   await context.route(`${KEYCHAIN}/config.json`, async (route) => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), measureProof: on } });
+    await route.fulfill({ response, json: { ...(await response.json()), measureProof: on, exportPie } });
   });
   if (phone) {
     await context.addInitScript(() => {
@@ -56,6 +58,8 @@ test('on a phone, a measure-only sign-in proves for an existing account, shows t
   world.owners = ['0x123'];
   await measuring(context, world);
   const sent = writes(page);
+  const downloads: Download[] = [];
+  page.on('download', (d) => downloads.push(d));
   await page.goto('/');
   // The phone gets no ordinary Google sign-in (#174), only the measuring one.
   await expect(page.locator('#browser-cannot-prove')).toBeVisible();
@@ -73,6 +77,45 @@ test('on a phone, a measure-only sign-in proves for an existing account, shows t
   await expect(
     page.getByText('Nothing was sent to Starknet, and this device was not added to your account.'),
   ).toBeVisible();
+  expect(sent).toEqual([]);
+  expect(world.recoverRequests).toEqual([]);
+  expect(world.owners).toEqual(['0x123']);
+  expect(await vaultKeys(page)).not.toContain('account');
+  // Without KAMUI_EXPORT_PIE nothing leaves the page, not even as a download.
+  expect(downloads).toEqual([]);
+  expect(result.exported_pie_bytes).toBeUndefined();
+});
+
+test('with KAMUI_EXPORT_PIE the measuring sign-in also downloads the execution (PIE) and the proof, and sends nothing', async ({
+  page,
+  context,
+}) => {
+  const world = newWorld();
+  world.deployed = true;
+  world.owners = ['0x123'];
+  await measuring(context, world, { phone: false, exportPie: true });
+  const sent = writes(page);
+  const downloads: Download[] = [];
+  page.on('download', (d) => downloads.push(d));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Measure with Google' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Proof measured' })).toBeVisible(signingIn);
+  await expect.poll(() => downloads.length, signingIn).toBe(2);
+  const names = downloads.map((d) => d.suggestedFilename()).sort();
+  expect(names[0]).toMatch(/^kamui-login-\d{4}-\d{2}-\d{2}T[\d-]+Z\.pie\.zip$/);
+  expect(names[1]).toMatch(/^kamui-login-\d{4}-\d{2}-\d{2}T[\d-]+Z\.proof\.bin$/);
+  expect(names[0].replace(/\.pie\.zip$/, '')).toBe(names[1].replace(/\.proof\.bin$/, ''));
+  // The bytes are the receipts' own: the fake execution's PIE and the fake proof, header first.
+  const pie = downloads.find((d) => d.suggestedFilename().endsWith('.pie.zip'))!;
+  expect((await readFile((await pie.path())!)).toString()).toBe('PK fake pie');
+  const proof = downloads.find((d) => d.suggestedFilename().endsWith('.proof.bin'))!;
+  expect((await readFile((await proof.path())!)).toString('hex')).toBe(PROVER_HEADER + '00');
+  const result = JSON.parse((await page.locator('#proof-measurement').textContent()) ?? '{}');
+  expect(result.exported_pie_bytes).toBe('PK fake pie'.length);
+  expect(result.exported_proof_bytes).toBe(PROVER_HEADER.length / 2 + 1);
+  expect(Object.keys(result).join(' ')).not.toMatch(/sha|pepper|jwt|token|request/i);
+  await expect(page.getByText('They contain your sign-in token and your pepper.')).toBeVisible();
   expect(sent).toEqual([]);
   expect(world.recoverRequests).toEqual([]);
   expect(world.owners).toEqual(['0x123']);

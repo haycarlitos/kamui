@@ -1,5 +1,5 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
-import { browserProver, assertBrowserProvingSupported, provingRuntimeAvailable, provingSupported, type ProofMetrics } from './proving';
+import { browserProver, assertBrowserProvingSupported, provingRuntimeAvailable, provingSupported, type ProofArtifact, type ProofMetrics } from './proving';
 import { chainIdFelt } from '../server-config';
 import {
   KamuiReader,
@@ -802,8 +802,22 @@ async function measureProof(
   const chainId = await provider.getChainId();
   const started = performance.now();
   let metrics: ProofMetrics = {};
+  // Step 3 of issue #44 (KAMUI_EXPORT_PIE=1): the execution's PIE and the proof go to the user's
+  // downloads, for a native prover to be run on the same input. Never to storage, never to a server.
+  const exported: { name: string; bytes: number }[] = [];
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const onArtifact = config.exportPie === true
+    ? ({ kind, bytes }: ProofArtifact) => {
+      const name = kind === 'pie' ? `kamui-login-${stamp}.pie.zip` : `kamui-login-${stamp}.proof.bin`;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+      link.download = name;
+      link.click();
+      exported.push({ name, bytes: bytes.byteLength });
+    }
+    : undefined;
   try {
-    await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell, { onMetrics: (m) => { metrics = m; } });
+    await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell, { onMetrics: (m) => { metrics = m; }, onArtifact });
     throw new Error('This device is already an owner of the account, so no proof was made. Nothing was changed.');
   } catch (error) {
     if (!(error instanceof ProofMeasured)) throw error;
@@ -813,6 +827,7 @@ async function measureProof(
     measuredAt: new Date().toISOString(),
     wall_ms: Math.round(performance.now() - started),
     ...metrics,
+    ...(onArtifact ? { exported_pie_bytes: exported.find((e) => e.name.endsWith('.pie.zip'))?.bytes ?? 0, exported_proof_bytes: exported.find((e) => e.name.endsWith('.proof.bin'))?.bytes ?? 0 } : {}),
     userAgent: navigator.userAgent,
     mobile: hints?.mobile ?? null,
     platform: hints?.platform ?? null,
@@ -821,9 +836,13 @@ async function measureProof(
   };
   const pre = el('pre', JSON.stringify(result, null, 2));
   pre.id = 'proof-measurement';
+  const exportedNote = exported.length
+    ? [el('p', `This computer also downloaded ${exported.map((e) => e.name).join(' and ')}: the execution the proof is made from, and the proof. They contain your sign-in token and your pepper. Keep them on this computer and delete them when you are done.`, 'warn')]
+    : [];
   show(
     el('h2', 'Proof measured'),
     el('p', `This browser made the login proof in ${Math.round(result.wall_ms / 1000)} seconds. Nothing was sent to Starknet, and this device was not added to your account.`, 'note'),
+    ...exportedNote,
     pre,
     button('Back to sign in', () => location.assign('/')),
   );
@@ -838,7 +857,7 @@ async function proveAndSubmit(
   taken: TakenAttempt,
   pepper: Pepper,
   tell: (text: string) => void,
-  measuring?: { onMetrics: (metrics: ProofMetrics) => void },
+  measuring?: { onMetrics: (metrics: ProofMetrics) => void; onArtifact?: (artifact: ProofArtifact) => void },
 ) {
   tell('Checking your account on Starknet…');
   const proving = new AbortController();
@@ -861,7 +880,7 @@ async function proveAndSubmit(
         // A legacy class proves against the registry and executor its own entry pins.
         prove: browserProver({
           chain: config.chain ?? 'SN_SEPOLIA', prover: config.prover, rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, classHash: served.classHash, onStatus: tell, signal: proving.signal,
-          ...(measuring ? { onPhone: true, onMetrics: measuring.onMetrics } : {}),
+          ...(measuring ? { onPhone: true, onMetrics: measuring.onMetrics, onArtifact: measuring.onArtifact } : {}),
         }),
       }),
       chainId: record.chainId,

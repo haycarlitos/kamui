@@ -84,7 +84,9 @@ export function createVirtualTransaction(chain: string, executor: string, accoun
   };
 }
 
-type Receipt = { kind: string; proof?: number[]; output_preimage?: string[]; report?: Record<string, unknown>; execution_report?: Record<string, unknown> };
+type Receipt = { kind: string; pie?: number[]; proof?: number[]; output_preimage?: string[]; report?: Record<string, unknown>; execution_report?: Record<string, unknown> };
+/** What a measuring sign-in may take away: the execution's PIE (a Cairo PIE zip) and the proof. Both hold the login token and the pepper. */
+export type ProofArtifact = { kind: 'pie' | 'proof'; bytes: Uint8Array<ArrayBuffer> };
 
 /** Timings and memory sizes from a receipt: numbers only, so no hash of private input leaves it. */
 export type ProofMetrics = Record<string, number>;
@@ -197,7 +199,7 @@ export async function readAtNewBlock<T>(
   return read();
 }
 
-export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
+export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void; onArtifact?: (artifact: ProofArtifact) => void }): ClientProver {
   return async (request, anchor) => {
     assertBrowserProvingSupported(args.rpcUrl, args.chain, args.onPhone);
     const lifetime = new AbortController();
@@ -257,7 +259,14 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
         const fail = (message: string) => { if (finished) return; finished = true; controller?.cancel(); reject(new Error(message)); };
         controller = new module.PublicRunController({
           workerFactory: (url: string) => new Worker(new URL(url === PINNED_EXECUTION_WORKER ? EXECUTION_WORKER_PATH : url, base), { type: 'module' }),
-          save: async () => {}, // Never persist receipts, private requests, captures or PIE.
+          // Never persist receipts, private requests, captures or PIE. The controller hands each
+          // receipt here before it goes on; a measuring sign-in that asked for them (onArtifact)
+          // gets the execution's PIE and the proof as bytes, and nothing is stored.
+          save: async (receipt: Receipt) => {
+            if (!args.onArtifact) return;
+            if (receipt.kind === 'execution' && receipt.pie) args.onArtifact({ kind: 'pie', bytes: Uint8Array.from(receipt.pie) });
+            else if (receipt.kind === 'proof' && receipt.proof) args.onArtifact({ kind: 'proof', bytes: Uint8Array.from(receipt.proof) });
+          },
           onStatus: (s: WorkerStatus) => workerStatus(s, fail, () => interruption().message, args.onStatus),
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
