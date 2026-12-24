@@ -24,7 +24,10 @@
 //   main.ts      routing (this file)
 import { finishLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn } from './login';
 import { parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
-import { loadLogin, saveSignCount } from './vault';
+import { loadLogin, noteAccountClass, saveSignCount, type AccountRecord } from './vault';
+import { isKnownClass } from './account-classes';
+import { provider } from './context';
+import { sameFelt } from '../../sdk/src/utils';
 import { signingFor } from './owner';
 import { REQUEST, answer, pendingRequest, type Pending } from './request';
 import { showApproval, showMessage, showTransaction } from './approval';
@@ -54,7 +57,9 @@ async function resume() {
   const signing = signingFor(login.owner, login.account, (count) => void saveSignCount(count).catch(() => {}));
   // A pending recovery is read beside it. That read has its own time limit and never fails, and
   // it decides nothing: the owner check and every approval check stay as they are.
-  const checking = checkRecovery(login.account);
+  // It needs the class the account runs now, or a pending recovery could not be read.
+  const refreshed = refreshClass(login.account);
+  const checking = refreshed.then(() => checkRecovery(login.account));
   if (!(await signing.isOwner())) {
     const changed = ownersChangedSentence(await checking);
     const reason = login.owner.kind === 'STARK'
@@ -62,12 +67,21 @@ async function resume() {
       : 'This passkey is no longer an owner of your account. Sign in another way, or with a passkey that still is.';
     return showSignIn(resume, changed ? `${changed} ${reason}` : reason);
   }
+  await refreshed;
   const pending = pendingRequest();
   if (!pending) return showHome(signing, login.account, resume, checking);
   const notice = checking.then((check) => recoveryNotice({ signing, record: login.account, check, place: 'window', resume }));
   if (pending.kind === 'connect') return showApproval(pending.request, signing, login.account, notice);
   if (pending.kind === 'execute') return showTransaction(pending.request, signing, login.account, notice);
   return showMessage(pending.request, signing, login.account, notice);
+}
+
+/** The account may have been upgraded, from here or another device, since its class was stored. */
+async function refreshClass(record: AccountRecord): Promise<void> {
+  const classHash = await provider.getClassHashAt(record.account).catch(() => undefined);
+  if (!classHash || !isKnownClass(classHash) || sameFelt(classHash, record.classHash)) return;
+  await noteAccountClass(record, classHash).catch(() => {});
+  record.classHash = classHash;
 }
 
 async function main() {
