@@ -4,8 +4,6 @@ import { hash, type Call } from 'starknet';
 import { OWNER_KINDS, ownerCommitment, ownerKey } from '../sdk/src';
 import { recoveryPhase } from '../sdk/src/pending-recovery';
 import {
-  CANCEL_UNCERTAIN,
-  CANCEL_UNREAD,
   afterShown,
   anchorAfter,
   completedRecovery,
@@ -18,6 +16,7 @@ import {
   type CancelPorts,
   type KnownRecoveries,
 } from './src/recovery-controller';
+import { en } from './src/i18n/en';
 import { timeLeft } from './src/time';
 import type { CancelledRecovery } from './src/vault';
 
@@ -160,8 +159,8 @@ test('an uncertain send is kept and sent again as it is, never signed twice', as
       throw new Error('duplicated nonce');
     },
   });
-  await expect(cancel('override', account())).rejects.toThrow(CANCEL_UNCERTAIN);
-  await expect(cancel('override', account())).rejects.toThrow(CANCEL_UNCERTAIN);
+  await expect(cancel('override', account())).rejects.toThrow(en.cancelUncertain);
+  await expect(cancel('override', account())).rejects.toThrow(en.cancelUncertain);
   expect(log.signed).toBe(1);
   expect(log.sent[1]).toEqual(log.sent[0]!);
 });
@@ -187,7 +186,7 @@ test('a dismissed passkey prompt sends nothing', async () => {
 
 test('an account that cannot be read again is not reported as cancelled', async () => {
   const { ports, log, stored } = world([{ state: 'unknown' }]);
-  await expect(recoveryCanceller(ports)('override', account())).rejects.toThrow(CANCEL_UNREAD);
+  await expect(recoveryCanceller(ports)('override', account())).rejects.toThrow(en.cancelUnread);
   expect(log.sent).toHaveLength(1);
   // It landed, so it is remembered: as a cancel only once the account shows the same owners after it.
   const record = stored()!;
@@ -215,7 +214,7 @@ test('a node behind the page the user saw never counts as cancelled', async () =
   // After a refusal, and after a send whose answer was lost.
   for (const [message, expected] of [
     ['refused', 'refused'],
-    ['lost', CANCEL_UNCERTAIN],
+    ['lost', en.cancelUncertain],
   ] as const) {
     const { ports } = world([behind], {
       send: async () => {
@@ -226,7 +225,7 @@ test('a node behind the page the user saw never counts as cancelled', async () =
   }
   // After a receipt from a block the page already had.
   const last = world([behind], { settledIn: async () => 9 });
-  await expect(recoveryCanceller(last.ports)('override', account())).rejects.toThrow(CANCEL_UNREAD);
+  await expect(recoveryCanceller(last.ports)('override', account())).rejects.toThrow(en.cancelUnread);
 });
 
 test('after a lost answer, another recovery is shown, and gets a cancel of its own', async () => {
@@ -243,7 +242,7 @@ test('after a lost answer, another recovery is shown, and gets a cancel of its o
       return '0xbbb';
     },
   });
-  await expect(cancel('override', account())).rejects.toThrow(CANCEL_UNCERTAIN);
+  await expect(cancel('override', account())).rejects.toThrow(en.cancelUncertain);
   lost = false;
   const other = account({ override: next, block: at11 });
   reads[0] = other;
@@ -267,9 +266,9 @@ test('a kept cancel is not sent for another recovery the page shows meanwhile', 
     },
   });
   const cancel = recoveryCanceller(ports);
-  await expect(cancel('override', account())).rejects.toThrow(CANCEL_UNCERTAIN);
+  await expect(cancel('override', account())).rejects.toThrow(en.cancelUncertain);
   reads[0] = other;
-  await expect(cancel('override', other)).rejects.toThrow(CANCEL_UNCERTAIN);
+  await expect(cancel('override', other)).rejects.toThrow(en.cancelUncertain);
   expect(log.sent[1]).not.toEqual(log.sent[0]!);
 });
 
@@ -280,7 +279,7 @@ test('before a send, the owners are remembered, and nothing says that the user c
     atSend = stored();
     throw new Error('lost');
   };
-  await expect(recoveryCanceller({ ...ports, send })('override', account())).rejects.toThrow(CANCEL_UNCERTAIN);
+  await expect(recoveryCanceller({ ...ports, send })('override', account())).rejects.toThrow(en.cancelUncertain);
   expect(atSend!).toEqual({ ...seenRecord, override: false });
   expect(stored()).toEqual(atSend);
   expect(wasCancelled(account({ override: none, block: at11 }), stored()!)).toBe(false);

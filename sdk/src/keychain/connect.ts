@@ -9,6 +9,8 @@ export type ConnectOptions = {
   keychainUrl: string;
   redirectUri: string;
   appName?: string;
+  /** The app's language as a BCP 47 tag (`es`, `es-MX`). The keychain shows its screens in it when it can. */
+  lang?: string;
   /** Unix seconds. */
   validUntil: number;
   maxCalls: number;
@@ -56,6 +58,7 @@ function connectUrl(options: ConnectOptions, key: { privateKey: string; publicKe
     id: randomFelt(),
     redirectUri: options.redirectUri,
     appName: options.appName,
+    ...(options.lang !== undefined ? { lang: options.lang } : {}),
     ...(options.preset !== undefined ? { preset: options.preset } : {}),
     ...(options.override ? { override: true } : {}),
     session: {

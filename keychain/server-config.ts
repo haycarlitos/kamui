@@ -1,5 +1,20 @@
 import { legacyAccountClassHashes, sweepTokens, sameClass } from '@kamui/shared/account-classes';
+import { availableLocales, UNREVIEWED_LOCALES } from './src/i18n';
 import { assertMainnetRegistryMatchesClass, mainnetClassExecutor, mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '@kamui/shared/class-registry';
+
+/**
+ * The languages the page speaks, as /config.json lists them for apps and <html data-locales>
+ * tells the page: the tables a native speaker has reviewed, plus the unreviewed ones that
+ * `KAMUI_UNREVIEWED_LOCALES` names (comma separated), for a review deployment or the tests. A
+ * name with no unreviewed table refuses to start, so a typo cannot pass unnoticed.
+ */
+export function keychainLocales(unreviewed: string | undefined): string[] {
+  const enabled = (unreviewed ?? '').split(',').map((tag) => tag.trim()).filter(Boolean);
+  const unknown = enabled.filter((tag) => !UNREVIEWED_LOCALES.includes(tag));
+  if (unknown.length) throw new Error(`KAMUI_UNREVIEWED_LOCALES names a language with no unreviewed table: ${unknown.join(', ')} (unreviewed: ${UNREVIEWED_LOCALES.join(', ') || 'none'})`);
+  return availableLocales(enabled);
+}
+
 /** Public OAuth origin is configured by the operator, never inferred from request headers. */
 export function keychainOrigin(settings: { port: number; publicOrigin?: string }): { origin: string; redirectUri: string } {
   if (!Number.isInteger(settings.port) || settings.port < 1 || settings.port > 65535) throw new Error('PORT must be an integer from 1 to 65535');

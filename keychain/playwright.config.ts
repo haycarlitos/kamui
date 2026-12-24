@@ -61,6 +61,9 @@ export default defineConfig({
       KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0',
       // /api is answered by the tests before it reaches this address.
       API_URL: 'http://localhost:5186',
+      // The Arabic table awaits its native review and is off by default; the tests exercise it
+      // as the right-to-left case (tests/locale.spec.ts).
+      KAMUI_UNREVIEWED_LOCALES: 'ar',
     },
   },
 });

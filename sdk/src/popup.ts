@@ -278,17 +278,17 @@ export function extendWithPopup(connection: Connection, options: ConnectOptions,
  * user comes back.
  */
 export function executeWithPopup(
-  options: { keychainUrl: string; redirectUri: string; appName?: string; calls: Call[]; send?: undefined },
+  options: { keychainUrl: string; redirectUri: string; appName?: string; lang?: string; calls: Call[]; send?: undefined },
   store: KeyValueStore,
   popup?: PopupOptions,
 ): Promise<{ transactionHash: string }>;
 export function executeWithPopup(
-  options: { keychainUrl: string; redirectUri: string; appName?: string; calls: Call[]; send?: 'app' },
+  options: { keychainUrl: string; redirectUri: string; appName?: string; lang?: string; calls: Call[]; send?: 'app' },
   store: KeyValueStore,
   popup?: PopupOptions,
 ): Promise<ExecuteApproval>;
 export function executeWithPopup(
-  options: { keychainUrl: string; redirectUri: string; appName?: string; calls: Call[]; send?: 'app' },
+  options: { keychainUrl: string; redirectUri: string; appName?: string; lang?: string; calls: Call[]; send?: 'app' },
   store: KeyValueStore,
   popup: PopupOptions = {},
 ): Promise<ExecuteApproval> {
@@ -302,7 +302,7 @@ export function executeWithPopup(
  * `finishSignMessage` when the user comes back.
  */
 export function signMessageWithPopup(
-  options: { keychainUrl: string; redirectUri: string; appName?: string; typedData: TypedData },
+  options: { keychainUrl: string; redirectUri: string; appName?: string; lang?: string; typedData: TypedData },
   store: KeyValueStore,
   popup: PopupOptions = {},
 ): Promise<{ account: string; chainId: string; signature: string[] }> {

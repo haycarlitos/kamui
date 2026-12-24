@@ -5,6 +5,7 @@ import { hash, type Call } from 'starknet';
 import { ownerCommitment, ownerKey } from '../../sdk/src';
 import type { PendingRecoveries, RecoveryPhase } from '../../sdk/src/pending-recovery';
 import { sameFelt, shortStringFelt } from '../../sdk/src/utils';
+import { t } from './i18n';
 import type { CancelledRecovery } from './vault';
 
 /** `override`: started by a sign-in in another app. `guardians`: approved by the guardians. */
@@ -125,11 +126,6 @@ const REREADS = 10;
 /** How often after a send whose outcome is not known. */
 const UNCERTAIN_REREADS = 5;
 
-export const CANCEL_UNCERTAIN =
-  'Kamui could not confirm the cancellation, so it may or may not have gone through. Wait a minute, then press "Cancel this recovery" again: Kamui checks first.';
-export const CANCEL_UNREAD =
-  'The cancellation went through, but Kamui could not read your account again to check it. Reload this page in a minute.';
-
 const readyAtOf = (state: KnownRecoveries, kind: RecoveryKind): number | null => {
   const phase = state[kind];
   return phase.state === 'none' ? null : phase.readyAt;
@@ -226,7 +222,7 @@ export function recoveryCanceller(ports: CancelPorts) {
       const state = await gone(kind, seen, uncertain ? UNCERTAIN_REREADS : 1);
       if (state) return { state, landed: false };
       if (!uncertain) await takeBack(earlier);
-      throw uncertain ? new Error(CANCEL_UNCERTAIN, { cause: error }) : error;
+      throw uncertain ? new Error(t.cancelUncertain, { cause: error }) : error;
     }
     unsettled.delete(kind);
     // The page may be closed before the account is read again.
@@ -239,7 +235,7 @@ export function recoveryCanceller(ports: CancelPorts) {
       }),
     );
     const state = await gone(kind, seen, REREADS, block);
-    if (!state) throw new Error(CANCEL_UNREAD);
+    if (!state) throw new Error(t.cancelUnread);
     return { state, landed: true };
   }
 

@@ -12,7 +12,6 @@ import {
   executeAddGuardianCall,
   executeGuardianThresholdCall,
   executeRemoveGuardianCall,
-  ownerKindName,
   proposeAddGuardianCall,
   proposeGuardianThresholdCall,
   proposeRemoveGuardianCall,
@@ -25,7 +24,10 @@ import {
 import { hash, type Call, type TypedData } from 'starknet';
 import { shortStringFelt } from '../../sdk/src/utils';
 import { provider } from './context';
-import { sameFelt } from './ui';
+import { ownerKindWords, sameFelt } from './ui';
+import { isolate } from './bidi';
+import { t } from './i18n';
+import { formatNumber } from './time';
 import { ethereumProvider, starknetWallets, type InjectedStarknetWallet } from './wallets';
 
 export type GuardianState = {
@@ -74,7 +76,7 @@ export async function readGuardians(reader: KamuiReader, account: string, candid
     if (!found) continue;
     // The last guardian leaves 48 hours after the proposal, also when it became the last one since.
     const readyAt = guardians.length === 1 ? Math.max(found.op.validAfter, found.op.proposedAt + GUARDIAN_ADD_TIMELOCK_SECONDS) : found.op.validAfter;
-    pending.push({ kind: 'remove', label: `${ownerKindName(g.kind)} (guardian ${g.id + 1})`, ...found, readyAt, ready: readyAt <= now(), guardianId: g.id, needsThreshold: thresholdBeforeRemoval(guardians, threshold, g), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
+    pending.push({ kind: 'remove', label: t.guardianNumbered(ownerKindWords(g.kind), formatNumber(g.id + 1)), ...found, readyAt, ready: readyAt <= now(), guardianId: g.id, needsThreshold: thresholdBeforeRemoval(guardians, threshold, g), execute: executeRemoveGuardianCall(account, found.opId, g.id) });
   }
   // The thresholds this page proposes: 1 to the number of guardians. On chain the threshold is a
   // summed weight; with every guardian at weight 1 that is the number who must approve. A removal
@@ -82,10 +84,10 @@ export async function readGuardians(reader: KamuiReader, account: string, candid
   const total = totalWeight(guardians);
   const counted = everyWeightOne(guardians);
   const proposable = new Set([1, ...guardians.map((_, i) => i + 1), ...guardians.map((g) => total - g.weight).filter((left) => left > 0)]);
-  for (const t of [...proposable].sort((a, b) => a - b)) {
-    const found = await reader.liveGuardianOp({ threshold: t });
-    const label = counted ? `${t} of ${guardians.length} to recover` : `a total weight of ${t} of ${total} to recover`;
-    if (found) pending.push({ kind: 'threshold', label, ...found, readyAt: found.op.validAfter, ready: found.op.validAfter <= now(), threshold: t, execute: executeGuardianThresholdCall(account, found.opId, t) });
+  for (const n of [...proposable].sort((a, b) => a - b)) {
+    const found = await reader.liveGuardianOp({ threshold: n });
+    const label = counted ? t.thresholdLabelCounted(formatNumber(n), formatNumber(guardians.length)) : t.thresholdLabelWeighted(formatNumber(n), formatNumber(total));
+    if (found) pending.push({ kind: 'threshold', label, ...found, readyAt: found.op.validAfter, ready: found.op.validAfter <= now(), threshold: n, execute: executeGuardianThresholdCall(account, found.opId, n) });
   }
   return { guardians, threshold, recovery, pending };
 }
@@ -105,10 +107,10 @@ export const guardianProbeHash = (account: string) => hash.computePoseidonHashOn
  */
 export async function starknetWalletGuardian(wallet: InjectedStarknetWallet, chainId: string, account: string): Promise<{ kind: string; pubkey: string[]; label: string }> {
   const [address] = (await wallet.request({ type: 'wallet_requestAccounts' })) as string[];
-  if (!address) throw new Error(`${wallet.name} gave no account.`);
-  if (!sameFelt((await wallet.request({ type: 'wallet_requestChainId' })) as string, chainId)) throw new Error(`${wallet.name} is on another network.`);
+  if (!address) throw new Error(t.walletGaveNoAccount(isolate(wallet.name)));
+  if (!sameFelt((await wallet.request({ type: 'wallet_requestChainId' })) as string, chainId)) throw new Error(t.walletOnOtherNetwork(isolate(wallet.name)));
   const starkPublicKey = await readStarkPublicKey(provider, address);
-  if (!starkPublicKey) throw new Error(`${wallet.name}'s account does not expose a single signing key, so it cannot be a guardian.`);
+  if (!starkPublicKey) throw new Error(t.walletNoSingleKeyGuardian(isolate(wallet.name)));
   const signer = walletOwnerSigner({
     account,
     chainId,
@@ -122,7 +124,7 @@ export async function starknetWalletGuardian(wallet: InjectedStarknetWallet, cha
   } catch (error) {
     const message = (error as Error).message ?? '';
     if (/not supported|does not verify|out of range/.test(message)) {
-      throw new Error(`${wallet.name} did not sign with its account's one signing key, so it could not approve a recovery and cannot be a guardian. A wallet with a guardian (such as Argent Shield), a hardware signer or several signers is not supported.`);
+      throw new Error(t.walletCannotGuard(isolate(wallet.name)));
     }
     throw error;
   }
@@ -138,7 +140,7 @@ export async function ethereumWalletGuardian(account: string): Promise<{ kind: s
   const ethereum = ethereumProvider();
   if (!ethereum) return null;
   const [address] = (await ethereum.request({ method: 'eth_requestAccounts' })) as string[];
-  if (!address) throw new Error('The Ethereum wallet gave no account.');
+  if (!address) throw new Error(t.ethereumGaveNoAccount);
   const signer = evmOwnerSigner({ provider: ethereum, address });
   await signer.sign(account);
   return { kind: OWNER_KINDS.EIP191_SECP256K1, pubkey: signer.pubkey, label: 'Ethereum wallet' };

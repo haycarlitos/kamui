@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 // KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked } from './server-config';
+import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, keychainLocales } from './server-config';
 import { DISCORD_CERTS, DISCORD_ISS } from '@kamui/shared/discord';
 import { classUpgrades, mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
@@ -116,6 +116,9 @@ const config = {
   // to the current class (src/migration.ts); none is created.
   legacyClasses: chain.legacyClasses,
   sweepTokens: chain.sweepTokens,
+  // The languages the page speaks, so an app can tell whether its `lang` will be honoured. The
+  // page reads the same list from <html data-locales> (below) before it fetches this file.
+  locales: keychainLocales(process.env.KAMUI_UNREVIEWED_LOCALES),
   // The upgrades src/upgrades.ts offers, from the class table.
   upgrades: classUpgrades(chain.chain),
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',
@@ -188,7 +191,9 @@ const themeDir = process.env.KAMUI_THEME_DIR ?? `${import.meta.dir}/theme`;
 const { tokens, themes: themeChoices, fonts } = await loadTheme(themeDir);
 const theme = pickTheme(process.env.KAMUI_THEME, themeChoices);
 if (process.env.KAMUI_THEME && theme !== process.env.KAMUI_THEME) console.warn(`KAMUI_THEME=${process.env.KAMUI_THEME} is not a theme in ${themeDir}/tokens.css (${themeChoices.join(', ')}); using auto`);
-const page = (await Bun.file(`${import.meta.dir}/index.html`).text()).replace('data-theme="auto"', `data-theme="${theme}"`);
+const page = (await Bun.file(`${import.meta.dir}/index.html`).text())
+  .replace('data-theme="auto"', `data-theme="${theme}"`)
+  .replace('<html lang="en"', `<html lang="en" data-locales="${config.locales.join(' ')}"`);
 const style = await Bun.file(`${import.meta.dir}/style.css`).text();
 
 // Only this origin's own script and style run. The page may talk to itself, the RPC and the

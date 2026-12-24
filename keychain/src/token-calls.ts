@@ -4,6 +4,8 @@
 // functions on a contract where that argument is not an amount, such as an NFT's `approve`.
 import type { ProviderInterface } from 'starknet';
 import { SPENDING_ENTRYPOINTS, STRK_ADDRESS, unmeteredSpendingEntrypoints, type ScopedCall } from '../../sdk/src';
+import { ltr } from './bidi';
+import { t } from './i18n';
 
 /**
  *   fungible    it answers `decimals()` and does not say it is an NFT contract
@@ -102,7 +104,6 @@ export function uncoveredProblem({ call, why }: UncoveredCall): string {
 
 /** What a screen says about such an entry in a session the user may approve or already has. */
 export function uncoveredWarning({ call, why }: UncoveredCall): string {
-  if (why === 'unreadable')
-    return `Kamui could not check whether a spending limit protects you when this site calls '${call.entrypoint}'. Reload this page to check again.`;
-  return `This site can move or hand over your tokens or NFTs with '${call.entrypoint}' without asking you again, and no spending limit applies to it.`;
+  if (why === 'unreadable') return t.uncoveredUnreadable(ltr(call.entrypoint));
+  return t.uncoveredCanMove(ltr(call.entrypoint));
 }

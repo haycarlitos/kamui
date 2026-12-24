@@ -21,11 +21,14 @@ import {
   parseSignMessageRequest,
   sessionSignTypedData,
   signMessageProblems,
+  signMessageRequestProblems,
+  describeRequestProblem,
   typedDataFields,
   typedDataHash,
   callsFromWire,
   describeCall,
   executeProblems,
+  executeRequestProblems,
   finishConnect,
   finishExecute,
   parseExecuteRequest,
@@ -38,6 +41,8 @@ import {
   sessionProblems,
   sponsor,
   toFragment,
+  isLanguageTag,
+  MAX_LANGUAGE_TAG_LENGTH,
   type ConnectOptions,
   type ConnectRequest,
   type KeyValueStore,
@@ -169,6 +174,44 @@ describe('what the keychain refuses to read', () => {
     expect(() => parseConnectRequest('#kamui=%%%', `${APP}/`)).toThrow(/cannot be read/);
   });
 
+  test('a language is a preference: a well-formed tag is passed on, anything else is dropped, never refused', () => {
+    const lang = (value: unknown) => parseConnectRequest(withRequest((r) => (r.lang = value)), `${APP}/`)!;
+    expect(lang('es').lang).toBe('es');
+    expect(lang('es-MX').lang).toBe('es-MX');
+    expect(lang('zh-Hant-TW').lang).toBe('zh-Hant-TW');
+    for (const value of ['', 'e', 'español', 'es_MX', 'es-', '-es', 'es-M', 'es-abcdefghi', `es${'-abcd'.repeat(7)}`, 42, null, { tag: 'es' }]) {
+      expect(lang(value)).not.toHaveProperty('lang');
+    }
+    expect(isLanguageTag(`ab${'-abcdefgh'.repeat(3)}-abcde`)).toBe(true);
+    expect(isLanguageTag(`ab${'-abcdefgh'.repeat(3)}-abcdef`)).toBe(false);
+    expect(MAX_LANGUAGE_TAG_LENGTH).toBe(35);
+  });
+
+  test('every request carries the app language it was given, and none when it was given none', () => {
+    const store = memoryStore();
+    expect(requestFrom(store, { lang: 'es-MX' }).request.lang).toBe('es-MX');
+    expect(requestFrom(store).request).not.toHaveProperty('lang');
+    const transfer = { contractAddress: TOKEN, entrypoint: 'transfer', calldata: [GAME, '0x64', '0x0'] };
+    const execute = new URL(beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, lang: 'vi', calls: [transfer] }, store));
+    expect(parseExecuteRequest(execute.hash, `${APP}/`)!.lang).toBe('vi');
+    const typedData: TypedData = {
+      types: {
+        StarknetDomain: [
+          { name: 'name', type: 'shortstring' },
+          { name: 'version', type: 'shortstring' },
+          { name: 'chainId', type: 'shortstring' },
+          { name: 'revision', type: 'shortstring' },
+        ],
+        Hello: [{ name: 'text', type: 'shortstring' }],
+      },
+      primaryType: 'Hello',
+      domain: { name: 'Game', version: '1', chainId: 'SN_SEPOLIA', revision: '1' },
+      message: { text: 'hi' },
+    };
+    const sign = new URL(beginSignMessage({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, lang: 'th', typedData }, store));
+    expect(parseSignMessageRequest(sign.hash, `${APP}/`)!.lang).toBe('th');
+  });
+
   test('unknown fields are dropped, not passed on', () => {
     const parsed = parseConnectRequest(withRequest((r) => { r.extra = 'x'; r.session.extra = 'y'; }), `${APP}/`)!;
     expect(parsed).not.toHaveProperty('extra');
@@ -296,6 +339,9 @@ describe('transaction requests', () => {
     // The address is compared as a number, whatever its formatting.
     expect(executeProblems(ACCOUNT, [{ to: '0x0' + ACCOUNT.slice(2), entrypoint: 'x', calldata: [] }])).toHaveLength(1);
     expect(executeProblems(ACCOUNT, [{ to: TOKEN, entrypoint: 'transfer', calldata: [] }])).toEqual([]);
+    // The structured form names the code and the entrypoint; the sentence is built from it.
+    expect(executeRequestProblems(ACCOUNT, toAccount('add_owner'))).toEqual([{ code: 'TARGETS_ACCOUNT', entrypoint: 'add_owner' }]);
+    expect(executeProblems(ACCOUNT, toAccount('add_owner'))).toEqual(["'add_owner' targets your account itself"]);
   });
 
   test('token calls are recognised, with the full 256-bit amount', () => {
@@ -505,6 +551,15 @@ describe('message requests', () => {
     none.types.StarknetDomain = none.types.StarknetDomain!.filter((field) => field.name !== 'chainId');
     delete (none.domain as any).chainId;
     expect(signMessageProblems(SEPOLIA, none)).toEqual(['it does not name a network']);
+    expect(signMessageRequestProblems(SEPOLIA, mainnet)).toEqual([{ code: 'OTHER_NETWORK' }]);
+    expect(signMessageRequestProblems(SEPOLIA, none)).toEqual([{ code: 'NO_NETWORK' }]);
+  });
+
+  test('every request problem has its English sentence', () => {
+    expect(describeRequestProblem({ code: 'TARGETS_ACCOUNT', entrypoint: 'add_owner' })).toBe("'add_owner' targets your account itself");
+    expect(describeRequestProblem({ code: 'OUTSIDE_EXECUTION_AS_MESSAGE' })).toBe('it is a transaction written as a message (an outside execution)');
+    expect(describeRequestProblem({ code: 'NO_NETWORK' })).toBe('it does not name a network');
+    expect(describeRequestProblem({ code: 'OTHER_NETWORK' })).toBe("it is for another network than your account's");
   });
 
   test('owner and session signatures have the shapes the account reads, over the account-bound hash', () => {

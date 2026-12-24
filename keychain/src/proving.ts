@@ -4,6 +4,7 @@ import { DISCORD_CERTS, DISCORD_ISS, discordModulus, limbs4096, rsa4096Witness }
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
+import { t } from './i18n';
 import { proveJwtReads } from './proving-reads';
 
 /**
@@ -163,7 +164,7 @@ async function discordKey(kid: string, reader: KeyReader): Promise<bigint> {
 function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelled: () => string, onStatus: (text: string) => void) {
   if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
   else if (s.kind === 'cancelled') fail(cancelled());
-  else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? 'Verifying your sign-in in this browser. Keep this page open…' : 'Preparing your sign-in in this browser…');
+  else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? t.statusVerifying : t.statusPreparingSignIn);
 }
 
 /** The proof and its output preimage, once the receipt is a proof of the chosen prover's circuit. */
@@ -236,7 +237,7 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       check();
       const [header, payload] = request.jwt.split('.');
       const kid = loginTokenKid(header!);
-      args.onStatus('Preparing the browser proof…');
+      args.onStatus(t.statusPreparingProof);
       const hint = await loginWitness(request.jwt, claims.iss, {
         signal: lifetime.signal,
         call: (entrypoint, iss, id) => {
@@ -262,7 +263,7 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
-        args.onStatus('Loading the verifier (about 100 MB on first use)…');
+        args.onStatus(t.statusLoadingVerifier);
         controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, { build: 'standard', expectedWasm: PROVER_PROFILES[args.prover].wasm });
       });
       check();

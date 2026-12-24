@@ -705,7 +705,8 @@ test.describe('connection requests', () => {
     await signIn(page);
     const store = await requestFrom(page, APP, { calls: [{ to: GAME, entrypoint: 'move' }, { to: OTHER_TOKEN, entrypoint: 'set_approval_for_all' }] });
     await expect(page.getByText('Kamui will not approve this request')).toBeVisible();
-    await expect(page.getByText("The site asked to call 'set_approval_for_all' on 0x01234567…abcdef, without asking you each time.")).toBeVisible();
+    // short() drops the leading zeros of an address, so one value has one short form.
+    await expect(page.getByText("The site asked to call 'set_approval_for_all' on 0x12345678…abcdef, without asking you each time.")).toBeVisible();
     await expect(page.getByText('approve it one transaction at a time instead')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     await page.getByRole('link', { name: /^Back to / }).click();

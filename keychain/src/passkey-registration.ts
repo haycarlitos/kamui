@@ -15,6 +15,7 @@ import { isSameOwner, rpId, type Signing } from './owner';
 import { loadKnownPasskeys, saveKnownPasskeys, saveLogin, type AccountRecord, type KnownPasskey } from './vault';
 import { short } from './explain';
 import type { HomeAccount } from './home-controller';
+import { t } from './i18n';
 
 /**
  * Adds a passkey as an owner. With `retire`, the device key given (this device's own) leaves the
@@ -41,40 +42,28 @@ export async function addPasskey(page: HomeAccount, status: (text: string) => vo
     origin: location.origin,
   });
   const key = ownerKey(signer.kind, signer.pubkey);
-  if (owners.some((owner) => sameFelt(ownerKey(owner.kind, owner.pubkey), key)))
-    throw new Error('This passkey is already an owner of your account.');
+  if (owners.some((owner) => sameFelt(ownerKey(owner.kind, owner.pubkey), key))) throw new Error(t.passkeyAlreadyOwner);
   if (passkey.discoverable === false) {
     status('');
-    throw new Error(
-      'Your authenticator made a passkey that cannot sign you in on another device. Nothing was added. Try another authenticator, or a password manager that syncs passkeys.',
-    );
+    throw new Error(t.passkeyNotDiscoverable);
   }
-  status('The passkey accepts ownership…');
+  status(t.passkeyAccepts);
   const acceptance = await signNewOwnerWith(signer, record.account, anchor);
-  status(retire ? 'Adding the passkey and retiring this device key…' : 'Adding the passkey to your account…');
+  status(retire ? t.addingPasskeyRetiring : t.addingPasskey);
   const calls = [addOwnerOfKindCall(record.account, signer.kind, signer.pubkey, acceptance)];
   if (retire) calls.push(removeOwnerCall(record.account, retire));
   const credentialId = toBase64Url(passkey.credentialId);
   const publicKey = { x: bytesToHex(passkey.publicKey.x), y: bytesToHex(passkey.publicKey.y) };
-  await actions.send(
-    calls,
-    retire
-      ? 'Done: this device now signs with the passkey, and its old key was removed from your account.'
-      : 'Passkey added to your account.',
-    async () => {
-      if ((await reader.ownerSlot(signer.kind, signer.pubkey)) === null)
-        throw new Error(
-          'The passkey was sent but the account does not show it. If another device changed your account meanwhile, try again.',
-        );
-      // The two calls were one transaction, so the device key is gone if the passkey is there. Keep
-      // the account and its recovery file; only who signs changes. Before anything else is waited for.
-      if (retire) await saveLogin({ kind: 'WEBAUTHN_P256', credentialId, publicKey, signCount: 0 }, record);
-      await saveKnownPasskeys([
-        ...known.filter((entry) => entry.credentialId !== credentialId),
-        { account: record.account, credentialId, publicKey },
-      ]).catch(() => {});
-    },
-  );
+  await actions.send(calls, retire ? t.passkeyReplacedKey : t.passkeyAdded, async () => {
+    if ((await reader.ownerSlot(signer.kind, signer.pubkey)) === null) throw new Error(t.passkeyNotShown);
+    // The two calls were one transaction, so the device key is gone if the passkey is there. Keep
+    // the account and its recovery file; only who signs changes. Before anything else is waited for.
+    if (retire) await saveLogin({ kind: 'WEBAUTHN_P256', credentialId, publicKey, signCount: 0 }, record);
+    await saveKnownPasskeys([
+      ...known.filter((entry) => entry.credentialId !== credentialId),
+      { account: record.account, credentialId, publicKey },
+    ]).catch(() => {});
+  });
 }
 
 /**

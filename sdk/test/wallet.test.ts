@@ -2,7 +2,7 @@
 // load, and what it refuses to send. The page, the keychain and the node are faked in memory.
 import { describe, expect, test } from 'bun:test';
 import { hash, type TypedData } from 'starknet';
-import { KamuiSponsorError, KamuiWallet, KamuiWalletError, callsOutsideSession, injectKamuiWallet, loadConnection, parseExecuteRequest, sessionSignTypedData, storeConnection, type KamuiWalletOptions, type SessionEnd } from '../src';
+import { KamuiSponsorError, KamuiWallet, KamuiWalletError, callsOutsideSession, injectKamuiWallet, loadConnection, parseConnectRequest, parseExecuteRequest, sessionSignTypedData, storeConnection, type KamuiWalletOptions, type SessionEnd } from '../src';
 import { ACCOUNT, APP, FUTURE, GAME, HANDED_BACK_NONCE, KEYCHAIN, SEPOLIA, TOKEN, TX, fakeNode, keychainAnswers, sessionRequest, signInMessage, world } from './wallet-helpers';
 
 const move = { contractAddress: GAME, entrypoint: 'move', calldata: [] };
@@ -405,6 +405,21 @@ describe('one-off approvals', () => {
     expect(back.lastApproved).toBe(TX);
     expect(back.error).toBeNull();
     expect(w.tab.fragment).toBe('');
+  });
+
+  test('the wallet sends its language with every keychain request, and a session request may name its own', async () => {
+    const w = await connected({ lang: 'es-MX' });
+    expect(parseConnectRequest(new URL(w.tab.navigatedTo[0]!).hash, `${APP}/play`)!.lang).toBe('es-MX');
+    void w.wallet.approveInKeychain([approve]);
+    expect(parseExecuteRequest(new URL(w.tab.navigatedTo[1]!).hash, `${APP}/play`)!.lang).toBe('es-MX');
+    const own = world({ lang: 'es-MX', session: { ...sessionRequest(), lang: 'vi' } });
+    void new KamuiWallet(own.options).connect();
+    await Bun.sleep(0);
+    expect(parseConnectRequest(new URL(own.tab.navigatedTo[0]!).hash, `${APP}/play`)!.lang).toBe('vi');
+    const none = world();
+    void new KamuiWallet(none.options).connect();
+    await Bun.sleep(0);
+    expect(parseConnectRequest(new URL(none.tab.navigatedTo[0]!).hash, `${APP}/play`)!).not.toHaveProperty('lang');
   });
 
   test('with a sponsor, the keychain hands the transaction back and the wallet sends it', async () => {

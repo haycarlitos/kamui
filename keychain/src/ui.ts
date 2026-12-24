@@ -1,12 +1,15 @@
 // Small DOM helpers. Everything a site or a token supplies is written with textContent, never as HTML.
 import { statusLine, view } from './context';
 import { explain, short } from './explain';
+import { bdi, literal, ltr, setText, textNodes } from './bidi';
+import { t } from './i18n';
+import { OWNER_KINDS } from '../../sdk/src';
 
 export { short };
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', className = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
-  if (text) node.textContent = text;
+  if (text) setText(node, text);
   if (className) node.className = className;
   return node;
 }
@@ -17,7 +20,7 @@ export function show(...nodes: Node[]) {
   statusLine.textContent = '';
 }
 
-export const status = (text: string) => (statusLine.textContent = text);
+export const status = (text: string) => setText(statusLine, text);
 
 /** Where a transaction can be looked at, per network. Compared by value: a chain id may be padded. */
 const EXPLORERS: Record<string, string> = {
@@ -29,26 +32,29 @@ const EXPLORERS: Record<string, string> = {
 export function networkName(chainId: string): string {
   try {
     const value = BigInt(chainId);
-    if (value === BigInt('0x534e5f4d41494e')) return 'Starknet mainnet';
-    if (value === BigInt('0x534e5f5345504f4c4941')) return 'Starknet Sepolia (testnet)';
+    if (value === BigInt('0x534e5f4d41494e')) return t.networkMainnet;
+    if (value === BigInt('0x534e5f5345504f4c4941')) return t.networkSepolia;
   } catch { /* not a chain id */ }
-  return `Starknet (${chainId})`;
+  return t.networkOther(ltr(chainId));
 }
 
-/** The shortened transaction hash, linked to the network's explorer when there is one for it. */
+/**
+ * The shortened transaction hash, linked to the network's explorer when there is one for it. The
+ * hash keeps its left-to-right order inside a right-to-left sentence.
+ */
 export function transactionLink(chainId: string, hash: string): Node {
-  const text = `Transaction ${short(hash)}`;
   let explorer: string | undefined;
   try {
     explorer = EXPLORERS[BigInt(chainId).toString()];
   } catch { /* not a chain id: no link */ }
   if (!explorer) {
-    const node = code(hash);
-    node.textContent = text;
+    const node = el('span');
+    node.append(t.transactionWord, ' ', code(short(hash)));
     node.title = hash;
     return node;
   }
-  const link = el('a', text);
+  const link = el('a');
+  link.append(t.transactionWord, ' ', bdi(short(hash)));
   link.href = `${explorer}${hash}`;
   link.target = '_blank';
   link.rel = 'noreferrer';
@@ -72,9 +78,9 @@ export function guardLeaving(): () => void {
 /** The full value in a code element, with a button that copies it. For the account's address. */
 export function copyable(value: string): Node {
   const cell = el('span');
-  const copy = button('Copy', async (): Promise<false> => {
+  const copy = button(t.copy, async (): Promise<false> => {
     await navigator.clipboard.writeText(value);
-    status('Address copied.');
+    status(t.addressCopied);
     return false;
   });
   cell.append(code(value), ' ', copy);
@@ -119,7 +125,7 @@ export function errorNode(error: unknown): HTMLElement {
   if (explained.detail) box.append(el('p', explained.detail, 'note'));
   if (explained.raw && explained.raw !== explained.title) {
     const details = el('details');
-    details.append(el('summary', 'Details'), el('code', explained.raw));
+    details.append(el('summary', t.details), code(explained.raw));
     box.append(details);
   }
   return box;
@@ -186,12 +192,12 @@ export function ask(question: string, yes: string): Promise<boolean> {
   const asker = document.activeElement instanceof HTMLButtonElement && view.contains(document.activeElement) ? document.activeElement : null;
   const box = el('div', '', 'confirm');
   box.setAttribute('role', 'alertdialog');
-  box.setAttribute('aria-label', 'Confirm');
+  box.setAttribute('aria-label', t.confirm);
   const text = el('p', question);
   text.id = 'confirm-question';
   box.setAttribute('aria-describedby', text.id);
   const accept = el('button', yes, 'primary');
-  const cancel = el('button', 'Cancel');
+  const cancel = el('button', t.cancel);
   box.append(text, accept, cancel);
   if (asker) asker.after(box);
   else view.append(box);
@@ -222,7 +228,8 @@ export function table(headers: string[], rows: (string | Node)[][]): HTMLTableEl
     const tr = el('tr');
     for (const cell of row) {
       const td = el('td');
-      td.append(typeof cell === 'string' ? document.createTextNode(cell) : cell);
+      if (typeof cell === 'string') td.append(...textNodes(cell));
+      else td.append(cell);
       tr.append(td);
     }
     node.append(tr);
@@ -230,11 +237,37 @@ export function table(headers: string[], rows: (string | Node)[][]): HTMLTableEl
   return node;
 }
 
-export const code = (text: string) => el('code', text);
+/**
+ * A machine value (a felt, an address, a hash, a selector, calldata): monospace, and always left
+ * to right, isolated from the sentence around it (style.css gives code `unicode-bidi: isolate`).
+ */
+/** An element whose text is a value as a site or a chain wrote it, never a sentence: see `literal`. */
+export function raw<K extends keyof HTMLElementTagNameMap>(tag: K, text: string, className = ''): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  literal(node, text);
+  if (className) node.className = className;
+  return node;
+}
+
+export function code(text: string): HTMLElement {
+  const node = raw('code', text);
+  node.dir = 'ltr';
+  return node;
+}
 /** An address or key as the pages show it: short, with the full value as its title. */
 export function addressCode(felt: string): HTMLElement {
   const node = code(short(felt));
+  node.classList.add('short');
   node.title = felt;
   return node;
 }
 export const sameFelt = (a: string, b: string) => BigInt(a) === BigInt(b);
+
+/** A kind of owner as the pages name it: "device key", "passkey", "Starknet wallet", "Ethereum wallet". */
+export function ownerKindWords(kind: string): string {
+  if (sameFelt(kind, OWNER_KINDS.STARK)) return t.kindDeviceKey;
+  if (sameFelt(kind, OWNER_KINDS.WEBAUTHN_P256)) return t.kindPasskey;
+  if (sameFelt(kind, OWNER_KINDS.STARK_SNIP12)) return t.kindStarknetWallet;
+  if (sameFelt(kind, OWNER_KINDS.EIP191_SECP256K1)) return t.kindEthereumWallet;
+  return t.kindUnknown;
+}

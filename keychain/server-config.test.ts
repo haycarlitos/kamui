@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainLocales, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
 import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
@@ -366,4 +366,23 @@ test('chunked yields every byte once, in views of the given size, and closes on 
   expect(await read(chunked(new Uint8Array(10), 4))).toEqual([4, 4, 2]);
   expect(await read(chunked(new Uint8Array(8), 4))).toEqual([4, 4]);
   expect(await read(chunked(new Uint8Array(0), 4))).toEqual([]);
+});
+
+test('/config.json lists the reviewed languages, English first, and an unreviewed one only where the operator turned it on', async () => {
+  const { availableLocales, setLocale, currentLocale } = await import('./src/i18n');
+  const locales = keychainLocales(undefined);
+  expect(locales[0]).toBe('en');
+  expect(locales).toEqual(['en', 'es']);
+  expect(locales).toEqual(availableLocales());
+  expect(keychainLocales('')).toEqual(['en', 'es']);
+  // The Arabic table awaits its native review: served only with KAMUI_UNREVIEWED_LOCALES=ar.
+  expect(keychainLocales('ar')).toEqual(['en', 'es', 'ar']);
+  expect(keychainLocales(' ar, ')).toEqual(['en', 'es', 'ar']);
+  expect(() => keychainLocales('he')).toThrow(/KAMUI_UNREVIEWED_LOCALES names a language with no unreviewed table: he/);
+  expect(() => keychainLocales('es')).toThrow(/no unreviewed table: es/);
+  for (const locale of keychainLocales('ar')) {
+    setLocale(locale);
+    expect(currentLocale()).toBe(locale);
+  }
+  setLocale('en');
 });

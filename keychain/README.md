@@ -121,6 +121,77 @@ The same holds when the registry answers but refuses the record. A full registry
 | `/callback` | Where the issuer returns after a sign-in. |
 | `/` | Sign-in, with Google or Apple and optionally a recovery file. Then the account: device keys with removal, sessions with revocation, the recovery file, and "forget this device". |
 
+## Languages
+
+The keychain speaks English and Spanish, and has an Arabic table that awaits its native
+reviewer. Every sentence a page shows comes from a string table in [`src/i18n/`](src/i18n/):
+`en.ts`, `es.ts` and `ar.ts`, all typed by `strings.ts`, so a table with a missing key, an extra
+key or the wrong parameters does not compile. The Spanish was reviewed by a native speaker on the
+team and is served everywhere. The Arabic (Modern Standard Arabic) is the first right-to-left
+table: with it the page is `lang="ar"` and `dir="rtl"`, the layout mirrors, and addresses, hashes
+and origins stay left to right in their `<bdi dir="ltr">`. Until a native speaker has reviewed
+it, it is in `UNREVIEWED` in `src/i18n/index.ts` and served only where the operator sets
+`KAMUI_UNREVIEWED_LOCALES=ar` (comma separated for several; a name with no unreviewed table
+refuses to start): a review deployment, or the tests, which exercise it as the right-to-left
+case. The hosted keychains do not set it. The server writes the languages it serves on
+`<html data-locales>` and in `/config.json` (`locales`); the page chooses among those before
+it fetches anything. The code never writes a sentence inline; it reads `t`, the active table
+(`src/i18n/index.ts`).
+
+**How the language is chosen.** Before the first page is drawn (`src/context.ts`), the keychain
+takes the app's `lang` from the request (BCP 47, at most 35 characters, ignored when not well
+formed; see [the protocol](../docs/reference/protocol.md#connect)), but only when the browser's
+`navigator.languages` lists that language too, in any region; then the browser's languages in
+order. Each is matched by its exact tag, then by its base language (`es-MX` finds `es`); when
+none matches, English. The app's choice counts only among the languages the player reads, so a
+site cannot put the approval screen and its warnings in a language the player does not
+understand; it still lets a Spanish app win over a browser that lists English first and Spanish
+second. The account page, with no request, follows the browser. The request's language survives the trip to the issuer with the pending request. The
+page sets `<html lang>` to the table it uses and `<html dir>` to that table's direction (`rtl`
+for Arabic, Hebrew, Persian and Urdu), so the direction always agrees with the words: an Arabic
+browser gets the Arabic table right to left, and an app in Hebrew gets English left to right
+until there is a Hebrew table. There is no language switcher: the app or the browser decides.
+`/config.json` lists the available tables in `locales`.
+
+**Adding a language.** Copy `src/i18n/es.ts` to `src/i18n/<tag>.ts`, translate every value and
+keep every parameter, then add the table to `UNREVIEWED` in `src/i18n/index.ts`, and move it to
+`REVIEWED` once a native speaker has read it. That is all: the typecheck finds anything missing,
+`/config.json` lists it where it is served, and `i18n.test.ts` checks it like the others. Follow [the vocabulary](../skills/build-on-kamui/references/vocabulary.md): translate the
+idea, not the word, say what happened and then what to do, no exclamation marks, no blame, and
+no em dash or en dash. A function value takes already formatted values; a counted one
+(`(count: number, n: string)`) gets the count for agreement and `n`, its digits in the page's
+language (`ar.ts` picks Arabic's plural forms with `Intl.PluralRules`). For a right-to-left
+language, `directionFor` in `src/i18n/index.ts` must list its base tag.
+
+**Bidi rules for values.** A machine value (an address, a felt, a hash, an amount with its token,
+an origin, a chain id, calldata) is always drawn left to right and isolated from the sentence
+around it, so a right-to-left sentence never reorders its characters:
+
+- In an element, use `code()`, `addressCode()`, `copyable()` or `transactionLink()` from
+  `src/ui.ts`; a `code` element is `dir="ltr"` with `unicode-bidi: isolate`.
+- Inside a sentence, pass it through `ltr()` from `src/bidi.ts` before it goes into the table's
+  function, and a name a site or a wallet chose through `isolate()` (its own direction).
+  `el()`, `status()`, `table()` and `setText()` draw those marks as `<bdi>` elements; the marks
+  never reach the text a reader or a test sees, and a value loses any mark it carries before it
+  is wrapped, so a name a site chose cannot end its own isolation.
+- Numbers go through `formatNumber()` and token amounts through `formatAmount()` (`src/time.ts`),
+  which use the page's language for digits and separators and keep the SDK's rounding. Counts
+  and dates in Arabic use the digits `Intl` writes for the browser's Arabic (Chrome writes `ar`
+  with Western digits, some regional variants with Arabic-Indic ones); an amount keeps the SDK's
+  ASCII digits, so where the page's digits are not ASCII it keeps ASCII separators too rather
+  than mixing the two. Dates
+  use `Intl` with the page's language, in the browser's regional variant when it has one
+  (`es-MX` dates for a Mexican browser reading Spanish).
+- The stylesheet uses logical properties only (`padding-inline-start`, `inset-inline-start`,
+  `text-align: start`), so the layout mirrors with `dir="rtl"`. Fonts fall back to Noto Sans
+  (Arabic, Hebrew, Thai) and the system font after the theme's, and lines are tall enough for
+  Vietnamese stacked diacritics.
+
+Two kinds of English stay in the code on purpose: the protocol reasons a site receives (`denied by
+the user`, `refused by the keychain: ...`), which apps switch on, and a few English messages that
+`src/explain.ts` matches as codes (the prover's `Browser proving ...` errors), which it turns into
+a sentence from the table.
+
 ## Theme
 
 How the keychain looks is a theme folder: `theme/tokens.css` (custom properties, the only thing

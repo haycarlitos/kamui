@@ -5,6 +5,9 @@ import { loadPresetRegistry, type PresetRegistry } from '../../sdk/src';
 import type { ClassUpgrade } from '@kamui/shared/class-registry';
 import type { ProverName } from '../server-config';
 import { explain } from './explain';
+import { applyLocale, availableLocales, t } from './i18n';
+import { requestedLanguage } from './request';
+import { textNodes } from './bidi';
 
 type Config = {
   /** SN_SEPOLIA or SN_MAIN, as the server was configured. */
@@ -27,10 +30,21 @@ type Config = {
   legacyClasses?: { classHash: string; jwkRegistry: string; proverExecutor: string }[];
   /** The tokens "Move to your new account" moves. Absent in an older server's answer: STRK alone. */
   sweepTokens?: string[];
+  /** The languages the page has a string table for (src/i18n). Absent in an older server's answer. */
+  locales?: string[];
   /** The account upgrades offered on this network. Absent in an older server's answer: none. */
   upgrades?: readonly ClassUpgrade[];
   /** The reviewed session presets, by file name, as the server read them. Checked below. */
   presets?: Record<string, unknown> };
+
+// The language, before anything is drawn: the app's, then the browser's, among the tables this
+// server serves, which it writes on <html data-locales> (i18n/index.ts; server.ts).
+applyLocale(
+  requestedLanguage(),
+  navigator.languages ?? [],
+  document.documentElement.dataset.locales?.split(' ').filter(Boolean) ?? availableLocales(),
+);
+for (const span of document.querySelectorAll('footer.on-starknet span')) span.textContent = t.footerOnStarknet;
 
 export const view = document.getElementById('view')!;
 export const statusLine = document.getElementById('status')!;
@@ -52,7 +66,7 @@ async function loadConfig(): Promise<Config> {
   const explained = explain(failure);
   const text = (tag: string, content: string, className = '') => {
     const node = document.createElement(tag);
-    node.textContent = content;
+    node.append(...textNodes(content));
     if (className) node.className = className;
     return node;
   };
@@ -61,21 +75,22 @@ async function loadConfig(): Promise<Config> {
   box.append(text('p', explained.title));
   if (explained.raw && explained.raw !== explained.title) {
     const details = text('details', '');
-    details.append(text('summary', 'Details'), text('code', explained.raw));
+    const raw = text('code', explained.raw);
+    raw.dir = 'ltr';
+    details.append(text('summary', t.details), raw);
     box.append(details);
   }
-  const reload = text('button', 'Reload', 'primary') as HTMLButtonElement;
+  const reload = text('button', t.reload, 'primary') as HTMLButtonElement;
   reload.onclick = () => location.reload();
-  view.replaceChildren(text('h2', 'Something went wrong'), box, reload);
+  view.replaceChildren(text('h2', t.somethingWentWrong), box, reload);
   throw failure;
 }
 export const config = await loadConfig();
 
 /** The sign-in services this site offers, for sentences that name them: "Google", "Google or Apple", "Google, Apple or Discord". */
 export const signInServices = () => {
-  const names = ['Google', ...(config.appleClientId ? ['Apple'] : []), ...(config.discordClientId ? ['Discord'] : [])];
-  const last = names.pop()!;
-  return names.length ? `${names.join(', ')} or ${last}` : last;
+  if (config.appleClientId) return config.discordClientId ? t.googleAppleOrDiscord : t.googleOrApple;
+  return config.discordClientId ? t.googleOrDiscord : 'Google';
 };
 /**
  * The reviewed presets (presets/README.md). A registry that fails the SDK's rules is treated as

@@ -8,6 +8,7 @@ import { config, provider } from './context';
 import { mayHaveBeenSent } from './explain';
 import type { Signing } from './owner';
 import { guardLeaving, status } from './ui';
+import { t } from './i18n';
 import { type AccountRecord, queueSession, readSubmission, submissionKeys, writeSubmission } from './vault';
 
 const WINDOW_SECONDS = 600;
@@ -62,8 +63,7 @@ function submissionKey(record: AccountRecord, request: RequestIdentity): string 
 
 async function acceptedBlock() {
   const block = await provider.getBlockWithTxHashes('latest');
-  if (!('block_hash' in block) || !block.block_hash)
-    throw new Error('Cannot check the earlier approval at an accepted block. Try again.');
+  if (!('block_hash' in block) || !block.block_hash) throw new Error(t.earlierUncheckable);
   return block;
 }
 
@@ -125,7 +125,7 @@ async function update(key: string, nonce: string, apply: (submission: Submission
   while (true) {
     const current = await readSubmission<ApprovalRecord>(key);
     if (!current || !isSubmission(current.value) || current.value.nonce !== nonce)
-      throw new Error('This approval changed in another window. Try again.');
+      throw new Error(t.approvalChangedTryAgain);
     const next = apply(current.value);
     if (next === current.value || (await writeSubmission(key, current.revision, next))) return next;
   }
@@ -148,12 +148,9 @@ async function resume(
   intent: string,
   reader: KamuiReader,
 ): Promise<Submission | number> {
-  if (attempt.intent !== intent)
-    throw new Error(
-      'This request matches an earlier approval ID but asks for different actions. Return to the site for a new request.',
-    );
+  if (attempt.intent !== intent) throw new Error(t.requestIntentMismatch);
   if (attempt.settlement) return settledAttempt(key, attempt);
-  status('Checking whether the earlier attempt went through…');
+  status(t.checkingEarlierAttempt);
   const block = await acceptedBlock();
   if (!(await reader.isOutsideNonceAvailable(attempt.nonce, block.block_hash))) {
     const transaction = await verifiedHash(attempt.hashes);
@@ -172,12 +169,9 @@ async function signingTime(
   if (!previous) return now;
   const value = previous.value;
   if (!isSubmission(value)) {
-    if (value.phase === 'denied')
-      throw new Error('This request was already denied. Return to the site for a new request.');
-    if (value.intent !== intent)
-      throw new Error('This request changed in another window. Return to the site for a new request.');
-    if (value.until > now)
-      throw new Error('This approval is being signed in another window. Try again after it finishes.');
+    if (value.phase === 'denied') throw new Error(t.requestAlreadyDenied);
+    if (value.intent !== intent) throw new Error(t.requestChangedElsewhere);
+    if (value.until > now) throw new Error(t.approvalBeingSigned);
     return now;
   }
   const resumed = await resume(key, value, intent, reader);
@@ -224,9 +218,9 @@ async function signAndStore(
     current.value.phase !== 'signing' ||
     current.value.token !== marker.token
   )
-    throw new Error('This approval changed in another window. Return to the site for a new request.');
+    throw new Error(t.approvalChangedReturn);
   if (await writeSubmission(key, current.revision, next)) return next;
-  throw new Error('This approval changed in another window. Return to the site for a new request.');
+  throw new Error(t.approvalChangedReturn);
 }
 
 async function prepare(
@@ -266,7 +260,7 @@ export async function sendOnce(
   calls: Call[],
   url: string,
   saying: string,
-  what: string,
+  what: 'session' | 'transaction',
   session?: RegistrySession,
 ): Promise<{ transaction: string | null; markAnswered: () => Promise<void> }> {
   const key = submissionKey(record, request);
@@ -281,12 +275,11 @@ export async function sendOnce(
   if (attempt.settlement) return { transaction: attempt.settlement.transaction, markAnswered };
 
   status(saying);
-  const again =
-    'When you are ready, press Approve again: Kamui first checks whether it went through, and never sends it twice.';
+  const again = t.approveAgain;
   const unguard = guardLeaving();
   try {
     const call = attempt.call;
-    if (!call) throw new Error('The saved approval is missing its signed transaction.');
+    if (!call) throw new Error(t.savedApprovalMissing);
     // Keep each sender separate. One tab's definite refusal cannot erase another tab's
     // in-flight send or an earlier uncertain outcome.
     const sender = crypto.randomUUID();
@@ -312,7 +305,7 @@ export async function sendOnce(
     } catch (error) {
       if (await finishSend(mayHaveBeenSent(error)))
         throw new Error(
-          `Kamui's service did not confirm that ${what} was sent, so it may or may not have gone through. ${again}`,
+          `${what === 'session' ? t.serviceDidNotConfirmSession : t.serviceDidNotConfirmTransaction} ${again}`,
           { cause: error },
         );
       throw error;
@@ -322,15 +315,17 @@ export async function sendOnce(
         ? current
         : { ...current, hashes: [...current.hashes, transaction] },
     );
-    status('Waiting for the network…');
+    status(t.waitingForNetwork);
     try {
-      if (!succeeded(await acceptedReceipt(transaction)))
-        throw new Error('The receipt does not yet show a successful accepted transaction.');
+      if (!succeeded(await acceptedReceipt(transaction))) throw new Error(t.receiptNotYet);
     } catch (error) {
       if (await finishSend(mayHaveBeenSent(error)))
-        throw new Error(`Starknet has not confirmed ${what} yet, so it may or may not have gone through. ${again}`, {
-          cause: error,
-        });
+        throw new Error(
+          `${what === 'session' ? t.starknetNotConfirmedSession : t.starknetNotConfirmedTransaction} ${again}`,
+          {
+            cause: error,
+          },
+        );
       throw error;
     }
     await update(key, attempt.nonce, (current) => settled(current, transaction));
@@ -369,7 +364,7 @@ export async function signForSite(
   };
   if (attempt.settlement) return { transaction: attempt.settlement.transaction, markAnswered };
   const call = attempt.call;
-  if (!call) throw new Error('The saved approval is missing its signed transaction.');
+  if (!call) throw new Error(t.savedApprovalMissing);
   const current = await update(key, attempt.nonce, (value) =>
     value.settlement || value.handedOver ? value : { ...value, handedOver: true },
   );
