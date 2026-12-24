@@ -3,11 +3,12 @@
 // POST /deploy/authenticated {jobId, jwt, account, newPubkey, blinding, pepper, signature, keyProof?}
 //   Authenticates/pepper-confirms a first deployment. No execution or proving here.
 // POST /relay {jobId, account, newPubkey, signature, proof, proofFacts, override?}
-//   Accepts a browser-generated pinned V2 proof. Both routes return 202 {jobId}.
+//   Accepts a browser-generated pinned V2 proof; `override: true` is refused for now. Both routes return 202 {jobId}.
 // POST /recover/status {jobId} => running | succeeded (result) | failed (code, httpStatus).
 //   Capability-protected durable status and receipt reconciliation, never re-proving.
 // POST /recover and legacy /deploy are disabled in this process (410).
 // POST /wallet/sponsor {account, calldata}: owner-authorized, self-management calls only.
+// POST /wallet/upgrade/execute {account, opId, newClass, data?}: a ready account upgrade, to a class in KAMUI_UPGRADE_CLASS_HASHES.
 // Kamui: POST /sponsor {account, calldata}, optional x-kamui-app-key header => { transaction_hash }. See recovery/sponsor.ts.
 // Kamui: POST /registry/sessions, /registry/sessions/list, /registry/sessions/remove. See registry/registry.ts.
 // GET /health/api => { ok: true, chain, deploys, pepper_service, sponsor, proving: "browser" }
@@ -21,19 +22,21 @@ import { Account } from 'starknet';
 import { env, exitOnWrongChain, makeProvider, resolveChain, servedAccountClasses } from '../../env';
 import { JwksCache } from '../../jwk/verification';
 import { MemoryLimiter } from '../../limiter';
-import { log } from '../../log';
+import { errorCode, log } from '../../log';
 import { fetchWithTimeout } from '../../net';
 import { loadRuntimeSecretFiles, secretSource } from '../../secrets';
 import { pepperSettings } from '../recovery/pepper';
 import { openBackendStorage, recoveryBinding } from '../../storage/backend-storage';
 import { assertRestoreReady } from '../../storage/restore-fence';
 import { assertRegistryAdminOffHost, governanceRefusalCode } from '../registry/governance';
-import { sameClass, sweepTokens, type AccountClasses } from '@kamui/shared/account-classes';
+import { DISCORD_ISS } from '@kamui/shared/discord';
+import { sweepTokens, upgradeTargets, type AccountClasses } from '@kamui/shared/account-classes';
 import { mainnetClassRegistry, mainnetIssuerRefusal, mainnetLegacyClassRefusal, mainnetStartupRefusal } from '@kamui/shared/class-registry';
 import { assertNoLegacySponsorBudgetsEnv, defaultDevFundingPolicy, loadFundingPolicy, MemoryFunding, type FundingPolicy } from '../sponsor/funding';
 import { type RecoverContext } from '../recovery/recover';
 import { paymasterFromEnvironment } from '../sponsor/paymaster';
 import { loadSponsoredPresets, type SponsoredPresets } from '../sponsor/presets';
+import { nonceFillerFrom } from '../recovery/nonce-filler';
 import { walletFeeMargins } from '../recovery/fees';
 import { sessionCeilings } from '../recovery/management/sessions';
 import { buildApp, metricsResponse, parseLimits } from './app';
@@ -94,7 +97,10 @@ function exitOnMainnetClassRefusal(chain: string, classes: AccountClasses) {
   }
   // An issuer whose keys the current class's registry does not hold (class-registry.ts
   // `issuers`) would accept sign-ins that fail to prove, possibly after a paid deploy.
-  const issuerSetting = mainnetIssuerRefusal(classes.current, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID });
+  const issuerSetting = mainnetIssuerRefusal(classes.current, {
+    AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID,
+    AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: process.env.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID,
+  });
   if (issuerSetting) { log('error', 'class_issuer_unavailable', { setting: issuerSetting, chain }); process.exit(1); }
 }
 
@@ -108,6 +114,31 @@ function servedClassesOrExit(chain: string): AccountClasses {
   }
 }
 
+/** The classes the relayer pays to upgrade to, or exit: a malformed list, or a class this API does not serve. */
+function upgradeTargetsOrExit(chain: string, classes: AccountClasses): string[] {
+  try { return upgradeTargets(chain, process.env, classes); }
+  catch (error) { log('error', 'upgrade_classes_invalid', { chain, code: errorCode(error) }); process.exit(1); }
+}
+
+/** The client id a login token must be for, by issuer. Google's is required. */
+function audiences(discordClient: string | undefined): Record<string, string> {
+  const appleClient = process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID;
+  return {
+    'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
+    ...(appleClient ? { 'https://appleid.apple.com': appleClient } : {}),
+    ...(discordClient ? { [DISCORD_ISS]: discordClient } : {}),
+  };
+}
+
+/**
+ * The registry asked before an account is deployed. With Discord on it is always asked: one without
+ * a store for its keys refuses the read, so no account is deployed that could never sign in.
+ */
+function registryToAsk(chain: string, classes: AccountClasses, discordClient: string | undefined): string | undefined {
+  if (chain === 'SN_MAIN') return mainnetClassRegistry(classes.current)?.registry;
+  return discordClient ? env(`${chain}_REGISTRY_ADDRESS`) : undefined;
+}
+
 async function main(): Promise<void> {
   try { assertNoLegacySponsorBudgetsEnv(process.env); } catch { log('error', 'sponsor_budgets_file_removed', { replacement: 'FUNDING_POLICY_FILE' }); process.exit(1); }
   try { await assertRestoreReady(process.env); } catch { log('error', 'restore_reconciliation_required'); process.exit(1); }
@@ -119,6 +150,7 @@ async function main(): Promise<void> {
   exitOnWrongChain(confirmed);
   const classes = servedClassesOrExit(chain);
   if (chain === 'SN_MAIN') exitOnMainnetClassRefusal(chain, classes);
+  const upgradeClasses = upgradeTargetsOrExit(chain, classes);
   const governanceFlag = process.env.REQUIRE_OFFLINE_REGISTRY_ADMIN;
   if (governanceFlag && !['true', 'false'].includes(governanceFlag)) throw new Error('REGISTRY_GOVERNANCE_CONFIG_INVALID');
   if (governanceFlag === 'true') {
@@ -145,6 +177,7 @@ async function main(): Promise<void> {
   // Kamui: in process. Replace with a shared implementation when the api is replicated.
   const limiter = new MemoryLimiter();
 
+  const discordClient = process.env.AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID;
   const ctx: RecoverContext = {
     provider,
     // A definitive proof rejection only settles the intent when no other endpoint got the send.
@@ -154,11 +187,8 @@ async function main(): Promise<void> {
     relayer: new Account({ provider, address: env('RELAYER_ADDRESS'), signer: relayerSigner, ...(relayerMode === 'gcp-kms' ? { cairoVersion: '1' as const } : {}) }),
     classHash: classes.current,
     knownClassHashes: classes.known,
-    audiences: {
-      'https://accounts.google.com': env('AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID'),
-      ...(process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ? { 'https://appleid.apple.com': process.env.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID } : {}),
-    },
-    registryAddress: chain === 'SN_MAIN' ? mainnetClassRegistry(classes.current)?.registry : undefined,
+    audiences: audiences(discordClient),
+    registryAddress: registryToAsk(chain, classes, discordClient),
     deploysPerHour: number('DEPLOYS_PER_HOUR', 30),
     pepper: pepperSettings(chain, process.env.PEPPER_SERVICE_URL),
     jwks: new JwksCache(),
@@ -193,8 +223,10 @@ async function main(): Promise<void> {
   // Deciding that a journaled transaction was dropped reads the nonce and the receipt from one
   // endpoint: the fallback provider could answer them from nodes at different heights.
   const dropCheck = makeProvider({ singleAttempt: true });
-  void recoveryJobs.reconcile(provider, undefined, dropCheck).catch(() => log('error', 'recovery_reconciliation_failed'));
-  setInterval(() => { void recoveryJobs.reconcile(provider, undefined, dropCheck).catch(() => log('error', 'recovery_reconciliation_failed')); }, 15_000).unref();
+  // RELAYER_NONCE_FILLER=true: one do-nothing transaction may use the nonce of a dropped one. Off by default.
+  const fillNonce = nonceFillerFrom(process.env, () => ({ relayer: ctx.relayer, provider, check: dropCheck, chainId, funding: storage.funding, assertPaidAvailable: ctx.assertPaidAvailable }));
+  void recoveryJobs.reconcile(provider, undefined, dropCheck, fillNonce).catch(() => log('error', 'recovery_reconciliation_failed'));
+  setInterval(() => { void recoveryJobs.reconcile(provider, undefined, dropCheck, fillNonce).catch(() => log('error', 'recovery_reconciliation_failed')); }, 15_000).unref();
 
   const fundingPolicy = storage.fundingPolicy
     ?? (process.env.FUNDING_POLICY_FILE ? loadFundingPolicy(process.env.FUNDING_POLICY_FILE) : defaultDevFundingPolicy(chain, process.env.SPONSORED_PER_HOUR));
@@ -208,7 +240,7 @@ async function main(): Promise<void> {
     chain,
     ctx,
     // /wallet/sponsor: the session grant ceilings and fee margins (WALLET_SESSION_*, WALLET_FEE_MARGIN_*) are read once here; a bad value stops startup.
-    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId, sessionCeilings: sessionCeilings(process.env), feeMargins: walletFeeMargins(process.env), sweepTokens: sweepTokens(chain, process.env) },
+    sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId, sessionCeilings: sessionCeilings(process.env), feeMargins: walletFeeMargins(process.env), sweepTokens: sweepTokens(chain, process.env), upgradeTargets: upgradeClasses },
     registry: { provider, classHash: ctx.classHash, knownClassHashes: ctx.knownClassHashes, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),

@@ -142,6 +142,16 @@ test.describe('signing in', () => {
     expect(page.url()).toBe(`${KEYCHAIN}/`);
   });
 
+  test('sign-in waits for a node that does not have the newest block yet', async ({ page, context }) => {
+    const world = await setup(context);
+    world.laggingBlocks = { nonce: 2, key: 1 };
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    expect(world.laggingBlocks).toEqual({ nonce: 0, key: 0 });
+    expect(world.recoverRequests).toHaveLength(1);
+  });
+
   test('sign-in polls a slow recovery and survives a dropped status connection', async ({ page, context }) => {
     const world = await setup(context);
     const polls: { jobId: string }[] = [];
@@ -2446,7 +2456,7 @@ test.describe('message requests', () => {
 
 test.describe('page security', () => {
   test('pages are served with a strict content security policy and cannot be framed', async ({ request }) => {
-    for (const path of ['/', '/connect', '/execute', '/sign', '/callback', '/main.js']) {
+    for (const path of ['/', '/connect', '/execute', '/sign', '/callback', '/main.js', '/execution-worker.js']) {
       const response = await request.get(path);
       const policy = response.headers()['content-security-policy']!;
       expect(policy).toContain("default-src 'none'");

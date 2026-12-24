@@ -37,6 +37,7 @@ const SIGNATURE_REFUSED = () => t.signatureRefused;
 const ALREADY_SENT = () => t.alreadySent;
 const CANNOT_READ = () => t.cannotRead;
 const OUT_OF_DATE = () => t.outOfDate;
+const UPGRADE_REFUSED = () => t.upgradeRefused;
 
 /** The backend's codes, whichever route answered them, each with its sentence from the table. */
 const CODES: Record<string, () => string> = {
@@ -95,12 +96,20 @@ const CODES: Record<string, () => string> = {
   SWEEP_RECIPIENT: () => t.sweepRecipient,
   SWEEP_RECIPIENT_NOT_DEPLOYED: () => t.sweepRecipientNotDeployed,
   LEGACY_CLASS_NOT_DEPLOYABLE: () => t.legacyClassNotDeployable,
+  // Upgrading the account, paid by Kamui.
+  UPGRADES_DISABLED: () => t.upgradesDisabled,
+  UPGRADE_CLASS_NOT_ALLOWED: UPGRADE_REFUSED,
+  UPGRADE_NOT_LISTED: UPGRADE_REFUSED,
+  UPGRADE_BAD_REQUEST: CANNOT_READ,
+  UPGRADE_NOT_PENDING: () => t.upgradeNotPending,
+  UPGRADE_NOT_READY: () => t.revertNotReady,
+  UPGRADE_STATE_UNREADABLE: () => `${t.guardianStateUnreadable} ${TRY_LATER()}`,
   // Sign-in and adding a device.
   TOKEN_EXPIRED: () => t.tokenExpired,
   TOKEN_TOO_OLD: () => t.tokenTooOld,
   TOKEN_NOT_YET_VALID: () => t.tokenNotYetValid,
-  IN_PROGRESS: () => t.alreadyBeingSetUp,
-  JOB_CONFLICT: () => t.alreadyBeingSetUp,
+  IN_PROGRESS: () => t.earlierSignInProcessing,
+  JOB_CONFLICT: () => t.jobConflict,
   RECOVERY_INTERRUPTED: () => t.recoveryInterrupted,
   RECOVERY_SUPERSEDED: () => t.recoverySuperseded,
   RECOVERY_REVERTED: () => t.recoveryReverted,
@@ -145,6 +154,8 @@ const REVERTS: [RegExp, () => string][] = [
   [/Guardians: full/, () => t.revertGuardiansFull],
   [/Owners: not an owner/, () => t.revertNotOwner],
   [/Guardians: too soon/, () => t.revertTooSoon],
+  [/Guardians: last one waits 48h/, () => t.revertLastGuardian],
+  [/Guardians: older than a change/, () => t.revertGuardiansChanged],
   [/Guardians: not ready|Ops: timelock not met/, () => t.revertNotReady],
   [/Guardians: state changed|Ops: owners changed/, () => t.revertStateChanged],
   [/Guardians: recovery pending/, () => t.revertRecoveryPending],
@@ -156,6 +167,8 @@ const REVERTS: [RegExp, () => string][] = [
   [/Ops: expired/, () => t.revertProposalExpired],
   [/Ops: (already executed|cancelled|unknown op|wrong kind|payload mismatch)/, () => t.revertProposalClosed],
   [/Ops: already pending/, () => t.revertAlreadyProposed],
+  [/Upgrade: list delay not met/, () => t.revertNotReady],
+  [/Upgrade: /, UPGRADE_REFUSED],
   [/Spending: /, () => t.revertSpendingLimit],
   [/Session: /, () => t.revertSession],
 ];
@@ -247,7 +260,7 @@ function proverSentence(text: string): Explained {
   if (/owners changed/.test(text)) return sentence(t.proverOwnersChanged, raw);
   if (/account mismatch|another network/.test(text)) return sentence(t.proverMismatch, raw);
   if (/no proving profile|no pinned profile|incompatible proof profile/.test(text)) return sentence(`${t.proverNoProfile} ${OUT_OF_DATE()}`, raw);
-  if (/unsupported login token|invalid registered RSA key/.test(text)) return sentence(t.proverProvider, raw);
+  if (/unsupported login token|invalid registered RSA key|signing key could not be read/.test(text)) return sentence(t.proverProvider, raw);
   return sentence(t.proverFailed, raw);
 }
 

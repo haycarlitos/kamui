@@ -58,6 +58,27 @@ export const count = (n: number, words: (count: number, digits: string) => strin
 /** Whether a moment has been reached. */
 export const reached = (seconds: number) => seconds - Math.floor(Date.now() / 1000) <= 0;
 
+/** A day in the user's local time: "22 Dec" (with the year when it is not this one). */
+export function localDay(seconds: number): string {
+  const { day, month, year } = absoluteFormat(seconds);
+  return new Date(seconds * 1000).toLocaleDateString(formattingLocale(), { day, month, year });
+}
+
+/** A past moment inside a sentence: "22 Dec at 20:24". */
+export const localDayAndTime = (seconds: number) =>
+  t.dayAtTime(localDay(seconds), new Date(seconds * 1000).toLocaleTimeString(formattingLocale(), { hour: '2-digit', minute: '2-digit' }));
+
+/**
+ * The time left until a deadline, rounded down so it never says more than there is: "6 days",
+ * "71 hours", "5 minutes". `now` is the chain's clock, not this computer's.
+ */
+export function timeLeft(seconds: number, now: number): string {
+  const left = Math.max(0, seconds - now);
+  if (left >= 72 * 3600) return count(Math.floor(left / 86_400), t.days);
+  if (left >= 3600) return count(Math.floor(left / 3600), t.hours);
+  return count(Math.max(1, Math.floor(left / 60)), t.minutes);
+}
+
 /** How far off a moment is: "in 3 minutes", "in 48 hours", "in 7 days", or "now" once reached. */
 export function relative(seconds: number): string {
   const left = seconds - Math.floor(Date.now() / 1000);

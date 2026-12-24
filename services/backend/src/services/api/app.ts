@@ -21,7 +21,8 @@ import { type RecoveryJobsService, RecoveryJobs } from '../recovery/jobs';
 import { prepareDeployment } from '../recovery/authenticated-deploy';
 import { APP_KEY_HEADER } from '../sponsor/funding';
 import { sponsorGuardianRecovery, type GuardianRecoveryRequest } from '../recovery/guardian-recovery';
-import { sponsorWalletManagement } from '../recovery/wallet-sponsor';
+import type { UpgradeRequest } from '../recovery/upgrade';
+import { sponsorUpgradeExecution, sponsorWalletManagement } from '../recovery/wallet-sponsor';
 
 /** Attempts per minute: one client, and everyone together. */
 export type RouteLimit = { perClient: number; global: number };
@@ -124,17 +125,18 @@ export function buildApp(deps: AppDeps) {
       }
       return { jobId: b.jobId };
     } },
-    '/relay': { limit: 'relay', fields: ['jobId', 'account', 'newPubkey', 'proof'], status: 202, handler: async (b: RelayRequest & { jobId: string }, client) => {
+    '/relay': { limit: 'relay', fields: ['jobId', 'account', 'newPubkey', 'proof'], status: 202, handler: async (b: RelayRequest & { jobId: string }) => {
       // The account's own class is checked in relayProof once it is read.
       assertAnyProofProfileAvailable(deps.chain, knownClasses(ctx));
       parseRelayRequest(b, deps.chain);
       const request = { account: b.account, operation: 'relay' as const, payload: [b.newPubkey, b.signature, b.proof, b.proofFacts, b.override ?? false] };
       if (!await jobs.hasSubmission(b.jobId, request)) await jobs.assertAccountAvailable(b.account);
       if (!jobs.durable) throw new HttpError(503, 'DURABLE_JOURNAL_REQUIRED');
-      await jobs.submit(b.jobId, request, (journal) => relayProof(b, client, ctx, journal), describeJobError);
+      await jobs.submit(b.jobId, request, (journal) => relayProof(b, ctx, journal), describeJobError);
       return { jobId: b.jobId };
     } },
     '/wallet/sponsor': { limit: 'sponsor', fields: ['account'], handler: (b: SponsorRequest) => sponsorWalletManagement(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
+    '/wallet/upgrade/execute': { limit: 'sponsor', fields: ['account', 'opId', 'newClass'], handler: (b: UpgradeRequest) => sponsorUpgradeExecution(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
     '/recovery/guardian': { limit: 'sponsor', fields: ['account', 'action'], handler: (b: GuardianRecoveryRequest) => sponsorGuardianRecovery(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
     '/sponsor': { limit: 'sponsor', fields: ['account'], handler: (b: SponsorRequest, _client, req) => sponsorOutsideExecution(b, req.headers.get(APP_KEY_HEADER), deps.sponsor, req.headers.get('x-kamui-sponsor-token')) },
     '/registry/sessions': { limit: 'registry', fields: ['account'], handler: (b) => putSession(b, deps.registry) },

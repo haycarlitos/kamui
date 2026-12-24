@@ -3,7 +3,17 @@
 // left to right inside a right-to-left page.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, beginExecute, finishExecute, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
-import { ACCOUNT, KEYCHAIN, installApp, installFakes, newWorld, signingIn } from './fakes';
+import {
+  ACCOUNT,
+  KEYCHAIN,
+  LEGACY_CLASS_HASH,
+  installApp,
+  installFakes,
+  newWorld,
+  proposeUpgrade,
+  signingIn,
+  type World,
+} from './fakes';
 
 const APP = 'http://localhost:5199';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
@@ -21,6 +31,29 @@ async function setup(context: BrowserContext) {
   const world = newWorld();
   await installFakes(context, world);
   await installApp(context, APP);
+  return world;
+}
+
+/** A recovery by a sign-in in another app, with six days and some hours left. */
+const sixDaysLeft = (world: World) => ({
+  readyAt: Math.floor(Date.now() / 1000) + 6 * 86_400 + 3600,
+  newKey: '0x777',
+  count: world.revocationCount,
+});
+
+/** An account of a class that can be upgraded, as tests/upgrade.spec.ts has it. */
+async function upgradeableSetup(context: BrowserContext) {
+  const world = newWorld();
+  world.legacyDeployed = true;
+  world.classVersion = 1;
+  world.upgradeListedAt = Math.floor(Date.now() / 1000) - 60;
+  await installFakes(context, world);
+  await context.route(`${KEYCHAIN}/config.json`, async (route) => {
+    const response = await route.fetch();
+    const config = await response.json();
+    const upgrades = [{ from: LEGACY_CLASS_HASH, to: config.classHash, changes: 'What is new, in English.' }];
+    await route.fulfill({ response, json: { ...config, upgrades } });
+  });
   return world;
 }
 
@@ -178,6 +211,50 @@ test.describe('a browser in Mexican Spanish', () => {
     // Dates are Mexican Spanish ("dom 21 dic, 14:05"), counted words agree ("en 60 minutos").
     await expect(page.getByText(/\(en (\d+ minutos|1 hora)\)/)).toBeVisible();
   });
+
+  test('a pending recovery is explained and cancelled in Spanish', async ({ page, context }) => {
+    const world = await setup(context);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continuar con Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Tu cuenta' })).toBeVisible(signingIn);
+    world.pendingOverride = sixDaysLeft(world);
+
+    const box = page.getByRole('alert').filter({ hasText: 'Alguien está intentando recuperar esta cuenta' });
+    await page.goto('/');
+    await expect(box).toContainText(
+      /El \d+ .+ a las? \d.+ se usó un inicio de sesión con tu cuenta de Google en otra aplicación para agregar un dispositivo nuevo a esta cuenta\. Obtiene el control en 6 días \(.+\), a menos que canceles\./,
+    );
+    await box.getByText('Detalles').click();
+    await expect(box.getByRole('row').first()).toHaveText('Clave nueva0x777');
+
+    // Above a site's request, in short.
+    await connectFrom(page);
+    await expect(box).toContainText('Tiempo que falta para que obtenga el control: 6 días.');
+    await expect(box.getByRole('link', { name: 'Ver detalles' })).toBeVisible();
+
+    await box.getByRole('button', { name: 'Cancelar esta recuperación' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Recuperación cancelada.' })).toContainText(
+      'El dispositivo nuevo no se agregó. Tus aplicaciones siguen conectadas.',
+    );
+  });
+
+  test('an upgrade is offered, started and finished in Spanish', async ({ page, context }) => {
+    const world = await upgradeableSetup(context);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continuar con Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Hay una versión nueva de Kamui' })).toBeVisible(signingIn);
+    // The class table's own sentence is English, and says so to a screen reader.
+    await expect(page.getByText('What is new, in English.')).toHaveAttribute('lang', 'en');
+    await page.getByRole('button', { name: 'Iniciar la actualización' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Sí, iniciarla' }).click();
+    await expect(page.getByRole('heading', { name: 'Tu actualización está en espera' })).toBeVisible();
+    await expect(page.getByText(/Se puede terminar en 48 horas \(/)).toBeVisible();
+
+    [...world.pendingOps.values()].at(-1)!.validAfter = Math.floor(Date.now() / 1000) - 60;
+    await page.reload();
+    await page.getByRole('button', { name: 'Terminar la actualización' }).click();
+    await expect(page.getByText('Actualización terminada. Tu cuenta usa la versión nueva de Kamui.')).toBeVisible();
+  });
 });
 
 test.describe('a browser in Arabic', () => {
@@ -234,5 +311,27 @@ test.describe('a browser in Arabic', () => {
         nodes.filter((node) => node.scrollHeight > node.clientHeight + 1).map((node) => node.textContent),
       );
     expect(clipped).toEqual([]);
+  });
+
+  test('the recovery and upgrade warnings are in Arabic, values left to right', async ({ page, context }) => {
+    const world = await upgradeableSetup(context);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'المتابعة عبر Google' }).click();
+    await expect(page.getByRole('heading', { name: 'حسابك' })).toBeVisible(signingIn);
+    world.legacyPendingOverride = sixDaysLeft(world);
+    proposeUpgrade(world);
+    await page.reload();
+
+    const recovery = page.getByRole('alert').filter({ hasText: 'هناك من يحاول استعادة هذا الحساب' });
+    await expect(recovery).toContainText('الوقت المتبقي: 6 أيام (');
+    await recovery.getByText('التفاصيل').click();
+    const key = recovery.locator('code').first();
+    await expect(key).toHaveText('0x777');
+    expect(await key.evaluate((node) => getComputedStyle(node).direction)).toBe('ltr');
+    await expect(recovery.getByRole('button', { name: 'إلغاء هذه الاستعادة' })).toBeVisible();
+
+    const upgrade = page.getByRole('alert').filter({ hasText: 'هناك ترقية لحسابك قيد الانتظار' });
+    await expect(upgrade).toContainText('يمكن إكمالها بعد 48 ساعة (');
+    await expect(upgrade.getByRole('button', { name: 'إلغاء الترقية' })).toBeVisible();
   });
 });

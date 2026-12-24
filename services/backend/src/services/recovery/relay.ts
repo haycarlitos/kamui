@@ -1,15 +1,14 @@
 // POST /relay: submits `recover` with a proof the browser generated. The JWT is not sent to this route. Everything below runs before the relayer pays: shape, markers, a base block old enough to have a stored hash, one relay
 // per account at a time, the account's class and keys, and that the facts bind exactly the
-// recovery requested (account, identity, new key, owners anchor, override flag). What slips past
+// recovery requested (account, identity, new key, owners anchor, no override). What slips past
 // still reverts at the free fee estimate in relayRecover.
 import { isKnownClass } from '@kamui/shared/account-classes';
 import { mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '@kamui/shared/class-registry';
 import { RpcError } from 'starknet';
-import { accountAddress, recoverMessageHash } from '../../social-account';
+import { recoverMessageHash } from '../../social-account';
 import { HttpError } from '../../http';
-import { HOUR } from '../../limiter';
 import { log } from '../../log';
-import { knownClasses } from './account-class';
+import { isServedAddress, knownClasses } from './account-class';
 import type { RecoveryJournal } from './jobs';
 import { relayRecover, type RecoverContext } from './recover';
 import { shortStringFelt } from '../../short-string';
@@ -35,7 +34,6 @@ export const MAX_PROOF_BYTES = 480_000;
  * at the free fee estimate.
  */
 export const MIN_PROOF_AGE_BLOCKS = 10;
-const OVERRIDES_PER_IP = 5;
 const FIELD_PRIME = 2n ** 251n + 17n * 2n ** 192n + 1n;
 const felt = (v: unknown): v is string => typeof v === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(v) && BigInt(v) < FIELD_PRIME;
 // The version bytes and circuit root a proof starts with. A network accepts one circuit at a time
@@ -80,7 +78,13 @@ export function assertAnyProofProfileAvailable(chain: string, classHashes: reado
   throw refusal ?? new HttpError(400, 'PROOF_PROFILE_UNAVAILABLE');
 }
 
-export type ParsedRelay = RelayRequest & { override: boolean; baseBlock: number; proofBytes: number };
+export type ParsedRelay = RelayRequest & { baseBlock: number; proofBytes: number };
+
+function assertNoOverride(override: unknown): void {
+  if (override !== undefined && typeof override !== 'boolean') throw new HttpError(400, 'BAD_OVERRIDE');
+  // Refused for now: no Kamui client sends it.
+  if (override) throw new HttpError(400, 'OVERRIDE_NOT_SUPPORTED');
+}
 
 export function parseRelayRequest(req: RelayRequest, chain: string): ParsedRelay {
   const config = V2_CONFIG_BY_CHAIN[chain];
@@ -97,7 +101,7 @@ export function parseRelayRequest(req: RelayRequest, chain: string): ParsedRelay
   if (!Array.isArray(req.proofFacts) || req.proofFacts.length !== 9 || !req.proofFacts.every(felt)) {
     throw new HttpError(400, 'BAD_PROOF_FACTS');
   }
-  if (req.override !== undefined && typeof req.override !== 'boolean') throw new HttpError(400, 'BAD_OVERRIDE');
+  assertNoOverride(req.override);
   if (typeof req.proof !== 'string' || req.proof.length > Math.ceil(MAX_PROOF_BYTES / 3) * 4 || req.proof.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(req.proof)) {
     throw new HttpError(400, 'BAD_PROOF');
   }
@@ -122,9 +126,10 @@ export function parseRelayRequest(req: RelayRequest, chain: string): ParsedRelay
     throw new HttpError(400, 'BAD_PROOF_FACTS');
   }
 
-  return { ...req, override: req.override === true, baseBlock, proofBytes };
+  return { ...req, baseBlock, proofBytes };
 }
 
+/** `classHash` is the class the account runs now, which may not be the one it was deployed with. */
 export type ChainView = { head: number; classHash: string; identity: string; currentPubkey: string };
 
 export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<RecoverContext, 'classHash' | 'knownClassHashes' | 'audiences'>): string {
@@ -136,14 +141,14 @@ export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<Recover
     throw new HttpError(400, 'WRONG_CLASS');
   }
 
-  const expected = recoverMessageHash(req.account, chain.identity, req.newPubkey, chain.currentPubkey, req.override);
+  const expected = recoverMessageHash(req.account, chain.identity, req.newPubkey, chain.currentPubkey, false);
   if (BigInt(req.proofFacts[8]) !== expected) {
     throw new HttpError(400, 'PROOF_MISMATCH');
   }
 
-  // The address is derived with the class the account runs, not the class new accounts deploy
-  // with: a legacy account's address commits to its own class.
-  if (!req.override && !Object.values(ctx.audiences).some((aud) => BigInt(accountAddress(aud, chain.identity, chain.classHash)) === BigInt(req.account))) {
+  // The address commits to the class the account was deployed with. An upgraded account runs
+  // another one, so any class served here may be the one at birth.
+  if (!isServedAddress(req.account, chain.identity, Object.values(ctx.audiences), knownClasses(ctx))) {
     throw new HttpError(400, 'WRONG_AUDIENCE');
   }
 
@@ -152,7 +157,7 @@ export function checkRelay(req: ParsedRelay, chain: ChainView, ctx: Pick<Recover
 
 const inFlight = new Set<string>();
 
-export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverContext, journal: RecoveryJournal): Promise<RelayResult> {
+export async function relayProof(body: RelayRequest, ctx: RecoverContext, journal: RecoveryJournal): Promise<RelayResult> {
   // Validate the request. Which class the account runs is read below; here the API must serve
   // at least one class that may relay proofs on this chain.
   assertAnyProofProfileAvailable(ctx.chain, knownClasses(ctx));
@@ -188,18 +193,14 @@ export async function relayProof(body: RelayRequest, ip: string, ctx: RecoverCon
 
     checkRelay(req, { head, classHash, identity, currentPubkey }, ctx);
 
-    if (req.override && !(await ctx.limiter.take(`override:${ip}`, OVERRIDES_PER_IP, HOUR))) {
-      throw new HttpError(429, 'RATE_LIMITED');
-    }
-
     const transaction_hash = await relayRecover({ address: req.account, identity }, req.newPubkey, req.signature, req.proof, req.proofFacts, ctx, journal);
-    log('info', req.override ? 'override_recovery_pending' : 'recovered', { account: req.account, tx: transaction_hash, proving: 'browser', bytes: req.proofBytes });
+    log('info', 'recovered', { account: req.account, tx: transaction_hash, proving: 'browser', bytes: req.proofBytes });
 
     return {
       address: req.account,
       identity,
       transaction_hash,
-      override: req.override
+      override: false
     };
   } finally {
     inFlight.delete(key);

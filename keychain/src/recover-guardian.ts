@@ -30,6 +30,7 @@ import { matchesRecovery, recoveryStatus, type PendingGuardianRecoveryRecord, ty
 import { count, formatNumber, relative } from './time';
 import { isolate, ltr } from './bidi';
 import { t } from './i18n';
+import { ownChange } from './recovery-notice';
 import { ethereumProvider, inWords, starknetWallets } from './wallets';
 
 type Resume = () => Promise<void>;
@@ -290,6 +291,7 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
   const finish = async (transaction?: string) => {
     await saveLogin(storedStarkOwner(record.device), { account: record.account, chainId: record.chainId, classHash: record.classHash, recoveredAt: Math.floor(Date.now() / 1000) });
     await clearPendingGuardianRecovery();
+    await ownChange(record, transaction ? { transaction } : { addedKey: record.device.publicKey });
     noteDone(t.recoveryComplete, transaction ? { hash: transaction, chainId: record.chainId } : undefined);
     await askToKeepStorage();
     await resume();

@@ -7,22 +7,26 @@ import { installProverFake } from './prover-fake';
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
-import { GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
+import { ACCOUNT_CLASS_MAGIC, CLASS_LIST_ADDRESSES, GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
 import { identity } from '../../sdk/src/address';
+import { PENDING_RECOVERY_CLASSES } from '../../sdk/src/pending-recovery';
 
 export const KEYCHAIN = 'http://localhost:5183';
 export const RPC = 'http://localhost:5184';
 export const PEPPER_SERVICE = 'http://localhost:5185';
-export const CLASS_HASH = '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc';
+export const CLASS_HASH = '0x617c76d33e18b19a99a49333a9af850dddd6e790cddaf83ec20d11840b3a2a8';
 export const CHAIN_ID = '0x534e5f5345504f4c4941';
 export const PEPPER = '0x1234';
 export const CLAIMS = { iss: 'https://accounts.google.com', aud: 'test-client', sub: 'user-1' };
 export const ACCOUNT = accountAddressFromLogin(CLASS_HASH, CLAIMS, PEPPER);
 /** The same person signing in with Apple is another user, with another account. */
 export const APPLE_CLAIMS = { iss: 'https://appleid.apple.com', aud: 'test-apple-client', sub: 'apple-user-1' };
+/** Discord is offered only in the run of tests/discord.spec.ts (KAMUI_TEST_DISCORD in playwright.config.ts). */
+export const DISCORD_CLAIMS = { iss: 'https://discord.com', aud: 'test-discord-client', sub: 'discord-user-1' };
+export const DISCORD_ACCOUNT = accountAddressFromLogin(CLASS_HASH, DISCORD_CLAIMS, PEPPER);
 export const APPLE_ACCOUNT = accountAddressFromLogin(CLASS_HASH, APPLE_CLAIMS, PEPPER);
 /** A class the test server still serves but no longer creates (KAMUI_LEGACY_ACCOUNT_CLASS_HASHES in playwright.config.ts). */
-export const LEGACY_CLASS_HASH = '0x0ac5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd';
+export const LEGACY_CLASS_HASH = '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0';
 /** The Google user's account under the legacy class: the one a move starts from. */
 export const LEGACY_ACCOUNT = accountAddressFromLogin(LEGACY_CLASS_HASH, CLAIMS, PEPPER);
 /** The tokens the test server lists for a move: the shared default, STRK and ETH. */
@@ -86,6 +90,8 @@ export type World = {
   /** Every signature the account was asked about (`is_valid_signature`). */
   signatureChecks: { hash: string; signature: string[] }[];
   issuerVisits: number;
+  /** The hash the registry holds for Discord's key. */
+  discordKeyHash?: string;
   /** The query of each visit to Apple's sign-in page. */
   appleVisits: Record<string, string>[];
   /** Make the next /sponsor fail with this error. */
@@ -112,6 +118,18 @@ export type World = {
   pepper?: string;
   /** When set, only this address is deployed; every other address is "Contract not found". */
   onlyDeployed?: string;
+  /** The account deployed with the legacy class was upgraded in place to the current one. */
+  legacyUpgraded?: boolean;
+  /** The version `account_class_version` answers. Unset: the class has no such entry point, as the first classes. */
+  classVersion?: number;
+  /** When the class list lets accounts move from the legacy class to the current one. Unset: the move is not listed. */
+  upgradeListedAt?: number;
+  /** The `UpgradeProposed` events, oldest first. */
+  upgradeEvents: { opId: string; newClass: string; data: string[]; transactionHash: string }[];
+  /** Calldata of the transactions `starknet_getTransactionByHash` knows. */
+  transactions: Map<string, string[]>;
+  /** Every request to /api/wallet/upgrade/execute. */
+  upgradeExecutions: any[];
   /** The node cannot say whether any address is deployed: `starknet_getClassHashAt` fails with an error that is not "Contract not found". */
   classHashUnreadable?: boolean;
   /** The node cannot read the account's owners: `get_owners` and `get_owner_at` fail. */
@@ -151,6 +169,8 @@ export type World = {
   walletChangesPaid?: boolean;
   /** How many receipt reads still answer PRE_CONFIRMED though the status read says accepted: a node behind the one that gave the status. */
   laggingReceipts?: number;
+  /** How many times each read pinned to the newest block (`getNonce`, `get_key`) still answers "Block not found": a node behind the one that gave the block. */
+  laggingBlocks?: { nonce: number; key: number };
   /** Every request to /api/recovery/guardian, accepted or not. */
   guardianRecoveryRequests: any[];
   /** A recovery started while this is set is finalizable at once, as if seven days had passed. */
@@ -162,7 +182,37 @@ export type World = {
   heldInitiation?: any;
   /** Seconds added to the latest block's timestamp, to move the chain past an approval's expiry. */
   chainTimeOffset?: number;
+  /** A recovery started by a sign-in in another app, as the account stores it; the legacy account has its own. */
+  pendingOverride?: FakeOverride;
+  legacyPendingOverride?: FakeOverride;
+  /** What the JWK registries answer for `revocation_count`. */
+  revocationCount: number;
+  /** The node cannot read a pending recovery, or answers it this late. */
+  recoveryUnreadable?: boolean;
+  recoveryDelayMs?: number;
+  /** The class the node reports for the account, when it is not the one it was created with. */
+  reportedClass?: string;
+  /** Runs once, right before the next sponsored transaction is applied: something else lands first. */
+  beforeSponsored?: () => void;
+  /** Runs once, in the block of the next sponsored transaction and before it. */
+  inSameBlock?: () => void;
+  /** The latest block, and the anchor and the count of changes each earlier block ended with. */
+  block: number;
+  anchorHistory: { until: number; anchor: bigint; generation: number }[];
+  /** While a transaction is applied: its changes share one block. */
+  blockOpen?: boolean;
+  /** What each transaction hash was last used for: its block, and its events about the owners. */
+  receipts: Map<string, { block: number; events: unknown[] }>;
+  /** The node that answers the check for pending recoveries is behind: it answers from this earlier world. */
+  behind?: World;
+  /** How many reads at the latest block, by its number, still fail: that node does not have it yet. */
+  missingBlockReads?: number;
+  /** Reads at a block by its number get no answer. */
+  blockReadsHeld?: boolean;
 };
+
+/** `count` is the registry's revocation count when it started. */
+export type FakeOverride = { readyAt: number; newKey: string; count: number };
 
 /** Lands the initiation `initiationHeld` kept back, as the account would if it is still valid then. */
 export function landHeldInitiation(world: World): void {
@@ -182,12 +232,46 @@ function startRecovery(world: World, body: any): void {
 export type FakePendingOp = { kind: string; payload: string; proposedAt: number; validAfter: number; expiresAt: number; executed: boolean; cancelled: boolean; generation: number };
 
 export function newWorld(): World {
-  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [] };
+  return { deployed: false, legacyDeployed: false, legacyAnchor: 0n, legacyOwners: [], balances: new Map(), owners: [], kindOwners: [], anchor: 0n, epoch: 0, sessions: new Map(), tokens: new Map(), recoverRequests: [], sponsorRequests: [], usedNonces: new Set(), pepperRequests: [], signatureChecks: [], issuerVisits: 0, appleVisits: [], registry: new Map(), registryRequests: [], pendingOps: new Map(), upgradeEvents: [], transactions: new Map(), upgradeExecutions: [], proposalCount: 0, generation: 0, walletContracts: new Map(), guardians: [], guardianThreshold: 0, recoveryNonce: 0, lastInitiatedAt: 0, guardianRecoveryRequests: [], revocationCount: 0, block: 100, anchorHistory: [], receipts: new Map() };
 }
 
-function ownersChanged(world: World) {
+/** The world as it is now, for `behind`. */
+export const snapshot = (world: World): World => ({ ...world, owners: [...world.owners], pendingRecovery: world.pendingRecovery && { ...world.pendingRecovery }, anchorHistory: [...world.anchorHistory] });
+
+function nextBlock(world: World) {
+  world.anchorHistory.push({ until: world.block, anchor: world.anchor, generation: world.generation });
+  world.block += 1;
+}
+
+/** Applies one transaction in a block of its own, with `first` before it in the same block. */
+function inOneBlock(world: World, transaction: string, apply: () => void, first?: () => void) {
+  nextBlock(world);
+  world.blockOpen = true;
+  try {
+    first?.();
+    const receipt = { block: world.block, events: [] as unknown[] };
+    world.receipts.set(transaction, receipt);
+    openReceipt = receipt.events;
+    apply();
+  } finally {
+    openReceipt = undefined;
+    world.blockOpen = false;
+  }
+}
+let openReceipt: unknown[] | undefined;
+
+/**
+ * A change of the owners, with the contract's own anchor (`_changed` in owners.cairo): in the block
+ * of the transaction being applied, or in a block of its own.
+ */
+export function ownersChanged(world: World, change: { what: 'added' | 'removed'; key: string } = { what: 'removed', key: '0xdead' }) {
+  if (!world.blockOpen) nextBlock(world);
   world.generation += 1;
-  world.anchor += 1n;
+  world.anchor = BigInt(hash.computePoseidonHashOnElements([shortStringFelt('kamui.owners'), hex(world.anchor), shortStringFelt(change.what), change.key, hex(world.generation)]));
+  openReceipt?.push({ from_address: ACCOUNT, keys: [hex(hash.starknetKeccak(change.what === 'added' ? 'OwnerAdded' : 'OwnerRemoved')), change.key], data: [] });
+  // A pending recovery was made for the owners before (`after_owners_changed` in account.cairo).
+  world.pendingOverride = undefined;
+  if (world.pendingRecovery) world.pendingRecovery.active = false;
   world.epoch += 1;
   world.sessions.clear();
 }
@@ -196,15 +280,15 @@ const fixtureRsa = generateKeyPairSync('rsa', {modulusLength:2048});
 const fixtureModulus = BigInt('0x' + Buffer.from(fixtureRsa.publicKey.export({format:'jwk'}).n!, 'base64url').toString('hex'));
 
 /** A test issuer token, signed only to exercise real browser RSA witness construction. */
-function token(nonce: string, claims: { iss: string; aud: string; sub: string } = CLAIMS): string {
+export function token(nonce: string, claims: { iss: string; aud: string | string[]; sub: string } = CLAIMS, key = fixtureRsa.privateKey): string {
   const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
   const message = `${b64({ alg: 'RS256', kid: 'test' })}.${b64({ ...claims, nonce, iat: now - 5, exp: now + 3600 })}`;
-  return `${message}.${sign('RSA-SHA256', Buffer.from(message), fixtureRsa.privateKey).toString('base64url')}`;
+  return `${message}.${sign('RSA-SHA256', Buffer.from(message), key).toString('base64url')}`;
 }
 
 /** The fake chain has one account's state, reachable at the Google, the Apple and the legacy-class address. */
-const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT) || same(contract, LEGACY_ACCOUNT);
+const isAccount = (contract: string) => same(contract, ACCOUNT) || same(contract, APPLE_ACCOUNT) || same(contract, DISCORD_ACCOUNT) || same(contract, LEGACY_ACCOUNT);
 /** Whether the account at `contract` exists on the fake chain. */
 /**
  * Whether a contract exists: the legacy account by its own flag; the Google and Apple accounts and
@@ -279,9 +363,9 @@ export function passkeySigned(messageHash: string, payload: string[], pubkey: st
 }
 
 /** The account's answer for an owner envelope: the slot's kind must match and the payload verify. */
-function envelopeSigned(world: World, messageHash: string, signature: string[]): boolean {
+function envelopeSigned(world: World, messageHash: string, signature: string[], contract?: string): boolean {
   if (signature.length < 5 || signature.length > 128 || BigInt(signature[0]!) !== BigInt(OWNER_ENVELOPE_TAG)) return false;
-  const owner = slots(world)[Number(BigInt(signature[1]!))];
+  const owner = slots(world, contract)[Number(BigInt(signature[1]!))];
   if (!owner || BigInt(owner.kind) !== BigInt(signature[2]!)) return false;
   const payload = signature.slice(3);
   if (BigInt(owner.kind) === BigInt(OWNER_KINDS.STARK)) return payload.length === 2 && signedBy(messageHash, payload[0]!, payload[1]!, owner.pubkey[0]!);
@@ -296,10 +380,15 @@ function nonceAvailable(world: World, nonce: string): string {
 
 const ERC721_ID = 0x33eb2f84c309543403fd69f0d0f363781ef06ef6faeb0131ff16ea3175bd943n;
 
+/** The class list's `ready_at(from, to)`: it lists the move from the legacy class to the current one. */
+const listReadyAt = (world: World, [from, to]: string[]) =>
+  same(from!, LEGACY_CLASS_HASH) && same(to!, CLASS_HASH) ? hex(world.upgradeListedAt ?? 0) : '0x0';
+
 /** A call to a contract other than the account: a wallet's `get_owner`, a token's `symbol`, `decimals` and `balance_of`. */
 function otherContractCall(world: World, contract: string, entry: bigint, calldata: string[]): string[] {
   if (world.unreadableContracts?.has(BigInt(contract))) throw new Error('fake chain: the node did not answer');
   if (world.nfts?.has(BigInt(contract)) && entry === selector('supports_interface')) return [BigInt(calldata[0]!) === ERC721_ID ? '0x1' : '0x0'];
+  if (same(contract, CLASS_LIST_ADDRESSES.SN_SEPOLIA) && entry === selector('ready_at')) return [listReadyAt(world, calldata)];
   const walletKey = world.walletContracts.get(BigInt(contract));
   if (walletKey && entry === selector('get_owner')) return [walletKey];
   const token = world.tokens.get(BigInt(contract));
@@ -317,7 +406,7 @@ function isValidSignature(world: World, calldata: string[], contract?: string): 
   if (BigInt(length) !== BigInt(signature.length)) throw new Error('signature length prefix does not match');
   const valid = signature.length === 2
     ? starkOwnersOf(world, contract).some((owner) => signedBy(messageHash, signature[0]!, signature[1]!, owner))
-    : envelopeSigned(world, messageHash, signature);
+    : envelopeSigned(world, messageHash, signature, contract);
   return [valid ? '0x56414c4944' : '0x0']; // 'VALID'
 }
 
@@ -345,7 +434,7 @@ function spendingPolicy(world: World, calldata: string[]): string[] {
 
 /** The account's view entry points, by selector. The third argument is the address called: the Google and Apple accounts share one owner state and differ in identity; the legacy-class account has its own Stark owners and anchor. */
 const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: string) => string[]][] = [
-  ['identity', (_world, _calldata, contract) => [identity(same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
+  ['identity', (_world, _calldata, contract) => [identity(same(contract, DISCORD_ACCOUNT) ? DISCORD_CLAIMS : same(contract, APPLE_ACCOUNT) ? APPLE_CLAIMS : CLAIMS, PEPPER)]],
   ['is_owner', (world, calldata, contract) => [slots(world, contract).some((o) => same(ownerKey(o.kind, o.pubkey), calldata[0]!)) ? '0x1' : '0x0']],
   ['is_valid_signature', isValidSignature],
   ['get_owners', (world, _calldata, contract) => {
@@ -368,11 +457,15 @@ const ACCOUNT_ENTRIES: [string, (world: World, calldata: string[], contract: str
   ['get_guardians_version', () => ['0x1']],
   ['get_recovery_nonce', (world) => [hex(world.recoveryNonce)]],
   ['guardian_recovery_hash', (world, calldata) => [hash.computePoseidonHashOnElements([shortStringFelt('recovery'), hex(world.anchor), hex(world.recoveryNonce), ...calldata.map((f) => hex(BigInt(f)))])]],
-  ['get_pending_guardian_recovery', (world) => {
+  ['get_pending_guardian_recovery', (world, _calldata, contract) => {
     const r = world.pendingRecovery;
-    return r && r.active ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
+    return r && r.active && !same(contract, LEGACY_ACCOUNT) ? [hex(r.readyAt), r.newKind, r.newCommitment, hex(world.anchor), '0x1', '0x1'] : ['0x0', '0x0', '0x0', '0x0', '0x0', '0x0'];
   }],
   ['get_pending_op', pendingOp],
+  ['account_class_version', (world) => {
+    if (world.classVersion === undefined) throw { code: 21, message: 'Requested entry point does not exist in the contract' };
+    return [ACCOUNT_CLASS_MAGIC, hex(world.classVersion)];
+  }],
   ['get_owners_anchor', (world, _calldata, contract) => [hex(anchorOf(world, contract))]],
   ['get_session_epoch', (world) => [hex(world.epoch)]],
   ['get_session_data', (world, calldata) => {
@@ -395,12 +488,29 @@ function contractCall(world: World, contract: string, entry: bigint, calldata: s
   return handler(world, calldata, contract);
 }
 
+/** The storage of a recovery started by a sign-in in another app; undefined for any other key. */
+function overrideStorage(world: World, contract: string, key: bigint): string | undefined {
+  const override = same(contract, LEGACY_ACCOUNT) ? world.legacyPendingOverride : world.pendingOverride;
+  if (key === hash.starknetKeccak('pending_recovery')) {
+    if (world.recoveryUnreadable) throw new Error('fake chain: the recovery cannot be read');
+    return override ? hash.computePoseidonHashOnElements([override.newKey, hex(anchorOf(world, contract))]) : '0x0';
+  }
+  if (key === hash.starknetKeccak('pending_ready_at')) return hex(override?.readyAt ?? 0);
+  // The account keeps the count of the last recovery after it is cancelled.
+  if (key === hash.starknetKeccak('pending_revocation_count')) return hex(override?.count ?? 0);
+  return undefined;
+}
+
 function storageAt(world: World, params: any): string {
   // The PendingOps storage the reader reads directly: the generation, and the live pointer
   // per (kind, payload), which names the op proposed last for it until it executes or is cancelled.
   const [contract, key] = [params.contract_address ?? params[0], BigInt(params.key ?? params[1])];
   if (!isAccount(contract)) return '0x0';
+  const recovery = overrideStorage(world, contract, key);
+  if (recovery) return recovery;
+  if (key === hash.starknetKeccak('Owners_counter')) return hex((pastBlock(world, params) ?? world).generation);
   if (key === hash.starknetKeccak('Pending_generation')) return hex(world.generation);
+  if (key === hash.starknetKeccak('Pending_count')) return hex(world.proposalCount);
   if (key === hash.starknetKeccak('Guardians_last_initiated_at')) return hex(world.lastInitiatedAt);
   let live = '0x0';
   for (const [opId, op] of world.pendingOps) {
@@ -408,6 +518,9 @@ function storageAt(world: World, params: any): string {
   }
   return live;
 }
+
+/** The latest block's hash: 0x1 until the first change of the owners. */
+const blockHash = (world: World) => hex(world.block - 99);
 
 function receiptOf(world: World, transaction: string) {
   const lagging = (world.laggingReceipts ?? 0) > 0;
@@ -418,12 +531,63 @@ function receiptOf(world: World, transaction: string) {
     actual_fee: { amount: '0x0', unit: 'FRI' },
     finality_status: lagging ? 'PRE_CONFIRMED' : 'ACCEPTED_ON_L2',
     execution_status: 'SUCCEEDED',
-    ...(lagging ? {} : { block_hash: '0x1' }),
-    block_number: 100,
+    ...(lagging ? {} : { block_hash: blockHash(world) }),
+    block_number: world.receipts.get(transaction)?.block ?? world.block,
     messages_sent: [],
-    events: [],
+    events: world.receipts.get(transaction)?.events ?? [],
     execution_resources: { l1_gas: 0, l1_data_gas: 0, l2_gas: 0 },
   };
+}
+
+const upgradeEvents = (world: World) =>
+  world.upgradeEvents.map(({ opId, newClass, data, transactionHash }) => ({ from_address: LEGACY_ACCOUNT, keys: [hash.getSelectorFromName('UpgradeProposed'), opId, newClass], data: [hex(data.length), ...data], block_hash: '0x1', block_number: 90, transaction_hash: transactionHash }));
+
+const transactionOf = (world: World, params: any, transaction = params.transaction_hash ?? params[0]) => ({ type: 'INVOKE', version: '0x3', transaction_hash: transaction, sender_address: '0x1', calldata: world.transactions.get(transaction) ?? [], signature: [] });
+
+function lagBehind(world: World, read: 'nonce' | 'key') {
+  if (!world.laggingBlocks?.[read]) return;
+  world.laggingBlocks[read]--;
+  throw { code: 24, message: 'Block not found' };
+}
+
+/** The registry each class has compiled in, asked for its revocation count. */
+const isRevocationCount = (request: any) =>
+  BigInt(request.entry_point_selector) === selector('revocation_count') &&
+  Object.values(PENDING_RECOVERY_CLASSES).some(({ registry }) => same(registry, request.contract_address));
+
+/** The event that started the recovery in flight, for the kind the filter asks for. */
+function recoveryEvents(world: World, filter: any): unknown[] {
+  const wanted = BigInt(filter.keys[0][0]);
+  const event = (data: string[], transaction: string) => [{ from_address: filter.address, keys: [hex(wanted)], data, block_hash: '0x1', block_number: 90, transaction_hash: transaction }];
+  const override = same(filter.address, LEGACY_ACCOUNT) ? world.legacyPendingOverride : world.pendingOverride;
+  if (wanted === selector('PendingOverrideRecovery') && override) return event([override.newKey, hex(override.readyAt)], '0xf00d');
+  const guardians = world.pendingRecovery;
+  if (wanted === selector('GuardianRecoveryInitiated') && guardians?.active) return event([guardians.newKind, guardians.newCommitment, hex(guardians.readyAt)], '0xbeef');
+  return [];
+}
+
+/** What an earlier block, named by its number, ended with; undefined for the latest state. */
+function pastBlock(world: World, params: any) {
+  const at = params.block_id?.block_number;
+  if (at === undefined) return undefined;
+  if (at > world.block) throw { code: 24, message: 'Block not found' };
+  if (at === world.block && (world.missingBlockReads ?? 0) > 0) {
+    world.missingBlockReads!--;
+    throw { code: 24, message: 'Block not found' };
+  }
+  return world.anchorHistory.find(({ until }) => until >= at);
+}
+
+function call(world: World, params: any): unknown {
+  const request = params.request ?? params[0];
+  if (BigInt(request.entry_point_selector) === selector('get_key')) lagBehind(world, 'key');
+  if (BigInt(request.entry_point_selector) === selector('get_key')) return Array.from({length:24}, (_,i) => hex(fixtureModulus >> (96n*BigInt(i)) & ((1n<<96n)-1n)));
+  if (BigInt(request.entry_point_selector) === selector('get_key_hash_4096')) return [world.discordKeyHash ?? '0x0'];
+  if (isRevocationCount(request)) return [hex(world.revocationCount)];
+  // An earlier block by number: only the owners anchor is remembered.
+  const past = pastBlock(world, params);
+  if (past && same(request.contract_address, ACCOUNT) && BigInt(request.entry_point_selector) === selector('get_owners_anchor')) return [hex(past.anchor)];
+  return contractCall(world, request.contract_address, BigInt(request.entry_point_selector), request.calldata ?? []);
 }
 
 function rpc(world: World, method: string, params: any): unknown {
@@ -432,23 +596,25 @@ function rpc(world: World, method: string, params: any): unknown {
       return CHAIN_ID;
     case 'starknet_specVersion':
       return '0.10.0';
-    case 'starknet_getBlockWithTxHashes': return { block_hash: '0x1', block_number: 100, transactions: [], timestamp: Math.floor(Date.now()/1000) + (world.chainTimeOffset ?? 0), status: 'ACCEPTED_ON_L2' };
-    case 'starknet_getNonce': return '0x0';
+    case 'starknet_getBlockWithTxHashes': return { block_hash: blockHash(world), block_number: world.block, transactions: [], timestamp: Math.floor(Date.now()/1000) + (world.chainTimeOffset ?? 0), status: 'ACCEPTED_ON_L2' };
+    case 'starknet_getNonce': lagBehind(world, 'nonce'); return '0x0';
     case 'starknet_blockNumber':
-      return 100;
+      return world.block;
     case 'starknet_getClassHashAt': {
       const address = String(params.contract_address ?? params[1] ?? params[0]);
       if (world.classHashUnreadable) throw { code: -32000, message: 'fake chain: the node is unavailable' };
       if (!deployedAt(world, address) || (world.onlyDeployed && BigInt(address) !== BigInt(world.onlyDeployed))) throw { code: 20, message: 'Contract not found' };
-      return same(address, LEGACY_ACCOUNT) ? LEGACY_CLASS_HASH : CLASS_HASH;
+      if (same(address, LEGACY_ACCOUNT) && !world.legacyUpgraded) return LEGACY_CLASS_HASH;
+      return world.reportedClass ?? CLASS_HASH;
     }
-    case 'starknet_call': {
-      const request = params.request ?? params[0];
-      if (BigInt(request.entry_point_selector) === selector('get_key')) return Array.from({length:24}, (_,i) => hex(fixtureModulus >> (96n*BigInt(i)) & ((1n<<96n)-1n)));
-      return contractCall(world, request.contract_address, BigInt(request.entry_point_selector), request.calldata ?? []);
-    }
+    case 'starknet_call':
+      return call(world, params);
+    case 'starknet_getEvents':
+      return { events: [...recoveryEvents(world, params.filter ?? params[0]), ...upgradeEvents(world)] };
     case 'starknet_getStorageAt':
       return storageAt(world, params);
+    case 'starknet_getTransactionByHash':
+      return transactionOf(world, params);
     case 'starknet_getTransactionStatus':
       return { finality_status: 'ACCEPTED_ON_L2', execution_status: 'SUCCEEDED' };
     case 'starknet_getTransactionReceipt':
@@ -482,7 +648,7 @@ export function landPending(world: World) {
   const pending = world.pendingSponsored;
   if (!pending) throw new Error('nothing pending');
   world.pendingSponsored = undefined;
-  applySponsored(world, pending.calls, pending.account);
+  inOneBlock(world, '0xbbb', () => applySponsored(world, pending.calls, pending.account));
   world.usedNonces.add(pending.nonce);
 }
 
@@ -517,7 +683,7 @@ const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
   ['remove_owner', (world, data) => {
     world.owners = world.owners.filter((o) => !same(o, data[0]!));
     world.kindOwners = world.kindOwners.filter((o) => !same(ownerKey(o.kind, o.pubkey), data[0]!));
-    ownersChanged(world);
+    ownersChanged(world, { what: 'removed', key: data[0]! });
   }],
   ['propose_add_guardian', (world, data) => {
     const [kind, length] = [hex(BigInt(data[0]!)), Number(BigInt(data[1]!))];
@@ -541,10 +707,12 @@ const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
     propose(world, hex(BigInt(guardianOpId({ remove: { guardianId: id, kind: g.kind, pubkey: g.pubkey } }, world.proposalCount))), 'REMOVE_GUARDIAN', hash.computePoseidonHashOnElements([shortStringFelt('remove'), hex(id), ownerCommitment(g.kind, g.pubkey)]));
   }],
   ['execute_remove_guardian', (world, data) => {
+    const left = world.guardians.filter((g, i) => g && i !== Number(BigInt(data[1]!)));
+    if (left.length && world.guardianThreshold > left.reduce((sum, g) => sum + g!.weight, 0)) throw new Error('Guardians: threshold too high');
     executeOp(world, hex(BigInt(data[0]!)));
     // The slot is emptied, the others stay where they are (execute_remove_guardian).
     world.guardians[Number(BigInt(data[1]!))] = undefined;
-    world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.filter(Boolean).length);
+    world.guardianThreshold = Math.min(world.guardianThreshold, world.guardians.reduce((sum, g) => sum + (g?.weight ?? 0), 0));
   }],
   ['propose_guardian_threshold', (world, data) => {
     const t = Number(BigInt(data[0]!));
@@ -554,6 +722,14 @@ const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
     executeOp(world, hex(BigInt(data[0]!)));
     world.guardianThreshold = Number(BigInt(data[1]!));
     if (world.pendingRecovery) world.pendingRecovery.active = false;
+  }],
+  ['propose_upgrade', (world, data) => proposeUpgrade(world, { newClass: data[0]!, data: data.slice(2), transactionHash: '0xbbb' })],
+  ['cancel_upgrade', (world, data) => {
+    world.pendingOps.get(hex(BigInt(data[0]!)))!.cancelled = true;
+  }],
+  // Accepted with nothing pending too, as in component.cairo.
+  ['cancel_override_recovery', (world) => {
+    world.pendingOverride = undefined;
   }],
   ['cancel_guardian_recovery', (world, data) => {
     if (!world.pendingRecovery?.active) throw new Error('cancel_guardian_recovery: nothing pending');
@@ -569,7 +745,7 @@ const SPONSORED_ENTRIES: [string, (world: World, data: string[]) => void][] = [
     const acceptance = data.slice(3 + length);
     if (Number(BigInt(data[2 + length]!)) !== acceptance.length || acceptance.length < 2) throw new Error('add_owner_of_kind: bad calldata');
     world.kindOwners.push({ kind: hex(BigInt(data[0]!)), pubkey });
-    ownersChanged(world);
+    ownersChanged(world, { what: 'added', key: ownerKey(hex(BigInt(data[0]!)), pubkey) });
   }],
 ];
 
@@ -602,8 +778,18 @@ function transferToken(world: World, token: bigint, from: bigint, data: string[]
 function propose(world: World, opId: string, kind: string, payload: string) {
   world.proposalCount++;
   const now = Math.floor(Date.now() / 1000);
+  const same = [...world.pendingOps.values()].some((op) => BigInt(op.kind) === BigInt(shortStringFelt(kind)) && BigInt(op.payload) === BigInt(payload) && !op.executed && !op.cancelled && op.generation === world.generation && op.expiresAt >= now);
+  if (same) throw new Error('Ops: already pending');
   const validAfter = world.timelockElapsed ? now - 1 : now + GUARDIAN_ADD_TIMELOCK_SECONDS;
   world.pendingOps.set(opId, { kind: hex(BigInt(shortStringFelt(kind))), payload: hex(BigInt(payload)), proposedAt: now, validAfter, expiresAt: validAfter + 14 * 86400, executed: false, cancelled: false, generation: world.generation });
+}
+/** An owner of the legacy-class account proposes an upgrade. Without a known transaction, it is another device's. */
+export function proposeUpgrade(world: World, { newClass = CLASS_HASH, data = [], transactionHash = '0xf00' }: { newClass?: string; data?: string[]; transactionHash?: string } = {}): FakePendingOp {
+  const payload = hash.computePoseidonHashOnElements([shortStringFelt('upgrade'), LEGACY_CLASS_HASH, newClass, hash.computePoseidonHashOnElements(data)]);
+  const opId = hex(BigInt(hash.computePoseidonHashOnElements([shortStringFelt('UPGRADE'), payload, hex(world.proposalCount)])));
+  propose(world, opId, 'UPGRADE', payload);
+  world.upgradeEvents.push({ opId, newClass, data, transactionHash });
+  return world.pendingOps.get(opId)!;
 }
 function executeOp(world: World, opId: string) {
   const op = world.pendingOps.get(opId);
@@ -652,7 +838,7 @@ function finalizeGuardianRecovery(world: World, route: Route, body: any, now: nu
   world.recoveryNonce += 1;
   if (same(body.newKind, OWNER_KINDS.STARK)) world.owners.push(hex(BigInt(body.newPubkey[0])));
   else world.kindOwners.push({ kind: hex(BigInt(body.newKind)), pubkey: body.newPubkey.map((f: string) => hex(BigInt(f))) });
-  ownersChanged(world);
+  inOneBlock(world, '0xddd', () => ownersChanged(world, { what: 'added', key: ownerKey(body.newKind, body.newPubkey) }));
   return json(route, { transaction_hash: '0xddd' });
 }
 
@@ -697,9 +883,15 @@ export async function installFakes(context: BrowserContext, world: World) {
   await context.route(url => url.href.startsWith(`${RPC}/`) || url.href === 'https://sepolia.nodes.starknet.org/rpc/v0_10', async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     const body = route.request().postDataJSON();
+    if (world.recoveryDelayMs && Array.isArray(body) && body.some((call) => call.method === 'starknet_call' && isRevocationCount(call.params.request))) {
+      await new Promise((resolve) => setTimeout(resolve, world.recoveryDelayMs));
+    }
+    if (world.blockReadsHeld && !Array.isArray(body) && body.params?.block_id?.block_number !== undefined) return;
+    // Only the check for pending recoveries sends its reads as a batch.
+    const node = Array.isArray(body) ? (world.behind ?? world) : world;
     const one = (call: any) => {
       try {
-        return { jsonrpc: '2.0', id: call.id, result: rpc(world, call.method, call.params ?? {}) };
+        return { jsonrpc: '2.0', id: call.id, result: rpc(node, call.method, call.params ?? {}) };
       } catch (error) {
         return { jsonrpc: '2.0', id: call.id, error: (error as any).code ? error : { code: -32000, message: String((error as Error).message) } };
       }
@@ -739,10 +931,10 @@ export async function installFakes(context: BrowserContext, world: World) {
         else world.kindOwners.shift();
       }
       world.owners.push(request.newPubkey);
-      ownersChanged(world);
+      inOneBlock(world, '0xaaa', () => ownersChanged(world, { what: 'added', key: request.newPubkey }));
     } else {
       world.deployed = true;
-      ownersChanged(world);
+      inOneBlock(world, '0xaaa', () => ownersChanged(world, { what: 'added', key: request.newPubkey }));
     }
     return json(route, { jobId: request.jobId }, 202);
   });
@@ -778,10 +970,30 @@ export async function installFakes(context: BrowserContext, world: World) {
     if (world.pendingSponsored?.nonce === nonce) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
     // The account takes a nonce once; the relayer's preflight sees the second use revert, as the chain would.
     if (world.usedNonces.has(nonce)) return reply({ error: 'REVERTED: Kamui: duplicated nonce' }, 400);
-    applySponsored(world, calls, request.account);
+    world.beforeSponsored?.();
+    world.beforeSponsored = undefined;
+    try {
+      inOneBlock(world, '0xbbb', () => applySponsored(world, calls, request.account), world.inSameBlock);
+    } catch (error) {
+      // The relayer's preflight sees it revert.
+      return reply({ error: `REVERTED: ${(error as Error).message}` }, 400);
+    }
+    world.inSameBlock = undefined;
+    // The relayer's transaction: one call, to the account's `execute_from_outside_v2`.
+    if (calls.some((call) => call.selector === selector('propose_upgrade'))) world.transactions.set('0xbbb', ['0x1', request.account, hash.getSelectorFromName('execute_from_outside_v2'), hex(request.calldata.length), ...request.calldata]);
     world.usedNonces.add(nonce);
     if (uncertain === 'applied') return reply({ error: 'WALLET_SUBMISSION_UNCERTAIN' }, 502);
     return reply({ transaction_hash: '0xbbb' });
+  });
+
+  // Anyone may finish an upgrade: the relayer sends it unsigned.
+  await context.route(`${KEYCHAIN}/api/wallet/upgrade/execute`, async (route) => {
+    const body = route.request().postDataJSON();
+    world.upgradeExecutions.push(body);
+    executeOp(world, hex(BigInt(body.opId)));
+    world.legacyUpgraded = true;
+    world.classVersion! += 1;
+    return json(route, { transaction_hash: '0xabc' });
   });
 
   // The backend's guardian recovery route: anyone's call, relayed; the fake account checks the

@@ -4,6 +4,7 @@
 //
 //   playwright test                     all three browsers
 //   playwright test --project=chrome    one of them
+//   KAMUI_TEST_DISCORD=1 playwright test   tests/discord.spec.ts, on a server that offers Discord
 //
 // Chrome is the installed one. Firefox and WebKit are Playwright's own builds:
 //   playwright install firefox webkit
@@ -12,9 +13,11 @@ import { defineConfig, devices } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 
 const BUN = process.env.BUN ?? 'bun';
+const discord = process.env.KAMUI_TEST_DISCORD === '1';
 
 export default defineConfig({
   testDir: './tests',
+  ...(discord ? { testMatch: '**/discord.spec.ts' } : { testIgnore: '**/discord.spec.ts' }),
   fullyParallel: false,
   workers: 1,
   timeout: 30_000,
@@ -48,12 +51,14 @@ export default defineConfig({
       JWK_REGISTRY_ADDRESS: '0x456',
       GOOGLE_CLIENT_ID: 'test-client',
       APPLE_CLIENT_ID: 'test-apple-client',
+      DISCORD_CLIENT_ID: discord ? 'test-discord-client' : '',
       RPC_URL: 'http://localhost:5184',
       PEPPER_URL: 'http://localhost:5185',
       POLL_MS: '100',
-      KAMUI_ACCOUNT_CLASS_HASH: '0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc',
+      // Both classes are ones sdk/src/pending-recovery.ts knows, so a pending recovery can be read.
+      KAMUI_ACCOUNT_CLASS_HASH: '0x617c76d33e18b19a99a49333a9af850dddd6e790cddaf83ec20d11840b3a2a8',
       // A class still served but no longer created, for tests/migration.spec.ts (LEGACY_CLASS_HASH in tests/fakes.ts).
-      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x0ac5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdd',
+      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0',
       // /api is answered by the tests before it reaches this address.
       API_URL: 'http://localhost:5186',
       // The Arabic table awaits its native review and is off by default; the tests exercise it

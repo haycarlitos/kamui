@@ -28,7 +28,8 @@ import { addressCode, button, code, el, networkName, sameFelt, show, status, tab
 import { explainProblem } from './explain';
 
 //
-// What every request screen starts with, and how a refused one is shown
+// What every request screen starts with, and how a refused one is shown. Above it goes what the
+// account's owner must know whatever is asked (`notice`, src/recovery-notice.ts); it blocks nothing.
 //
 
 /**
@@ -52,14 +53,15 @@ const HEAD = 4;
 /**
  * A refused request: the refusal and the way back to the site come first, right under the head,
  * and what was asked stays below for the record. The site gets the raw first reason (it switches
- * on it); the person reading gets `items`.
+ * on it); the person reading gets `items`. `notice` is about the account, not the request.
  */
-function showRefused(nodes: Node[], heading: string, items: string[], request: { id: string; redirectUri: string }, problems: string[]) {
+function showRefused(notice: Node, nodes: Node[], heading: string, items: string[], request: { id: string; redirectUri: string }, problems: string[]) {
   const list = el('ul');
   for (const item of items) list.append(el('li', item));
   const box = el('div', '', 'error');
   box.append(el('p', heading), list);
   show(
+    notice,
     ...nodes.slice(0, HEAD),
     box,
     refusalLink(request, `refused by the keychain: ${problems[0]}`),
@@ -110,7 +112,7 @@ async function existingSessionNote(reader: KamuiReader, existing: RecordedLiveSe
   return el('p', words(until), 'warn');
 }
 
-export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord) {
+export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord, notice: Promise<Node>) {
   status(t.readingRequest);
   const reader = new KamuiReader(provider, record.account);
   const submissionRequest = { ...request, kind: 'connect' as const };
@@ -175,20 +177,20 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
     el('p', t.sessionCanSign, 'note'),
   );
 
-  if (problems.length) return showRefused(nodes, t.willNotApprove, problems.map(explainProblem), request, problems);
+  if (problems.length) return showRefused(await notice, nodes, t.willNotApprove, problems.map(explainProblem), request, problems);
 
   const approve = button(t.approve, async () => {
     answer(request, await submit());
   }, true);
   nodes.push(approve, button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) })));
-  show(...nodes);
+  show(await notice, ...nodes);
 }
 
 //
 // Transaction approval
 //
 
-export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord) {
+export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord, notice: Promise<Node>) {
   status(t.readingRequest);
   const origin = new URL(request.redirectUri).origin;
   const reader = new KamuiReader(provider, record.account);
@@ -234,7 +236,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     nodes.push(table([], rows));
   });
 
-  if (problems.length) return showRefused(nodes, t.willNotApproveTransaction, reasons, request, problems);
+  if (problems.length) return showRefused(await notice, nodes, t.willNotApproveTransaction, reasons, request, problems);
 
   if (request.send === 'app') {
     nodes.push(el('p', t.handBackNote(ltr(origin)), 'note'));
@@ -260,7 +262,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     answer(request, { ok: true, transactionHash });
   }, true);
   nodes.push(approve, button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, request, reader) })));
-  show(...nodes);
+  show(await notice, ...nodes);
 }
 
 //
@@ -280,7 +282,7 @@ function domainText(value: unknown): string {
   }
 }
 
-export async function showMessage(request: SignMessageRequest, signing: Signing, record: AccountRecord) {
+export async function showMessage(request: SignMessageRequest, signing: Signing, record: AccountRecord, notice: Promise<Node>) {
   status(t.readingRequest);
   const origin = new URL(request.redirectUri).origin;
   const data = request.typedData;
@@ -308,12 +310,12 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   raw.append(el('summary', t.fullTypedData), el('pre', JSON.stringify(data, null, 2)));
   nodes.push(raw);
 
-  if (problems.length) return showRefused(nodes, t.willNotSign, reasons, request, problems);
+  if (problems.length) return showRefused(await notice, nodes, t.willNotSign, reasons, request, problems);
 
   const sign = button(t.sign, async () => {
     status(t.signing);
     answer(request, await approve());
   }, true);
   nodes.push(sign, button(t.deny, () => answer(request, { ok: false, error: 'denied by the user' })));
-  show(...nodes);
+  show(await notice, ...nodes);
 }

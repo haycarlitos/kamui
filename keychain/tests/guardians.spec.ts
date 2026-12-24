@@ -138,18 +138,19 @@ test.describe('guardians', () => {
     expect(world.guardians).toEqual([{ kind: OWNER_KINDS.STARK_SNIP12.replace(/^0x0*/, '0x'), pubkey: [WALLET_PUB, WALLET_ADDRESS].map((f) => '0x' + BigInt(f).toString(16)), weight: 1 }]);
     await expect(page.getByRole('button', { name: 'Add Fake Wallet (Starknet wallet) as a guardian' })).toHaveCount(0);
 
-    // A recovery the guardian started shows a banner; the owner cancels it.
+    // A recovery the guardian started is shown above the page; one click cancels it.
     world.pendingRecovery = { readyAt: Math.floor(Date.now() / 1000) + 7 * 86400, newKind: OWNER_KINDS.STARK, newCommitment: ownerCommitment(OWNER_KINDS.STARK, ['0x777']), active: true };
     await page.reload();
-    await expect(page.getByText('Your guardians started a recovery of this account onto a new device key.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'Your guardians are recovering this account' })).toBeVisible();
     await page.getByRole('button', { name: 'Cancel this recovery' }).click();
-    await confirm(page);
+    await expect(page.getByText('Recovery cancelled.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cancel this recovery' })).toHaveCount(0);
     expect(world.sponsorRequests[2]!.calls[0]!.selector).toBe(selectorOf('cancel_guardian_recovery'));
     expect(world.pendingRecovery.active).toBe(false);
 
-    // Removing the guardian is a 24-hour proposal.
+    // It is the only guardian, so removing it is a 48-hour proposal.
     await page.getByRole('button', { name: 'Remove' }).last().click();
+    await expect(page.getByRole('alertdialog').getByText('Remove this Starknet wallet as a guardian? It is your last one, so the removal takes 48 hours. After that no guardian can recover your account.', { exact: true })).toBeVisible();
     await confirm(page);
     await expect(page.getByText('Removing Starknet wallet (guardian 1) is proposed; it can be completed in 48 hours (')).toBeVisible();
     expect(world.sponsorRequests[3]!.calls[0]!.selector).toBe(selectorOf('propose_remove_guardian'));
@@ -198,6 +199,107 @@ test.describe('guardians', () => {
     await expect(page.getByRole('button', { name: 'Require 1 of 3' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Require 3 of 3' })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Weight' })).toHaveCount(0);
+  });
+
+  test('removing a guardian the threshold needs lowers the threshold with it, and in that order', async ({ page }) => {
+    const world = await setup(page);
+    const guardian = (pubkey: string) => ({ kind: '0x' + BigInt(OWNER_KINDS.STARK).toString(16), pubkey: [pubkey], weight: 1 });
+    world.guardians = [guardian('0x111'), guardian('0x222')];
+    world.guardianThreshold = 2;
+    await page.reload();
+    await page.getByRole('row').filter({ hasText: '0x222' }).getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText('Remove this device key as a guardian? Without it your other guardians could not reach the number who must approve, so this also proposes to require 1 of the 1 left, which takes 48 hours. Come back then and finish both together: with only the first one done, this guardian could start a recovery with fewer approvals.');
+    await confirm(page);
+    await expect(page.getByText('Removing device key (guardian 2) is proposed; it can be completed in 48 hours (')).toBeVisible();
+    expect(world.sponsorRequests[0]!.calls.map((c) => c.selector)).toEqual(['propose_guardian_threshold', 'propose_remove_guardian'].map(selectorOf));
+
+    // The removal's wait is over, the threshold's is not.
+    const [lower, removal] = [...world.pendingOps.values()];
+    removal!.validAfter = Math.floor(Date.now() / 1000) - 1;
+    await page.reload();
+    await expect(page.getByText('It can be completed once a recovery needs no more than 1 guardian: change that first.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Finish: removing/ })).toHaveCount(0);
+
+    // Both are over: one button completes both, the threshold first.
+    lower!.validAfter = Math.floor(Date.now() / 1000) - 1;
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^Finish: requiring/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Finish: removing device key (guardian 2) and requiring 1 to recover' }).click();
+    await expect(page.getByText('1 of 1 guardian must approve a recovery.')).toBeVisible();
+    expect(world.sponsorRequests[1]!.calls.map((c) => c.selector)).toEqual(['execute_guardian_threshold', 'execute_remove_guardian'].map(selectorOf));
+  });
+
+  test('with weighted guardians, the lower threshold a removal proposes is found again and finished', async ({ page }) => {
+    const world = await setup(page);
+    const guardian = (pubkey: string) => ({ kind: '0x' + BigInt(OWNER_KINDS.STARK).toString(16), pubkey: [pubkey], weight: 10 });
+    world.guardians = [guardian('0x111'), guardian('0x222')];
+    world.guardianThreshold = 20;
+    await page.reload();
+    await page.getByRole('row').filter({ hasText: '0x222' }).getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText('this also proposes to require a total weight of 10');
+    await confirm(page);
+    await expect(page.getByText('Requiring a total weight of 10 of 20 to recover is proposed', { exact: false })).toBeVisible();
+    for (const op of world.pendingOps.values()) op.validAfter = Math.floor(Date.now() / 1000) - 1;
+    await page.reload();
+    await page.getByRole('button', { name: 'Finish: removing device key (guardian 2) and requiring 10 to recover' }).click();
+    await expect(page.getByText('Both changes completed.', { exact: false })).toBeVisible();
+    expect(world.sponsorRequests[1]!.calls.map((c) => c.selector)).toEqual(['execute_guardian_threshold', 'execute_remove_guardian'].map(selectorOf));
+    expect(BigInt(world.sponsorRequests[1]!.calls[0]!.data[1]!)).toBe(10n);
+  });
+
+  test('a removal that needs a lower threshold than the one proposed with it can still be finished', async ({ page }) => {
+    const world = await setup(page);
+    const guardian = (pubkey: string) => ({ kind: '0x' + BigInt(OWNER_KINDS.STARK).toString(16), pubkey: [pubkey], weight: 10 });
+    world.guardians = [guardian('0x111'), guardian('0x222'), guardian('0x333')];
+    world.guardianThreshold = 30;
+    await page.reload();
+    const remove = (key: string) => page.getByRole('row').filter({ hasText: key }).getByRole('button', { name: 'Remove' });
+    const elapse = () => { for (const op of world.pendingOps.values()) op.validAfter = Math.floor(Date.now() / 1000) - 1; };
+    // Two removals, which share the proposal of threshold 20.
+    await remove('0x222').click();
+    await confirm(page);
+    await expect(page.getByText('Removing device key (guardian 2) is proposed', { exact: false })).toBeVisible();
+    await expect(remove('0x222')).toHaveCount(0);
+    await remove('0x333').click();
+    await confirm(page);
+    await expect(page.getByText('Removing device key (guardian 3) is proposed', { exact: false })).toBeVisible();
+    expect(world.sponsorRequests[1]!.calls.map((c) => c.selector)).toEqual(['propose_remove_guardian'].map(selectorOf));
+    elapse();
+    await page.reload();
+    await page.getByRole('button', { name: 'Finish: removing device key (guardian 2) and requiring 20 to recover' }).click();
+    await expect(page.getByText('It can be completed once a recovery needs no more than 10 in total weight: change that first.', { exact: false })).toBeVisible();
+
+    // The second one now needs threshold 10. Only that is proposed: the removal already is.
+    await remove('0x333').click();
+    await expect(page.getByRole('alertdialog')).toContainText('The removal of this device key is already proposed. Without it your other guardians could not reach the number who must approve, so this also proposes to require a total weight of 10, which takes 48 hours.');
+    await confirm(page);
+    await expect(page.getByText('Requiring a total weight of 10 of 20 to recover is proposed', { exact: false })).toBeVisible();
+    expect(world.sponsorRequests[3]!.calls.map((c) => c.selector)).toEqual(['propose_guardian_threshold'].map(selectorOf));
+    elapse();
+    await page.reload();
+    await page.getByRole('button', { name: 'Finish: removing device key (guardian 3) and requiring 10 to recover' }).click();
+    await expect(page.getByText('Both changes completed.', { exact: false })).toBeVisible();
+    expect(world.guardians.filter(Boolean)).toHaveLength(1);
+  });
+
+  test('a guardian who became the last one goes 48 hours after the proposal, not 24', async ({ page }) => {
+    const world = await setup(page);
+    const guardian = (pubkey: string) => ({ kind: '0x' + BigInt(OWNER_KINDS.STARK).toString(16), pubkey: [pubkey], weight: 1 });
+    world.guardians = [guardian('0x111'), guardian('0x222')];
+    world.guardianThreshold = 1;
+    await page.reload();
+    await page.getByRole('row').filter({ hasText: '0x222' }).getByRole('button', { name: 'Remove' }).click();
+    await expect(page.getByRole('alertdialog').getByText('Remove this device key as a guardian? The removal takes 24 hours.', { exact: true })).toBeVisible();
+    await confirm(page);
+    await expect(page.getByText('Removing device key (guardian 2) is proposed', { exact: false })).toBeVisible();
+    const op = [...world.pendingOps.values()][0]!;
+    op.proposedAt = Math.floor(Date.now() / 1000) - 25 * 3600;
+    op.validAfter = op.proposedAt + 24 * 3600;
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Finish: removing device key (guardian 2)' })).toBeVisible();
+    world.guardians[0] = undefined;
+    await page.reload();
+    await expect(page.getByText('Removing device key (guardian 2) is proposed; it can be completed in 23 hours (')).toBeVisible();
   });
 
   test('guardians after a removed one are still listed', async ({ page }) => {

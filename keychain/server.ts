@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 // headers), passing on the client's address and the page's app key if it sent one. Settings come from the backend's local files:
 //   services/backend/.env.local       RPC_URL, AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID,
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
+// DISCORD_CLIENT_ID (environment only, optional) offers Discord.
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
 // KEYCHAIN_PROVER picks the pinned prover release (server-config.ts); unset is v1.1.2.
@@ -15,7 +16,8 @@ import { createHash } from 'node:crypto';
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
 import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, keychainLocales } from './server-config';
-import { mainnetIssuerRefusal } from '@kamui/shared/class-registry';
+import { DISCORD_CERTS, DISCORD_ISS } from '@kamui/shared/discord';
+import { classUpgrades, mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
 
 const ROOT = `${import.meta.dir}/..`;
@@ -73,10 +75,12 @@ if (measureProof) console.warn(`${chain.chain}: measure-only sign-in is offered 
 const prover = proverSetting(process.env.KEYCHAIN_PROVER);
 const PROVER_ASSETS = PROVERS[prover].assets;
 const appleClientId = process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '';
+// Off unless set: the class and its registry must know Discord's 4096-bit keys.
+const discordClientId = process.env.DISCORD_CLIENT_ID ?? '';
 // On mainnet the class's registry must hold the issuer's keys (class-registry.ts `issuers`): an
 // Apple button on a Google-only class would start sign-ins that can never prove.
 if (chain.chain === 'SN_MAIN' && chain.browserProving) {
-  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId });
+  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId, AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: discordClientId });
   if (setting) throw new Error(`CLASS_ISSUER_UNAVAILABLE ${setting}`);
 }
 // Public values only. The environment wins over the backend's files, which is how the browser
@@ -97,6 +101,8 @@ const config = {
     : process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID ?? '',
   // Optional. Without it the page does not offer "Continue with Apple".
   appleClientId,
+  // The same for "Continue with Discord".
+  discordClientId,
   // The keychain never reads a credential-bearing backend RPC URL from its secret file.
   rpcUrl: need((production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? chain.defaultRpcUrl, 'PUBLIC_RPC_URL'),
   // Optional second public node, used only when the first cannot serve a request.
@@ -113,6 +119,8 @@ const config = {
   // The languages the page speaks, so an app can tell whether its `lang` will be honoured. The
   // page reads the same list from <html data-locales> (below) before it fetches this file.
   locales: keychainLocales(process.env.KAMUI_UNREVIEWED_LOCALES),
+  // The upgrades src/upgrades.ts offers, from the class table.
+  upgrades: classUpgrades(chain.chain),
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',
   apiUrl: '/api',
   redirectUri,
@@ -166,13 +174,15 @@ if (chain.browserProving) {
 }
 config.proverReady = proverReady;
 if (production && chain.browserProving && !proverReady) throw new Error('PINNED_PROVER_ASSETS_REQUIRED');
-let script: string;
-if (production) script = await Bun.file(`${import.meta.dir}/dist/main.js`).text();
-else {
-  const build = await Bun.build({ entrypoints: [`${import.meta.dir}/src/main.ts`], target: 'browser' });
+/** A browser script of this keychain: built with the image in production, on startup otherwise. */
+async function browserScript(name: string): Promise<string> {
+  if (production) return Bun.file(`${import.meta.dir}/dist/${name}.js`).text();
+  const build = await Bun.build({ entrypoints: [`${import.meta.dir}/src/${name}.ts`], target: 'browser' });
   if (!build.success) throw new Error('KEYCHAIN_BUILD_FAILED');
-  script = await build.outputs[0]!.text();
+  return build.outputs[0]!.text();
 }
+// The page's script, and the Worker for the execution step of the login proof.
+const scripts = new Map([['/main.js', await browserScript('main')], ['/execution-worker.js', await browserScript('execution-worker')]]);
 // The theme (theme/README.md): KAMUI_THEME_DIR is a folder with tokens.css and fonts/*.woff2,
 // by default the one bundled with the keychain; KAMUI_THEME picks one of the names that
 // tokens.css offers (auto, the default, follows the device). The fonts served are exactly the
@@ -194,7 +204,7 @@ const csp = [
   "worker-src 'self'",
   "style-src 'self'",
   "font-src 'self'",
-  `connect-src 'self' data: ${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
+  `connect-src 'self' data: ${discordClientId ? `${DISCORD_ISS}/api/oauth2/token ${DISCORD_CERTS} ` : ''}${[...new Set([config.rpcUrl, config.rpcFallbackUrl, chain.proverRpcUrl, chain.proverRpcFallbackUrl].filter(Boolean).map(url => new URL(url).origin))].join(' ')} ${new URL(config.pepperUrl).origin}`,
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
@@ -248,7 +258,8 @@ Bun.serve({
       // ones loaded above.
       return new Response(chunked(file), { headers: { ...security, 'content-type': url.pathname.endsWith('.wasm') ? 'application/wasm' : /\.(mjs|js)$/.test(url.pathname) ? 'text/javascript' : 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' } });
     }
-    if (url.pathname === '/main.js') return respond(script, 'text/javascript');
+    const script = scripts.get(url.pathname);
+    if (script) return respond(script, 'text/javascript');
     if (url.pathname === '/style.css') return respond(style, 'text/css');
     if (url.pathname === TOKENS_PATH) return respond(tokens, 'text/css');
     // Theme deployments can replace a font at the same URL, so keep the default no-store.

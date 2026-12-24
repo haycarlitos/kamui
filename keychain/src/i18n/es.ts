@@ -32,6 +32,8 @@ export const es: Strings = {
   startAgain: 'Empezar de nuevo',
   reload: 'Recargar',
   googleOrApple: 'Google o Apple',
+  googleOrDiscord: 'Google o Discord',
+  googleAppleOrDiscord: 'Google, Apple o Discord',
 
   // time.ts
   now: 'ahora',
@@ -44,6 +46,7 @@ export const es: Strings = {
   days: (count: number, n: string) => `${n} ${count === 1 ? 'día' : 'días'}`,
   hours: (count: number, n: string) => `${n} ${count === 1 ? 'hora' : 'horas'}`,
   minutes: (count: number, n: string) => `${n} ${count === 1 ? 'minuto' : 'minutos'}`,
+  dayAtTime: (day: string, time: string) => `${day} a ${/^\D*0?1:/.test(time) ? 'la' : 'las'} ${time}`,
   seconds: (count: number, n: string) => `${n} ${count === 1 ? 'segundo' : 'segundos'}`,
   elapsedSeconds: (s: string) => `${s} s`,
   elapsedMinutesSeconds: (min: string, s: string) => `${min} min ${s} s`,
@@ -135,12 +138,17 @@ export const es: Strings = {
     'Tu cuenta nueva todavía no existe en Starknet, así que no se puede mover nada a ella. Créala primero y luego vuelve a intentarlo.',
   legacyClassNotDeployable:
     'Esta cuenta usa una versión anterior de Kamui, y ya no se crean cuentas de esa versión. Inicia sesión en la cuenta que ya tienes, o crea una en la versión actual.',
+  // Upgrading the account, paid by Kamui
+  upgradesDisabled: 'Kamui no está pagando actualizaciones de cuentas en esta red en este momento. No se envió nada.',
+  upgradeRefused: 'Tu cuenta no se puede actualizar a esta versión. Se queda en su versión actual.',
+  upgradeNotPending: 'Esta actualización ya no está abierta. Recarga la página.',
   tokenExpired: 'Tu inicio de sesión tardó demasiado y venció. Inicia sesión otra vez.',
   tokenTooOld: 'Tu inicio de sesión es demasiado antiguo para usarse. Inicia sesión otra vez.',
   tokenNotYetValid:
     'No se pudo verificar tu inicio de sesión porque el reloj de este dispositivo parece estar mal. Revisa la hora y luego inicia sesión otra vez.',
-  alreadyBeingSetUp:
-    'Tu cuenta ya se está configurando desde un inicio de sesión anterior. Espera un minuto y luego inicia sesión otra vez.',
+  earlierSignInProcessing:
+    'Kamui todavía está procesando un inicio de sesión anterior en tu cuenta. Puede tardar 10 minutos o más. Vuelve a iniciar sesión más tarde.',
+  jobConflict: 'Kamui no pudo relacionar esta solicitud con tu inicio de sesión. Inicia sesión otra vez.',
   recoveryInterrupted: 'Agregar este dispositivo se interrumpió del lado de Kamui. Inicia sesión otra vez.',
   recoverySuperseded: 'Otro inicio de sesión reemplazó a este. Inicia sesión otra vez.',
   recoveryReverted:
@@ -181,6 +189,10 @@ export const es: Strings = {
   revertGuardiansFull: 'Tu cuenta ya tiene todos los guardianes que admite. Quita uno primero.',
   revertNotOwner: 'Esa clave ya no es propietaria de tu cuenta. Recarga la página.',
   revertTooSoon: 'Se inició una recuperación de esta cuenta hace menos de 12 horas. Espera antes de iniciar otra.',
+  revertLastGuardian:
+    'Este es tu último guardián, así que quitarlo tarda 48 horas desde que lo propusiste. Vuelve a intentarlo entonces.',
+  revertGuardiansChanged:
+    'Tus guardianes cambiaron desde que se propuso esto, así que ya no se puede completar. Vuelve a proponerlo.',
   revertNotReady: 'El periodo de espera todavía no termina en Starknet. Vuelve a intentarlo en unos minutos.',
   revertStateChanged:
     'Tu cuenta cambió desde que se propuso esto, así que ya no se puede completar. Vuelve a proponerlo.',
@@ -395,6 +407,7 @@ export const es: Strings = {
     `Continúa con ${services} para crear tu cuenta, o para agregar este dispositivo a la cuenta que ya tienes.`,
   continueWithGoogle: 'Continuar con Google',
   continueWithApple: 'Continuar con Apple',
+  continueWithDiscord: 'Continuar con Discord',
   firstSignInNote:
     'El primer inicio de sesión en un dispositivo tarda unos minutos y termina todos los permisos de sesión de tus sitios, en todos tus dispositivos. Requiere un navegador Chromium de escritorio reciente, con 8 GB de memoria recomendados.',
   storageCanDisappear:
@@ -407,6 +420,7 @@ export const es: Strings = {
   measureNote:
     'Solo para pruebas en esta red. Inicia sesión con una cuenta que ya exista en Sepolia: este navegador genera la prueba de inicio de sesión, muestra cuánto tardó y se detiene. No se envía nada a Starknet y este dispositivo no se agrega a la cuenta.',
   measureWithGoogle: 'Medir con Google',
+  measureWithDiscord: 'Medir con Discord',
   moreWaysToSignIn: 'Más formas de iniciar sesión',
   recoverWithGuardian: 'Recuperar con un guardián',
   lostKeyAndPasskeys: '¿Perdiste la clave de este dispositivo y tus llaves de acceso?',
@@ -535,23 +549,27 @@ export const es: Strings = {
   guardianProposed: 'Guardián propuesto. Vuelve en 48 horas para terminar de agregarlo.',
   guardiansExplained: (days: string) =>
     `Los guardianes pueden recuperar esta cuenta juntos si pierdes a todos los propietarios: cuando suficientes aprueban, se agrega un propietario nuevo después de ${days} días, a menos que lo canceles. Un guardián nunca firma por tu cuenta. Agregar uno tarda 48 horas.`,
-  recoveryStarted: (kind: string, when: string) =>
-    `Tus guardianes iniciaron una recuperación de esta cuenta hacia un propietario nuevo (${kind}). La recuperación ${when}. Si no fuiste tú, cancélala: así el propietario nuevo nunca se agrega y ninguna aprobación sirve.`,
   cancelRecovery: 'Cancelar esta recuperación',
-  cancelRecoveryQuestion:
-    '¿Cancelar la recuperación que iniciaron tus guardianes? Pueden iniciar otra después de doce horas.',
   yesCancelIt: 'Sí, cancelarla',
   cancellingRecovery: 'Cancelando la recuperación…',
-  recoveryCancelled:
-    'Recuperación cancelada. Tus permisos de sesión y tus guardianes no cambiaron; quita a cualquier guardián en el que ya no confíes.',
+  recoveryCancelled: 'Recuperación cancelada.',
   noGuardians: 'Tu cuenta no tiene guardianes.',
   columnKey: 'Clave',
   columnWeight: 'Peso',
   remove: 'Quitar',
-  removeGuardianQuestion: (kind: string) => `¿Quitar a este guardián (${kind})? Quitarlo tarda 24 horas.`,
+  removeGuardianQuestion: (kind: string) => `¿Quitar a este guardián (${kind})?`,
+  removalAlreadyProposed: (kind: string) => `Ya se propuso quitar a este guardián (${kind}).`,
+  removalLowersCounted: (lower: string, left: string) =>
+    `Sin este guardián, los demás no podrían reunir las aprobaciones necesarias, así que esto también propone pedir la aprobación de ${lower} de los que quedan (${left}), un cambio que tarda 48 horas. Vuelve entonces y termina los dos cambios juntos: si solo se completa el primero, este guardián podría iniciar una recuperación con menos aprobaciones.`,
+  removalLowersWeighted: (lower: string) =>
+    `Sin este guardián, los demás no podrían reunir las aprobaciones necesarias, así que esto también propone pedir un peso total de ${lower}, un cambio que tarda 48 horas. Vuelve entonces y termina los dos cambios juntos: si solo se completa el primero, este guardián podría iniciar una recuperación con menos aprobaciones.`,
+  removalTakes24: 'Quitarlo tarda 24 horas.',
+  removalLastGuardian:
+    'Es el último que tienes, así que quitarlo tarda 48 horas. Después, ningún guardián podrá recuperar tu cuenta.',
   yesRemoveIt: 'Sí, quitar',
   proposingRemoval: 'Proponiendo que se quite…',
   removalProposed: 'Se propuso quitarlo. Vuelve en 24 horas para terminar.',
+  removalProposed48: 'Se propuso quitarlo. Vuelve en 48 horas para terminar.',
   thresholdCounted: (threshold: string, guardians: string) =>
     `Una recuperación necesita la aprobación de ${threshold} de ${guardians}.`,
   thresholdWeighted: (threshold: string, total: string) =>
@@ -572,6 +590,14 @@ export const es: Strings = {
   completingChange: 'Completando el cambio…',
   changeCompleted: 'Cambio completado.',
   pendingProposed: (what: string, when: string) => `${what}: está propuesto; se puede completar ${when}.`,
+  finishRemoveAndLower: (label: string, threshold: string) =>
+    `Terminar: quitar a ${label} y pedir ${threshold} para recuperar`,
+  completingBoth: 'Completando los dos cambios…',
+  bothCompleted: 'Los dos cambios se completaron.',
+  removalWaitsCounted: (label: string, count: number, n: string) =>
+    `Quitar a ${label}: está propuesto. Se puede completar cuando una recuperación no necesite más de ${n} ${count === 1 ? 'guardián' : 'guardianes'}: cambia eso primero.`,
+  removalWaitsWeighted: (label: string, weight: string) =>
+    `Quitar a ${label}: está propuesto. Se puede completar cuando una recuperación no necesite un peso total mayor de ${weight}: cambia eso primero.`,
   walletLabel: (wallet: string) => `${wallet} (billetera de Starknet)`,
   addGuardianButton: (label: string) => `Agregar a ${label} como guardián`,
   addGuardianQuestion: (label: string) =>
@@ -902,6 +928,89 @@ export const es: Strings = {
     '¿Terminar la mudanza? Esta página luego muestra solo la cuenta nueva; la anterior se queda en Starknet tal como está.',
   listSeparator: ', ',
 
+  // recovery-notice.ts, recovery-controller.ts: a pending recovery, shown and cancelled
+  overrideRecoveryHeading: 'Alguien está intentando recuperar esta cuenta',
+  guardianRecoveryHeading: 'Tus guardianes están recuperando esta cuenta',
+  overrideRecoveryStarted: (started: string, service: string) =>
+    `El ${started} se usó un inicio de sesión con tu cuenta de ${service} en otra aplicación para agregar un dispositivo nuevo a esta cuenta.`,
+  overrideRecoveryNotYou:
+    'Si no fuiste tú, cancélala ahora. Si iniciaste una recuperación, comprueba que esta hora coincida.',
+  guardianRecoveryStarted: (started: string) => `El ${started} aprobaron un propietario nuevo.`,
+  guardianRecoveryNotAsked: 'Si no lo pediste, cancela esta recuperación ahora.',
+  recoveryControlAnyMoment: 'Puede obtener el control en cualquier momento.',
+  recoveryControlIn: (left: string) => `Tiempo que falta para que obtenga el control: ${left}.`,
+  recoveryControlUntil: (until: string) => `Puede obtener el control en cualquier momento, hasta el ${until}.`,
+  recoveryControlUnless: (left: string, at: string) => `Obtiene el control en ${left} (${at}), a menos que canceles.`,
+  recoveryStartedAgain: (service: string) =>
+    `Ya cancelaste una antes. Si tampoco iniciaste esta, deja de usar cualquier aplicación en la que hayas iniciado sesión hace poco con ${service}, y revisa si en tu cuenta de ${service} hay inicios de sesión que no reconoces.`,
+  newDeviceNotAdded: 'El dispositivo nuevo no se agregó. Tus aplicaciones siguen conectadas.',
+  guardiansMayStartAnother:
+    'Es posible que puedan iniciar otra de inmediato. Quita a cualquier guardián en el que ya no confíes: tarda 24 horas.',
+  recoveryMayStartAgain:
+    'Vuelve a abrir esta página antes de siete días. Alguien puede iniciar otra recuperación, y una nueva también espera siete días.',
+  recoveryNotStartedByYou: (service: string) =>
+    `Si no la iniciaste, deja de usar cualquier aplicación en la que hayas iniciado sesión hace poco con ${service}, y revisa si en tu cuenta de ${service} hay inicios de sesión que no reconoces.`,
+  isPreviousAccount: (account: string) => `Esta es tu cuenta anterior, ${account}.`,
+  recoveryUnchecked: 'Kamui no pudo comprobar si alguien está recuperando esta cuenta.',
+  previousRecoveryUnchecked: (account: string) =>
+    `Kamui no pudo comprobar si alguien está recuperando tu cuenta anterior, ${account}.`,
+  checkingAgain: 'Revisando…',
+  seeDetails: 'Ver detalles',
+  lookingItUp: 'Buscando…',
+  rowNewKey: 'Clave nueva',
+  rowNewOwner: 'Propietario nuevo',
+  rowStarted: 'Inicio',
+  rowGetsControl: 'Obtiene el control',
+  transactionNotFound: 'Kamui no la encontró. Cierra y abre Detalles para volver a intentarlo.',
+  newKeyNotFound: 'Kamui no la encontró.',
+  ownersChangedHeading: 'Los propietarios de esta cuenta cambiaron',
+  ownersChangedSinceCancel: (day: string) =>
+    `Desde que cancelaste una recuperación el ${day}, se agregó o se quitó un propietario.`,
+  ownersChangedSince: (day: string) => `Desde el ${day}, se agregó o se quitó un propietario.`,
+  recoveryFinishedFirst: 'La recuperación terminó antes de que se pudiera cancelar, y se agregó un propietario.',
+  checkOwnersBelow: 'Revisa la lista de abajo y quita a los que no reconozcas.',
+  cancelUncertain:
+    'Kamui no pudo confirmar la cancelación, así que pudo haberse completado o no. Espera un minuto y vuelve a pulsar "Cancelar esta recuperación": Kamui lo comprueba primero.',
+  cancelUnread:
+    'La cancelación se completó, pero Kamui no pudo volver a leer tu cuenta para comprobarlo. Recarga esta página en un minuto.',
+
+  // upgrades.ts: upgrading the account in place
+  upgradeAvailable: 'Hay una versión nueva de Kamui',
+  upgradeSameAccount: 'Tu dirección, tus tokens y tus NFT siguen siendo los mismos. No hay nada que mover.',
+  upgradeTakes:
+    'La actualización tarda 48 horas. Hasta que termine, tu cuenta funciona como antes, y cualquier dispositivo con la sesión iniciada en ella puede cancelarla. Iniciar sesión en un dispositivo nuevo, o agregar o quitar un propietario, también la cancela.',
+  upgradeExpired: 'Tu última actualización no se terminó a tiempo y caducó. Puedes volver a iniciarla.',
+  upgradeOwnersChanged:
+    'Tu última actualización se canceló porque cambiaron los propietarios de tu cuenta. Puedes volver a iniciarla.',
+  upgradeUnchecked:
+    'Kamui no pudo comprobar si hay una actualización de tu cuenta en espera. Recarga la página para volver a intentarlo.',
+  startUpgrade: 'Iniciar la actualización',
+  startUpgradeQuestion:
+    '¿Iniciar la actualización a la versión nueva? Podrás terminarla en 48 horas, y cualquiera de tus dispositivos puede cancelarla hasta entonces.',
+  yesStartIt: 'Sí, iniciarla',
+  startingUpgrade: 'Iniciando la actualización…',
+  upgradeStarted: 'Actualización iniciada. Vuelve en 48 horas para terminarla.',
+  upgradeWithdrawn: 'Kamui retiró esta versión, así que no se puede terminar ahora.',
+  upgradeFinishNow: (until: string) => `Se puede terminar ahora, hasta el ${until}.`,
+  upgradeFinishLater: (when: string) => `Se puede terminar ${when}.`,
+  upgradeReadyHeading: 'Tu actualización está lista',
+  upgradeWaitingHeading: 'Tu actualización está en espera',
+  upgradeStartedHere: 'Iniciaste una actualización a la versión nueva de Kamui desde este dispositivo.',
+  upgradeWaitingNote:
+    'Tu cuenta funciona como antes hasta que la actualización termine. Cualquier dispositivo con la sesión iniciada en ella puede cancelarla. Iniciar sesión en un dispositivo nuevo, o agregar o quitar un propietario, también la cancela.',
+  upgradeStartedElsewhere:
+    'Hay una actualización de tu cuenta en espera y, hasta donde Kamui puede saber, no se inició desde este dispositivo.',
+  upgradeVersionUnknown: 'Es a una versión que este sitio no conoce.',
+  upgradeNotYou:
+    'Si no la iniciaste en otro dispositivo, cancélala ahora y luego quita a todos los propietarios que no reconozcas.',
+  cancelUpgrade: 'Cancelar la actualización',
+  cancelUpgradeQuestion: '¿Cancelar la actualización? Tu cuenta se queda en la versión que usa ahora.',
+  cancellingUpgrade: 'Cancelando la actualización…',
+  upgradeCancelled: 'Actualización cancelada. Tu cuenta se queda en la versión que usa ahora.',
+  finishUpgrade: 'Terminar la actualización',
+  finishingUpgrade: 'Terminando la actualización…',
+  upgradeFinished: 'Actualización terminada. Tu cuenta usa la versión nueva de Kamui.',
+
   // guardians.ts
   guardianNumbered: (kind: string, n: string) => `${kind} (guardián ${n})`,
   thresholdLabelCounted: (n: string, of: string) => `${n} de ${of} para recuperar`,
@@ -911,9 +1020,6 @@ export const es: Strings = {
     `La cuenta de ${wallet} no muestra una única clave de firma, así que no puede ser guardián.`,
   walletCannotGuard: (wallet: string) =>
     `${wallet} no firmó con la única clave de firma de su cuenta, así que no podría aprobar una recuperación y no puede ser guardián. No se admiten billeteras con guardián (como Argent Shield), con firmante de hardware o con varios firmantes.`,
-  recoveryNeverCompleted: 'nunca se completó y ya no puede completarse',
-  recoveryCompletableNow: 'se puede completar ahora',
-  recoveryCompletableIn: (when: string) => `se puede completar ${when}`,
 
   // recover-guardian.ts
   accountAddress: 'Dirección de la cuenta',
@@ -960,7 +1066,8 @@ export const es: Strings = {
     'El periodo de espera ya pasó. Vuelve a revisar cuando se pueda leer Starknet; completar la recuperación agrega entonces la clave de este dispositivo como propietaria.',
   recoveryComplete:
     'Recuperación completa: la clave de este dispositivo ahora es propietaria de tu cuenta, y todos sus permisos de sesión terminaron.',
-  recoveryIsComplete: 'La recuperación está completa: la clave de este dispositivo es propietaria de la cuenta.',
+  recoveryIsComplete:
+    'La recuperación está completa: la clave de este dispositivo es propietaria de la cuenta. Las claves de los dispositivos perdidos también siguen siendo propietarias: abre la cuenta y quítalas.',
   openAccount: 'Abrir la cuenta',
   recoveryNotInFlight:
     'Esta recuperación no está en curso: nunca se inició, un propietario la canceló o se borró. La clave creada aquí nunca se agregó.',

@@ -52,23 +52,18 @@ export async function addPasskey(page: HomeAccount, status: (text: string) => vo
   status(retire ? t.addingPasskeyRetiring : t.addingPasskey);
   const calls = [addOwnerOfKindCall(record.account, signer.kind, signer.pubkey, acceptance)];
   if (retire) calls.push(removeOwnerCall(record.account, retire));
+  const credentialId = toBase64Url(passkey.credentialId);
+  const publicKey = { x: bytesToHex(passkey.publicKey.x), y: bytesToHex(passkey.publicKey.y) };
   await actions.send(calls, retire ? t.passkeyReplacedKey : t.passkeyAdded, async () => {
     if ((await reader.ownerSlot(signer.kind, signer.pubkey)) === null) throw new Error(t.passkeyNotShown);
-  });
-  const publicKey = { x: bytesToHex(passkey.publicKey.x), y: bytesToHex(passkey.publicKey.y) };
-  if (retire) {
     // The two calls were one transaction, so the device key is gone if the passkey is there. Keep
-    // the account and its recovery file; only who signs changes.
-    await saveLogin(
-      { kind: 'WEBAUTHN_P256', credentialId: toBase64Url(passkey.credentialId), publicKey, signCount: 0 },
-      record,
-    );
-  }
-  const credentialId = toBase64Url(passkey.credentialId);
-  await saveKnownPasskeys([
-    ...known.filter((entry) => entry.credentialId !== credentialId),
-    { account: record.account, credentialId, publicKey },
-  ]).catch(() => {});
+    // the account and its recovery file; only who signs changes. Before anything else is waited for.
+    if (retire) await saveLogin({ kind: 'WEBAUTHN_P256', credentialId, publicKey, signCount: 0 }, record);
+    await saveKnownPasskeys([
+      ...known.filter((entry) => entry.credentialId !== credentialId),
+      { account: record.account, credentialId, publicKey },
+    ]).catch(() => {});
+  });
 }
 
 /**

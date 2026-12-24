@@ -141,6 +141,18 @@ describe('moving funds to the new account (a sweep)',()=>{
     }
     expect(seen.rpc).toBe(0);expect(seen.debits).toBe(0);
   });
+  test('the recipient may be an older account of this user upgraded to the current class, never one still on an older class',async()=>{
+    const upgraded=accountAddress(aud,identity,'0x888');
+    const setup=(runs:string,known=[classHash,legacyClass,'0x888'])=>{const made=sweepContext();made.ctx.knownClassHashes=known;made.classes.set(BigInt(upgraded),runs);return made;};
+    const good=setup(classHash);
+    expect(await sponsorWalletManagement(signed([transfer(STRK_TOKEN,upgraded)],'0x48'),good.ctx)).toEqual({transaction_hash:'0xabc'});
+    forgetRelayerNonce(good.ctx.relayer);
+    const stale=setup('0x888');
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN,upgraded)],'0x49'),stale.ctx)).rejects.toThrow('SWEEP_RECIPIENT');
+    const unserved=setup(classHash,[classHash,legacyClass]);
+    await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN,upgraded)],'0x4a'),unserved.ctx)).rejects.toThrow('SWEEP_RECIPIENT');
+    for(const {seen} of [stale,unserved]) {expect(seen.estimated).toBe(0);expect(seen.sent).toBe(0);}
+  });
   test('the recipient must be this user\'s deployed account on the current class, and the sender a legacy account',async()=>{
     const other=sweepContext();
     await expect(sponsorWalletManagement(signed([transfer(STRK_TOKEN,accountAddress(aud,'0x78',classHash))],'0x44'),other.ctx)).rejects.toThrow('SWEEP_RECIPIENT');
@@ -389,6 +401,17 @@ test('the guardian set and the veto are management calls; recovery initiation an
     ['initiate_guardian_recovery',[kind,'0x1','0x5','0x6a4f','0x0']],['finalize_guardian_recovery',[kind,'0x1','0x5']],['clear_expired_guardian_recovery',[]],
   ];
   for(const [entrypoint,calldata] of badCalldata) expect(()=>parseWalletManagement(signed([{contractAddress:account,entrypoint,calldata}]),chainId,now)).toThrow('WALLET_CALL_NOT_ALLOWED');
+});
+
+test('cancelling a pending recovery is paid for the account itself, with no data', async () => {
+  const cancel = (to: string, calldata: string[] = []) => signed([{ contractAddress: to, entrypoint: 'cancel_override_recovery', calldata }]);
+  const { ctx, seen } = context();
+  for (const refused of [cancel(account, ['0x1']), cancel('0x999')]) {
+    await expect(sponsorWalletManagement(refused, ctx)).rejects.toThrow('WALLET_CALL_NOT_ALLOWED');
+  }
+  expect(seen.rpc).toBe(0); expect(seen.debits).toBe(0); expect(seen.sent).toBe(0);
+  expect(await sponsorWalletManagement(cancel(account), ctx)).toEqual({ transaction_hash: '0xabc' });
+  expect(seen.debits).toBe(1); expect(seen.sent).toBe(1);
 });
 
 test('the relayer signs, checks against the ceiling and debits the wallet margins, not starknet.js\'s 50 percent',async()=>{

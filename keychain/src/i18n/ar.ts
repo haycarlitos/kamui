@@ -50,6 +50,8 @@ export const ar: Strings = {
   startAgain: 'البدء من جديد',
   reload: 'إعادة التحميل',
   googleOrApple: 'Google أو Apple',
+  googleOrDiscord: 'Google أو Discord',
+  googleAppleOrDiscord: 'Google أو Apple أو Discord',
 
   // time.ts
   now: 'الآن',
@@ -62,6 +64,7 @@ export const ar: Strings = {
   days: (count: number, n: string) => counted(count, n, ['يوم', 'يومان', 'أيام', 'يومًا']),
   hours: (count: number, n: string) => counted(count, n, ['ساعة', 'ساعتان', 'ساعات', 'ساعة']),
   minutes: (count: number, n: string) => counted(count, n, ['دقيقة', 'دقيقتان', 'دقائق', 'دقيقة']),
+  dayAtTime: (day: string, time: string) => `${day} الساعة ${time}`,
   seconds: (count: number, n: string) => counted(count, n, ['ثانية', 'ثانيتان', 'ثوانٍ', 'ثانية']),
   elapsedSeconds: (s: string) => `${s} ث`,
   elapsedMinutesSeconds: (min: string, s: string) => `${min} د ${s} ث`,
@@ -147,10 +150,16 @@ export const ar: Strings = {
     'حسابك الجديد غير موجود على Starknet بعد، لذا لا يمكن نقل أي شيء إليه. أنشئه أولًا، ثم حاول مرة أخرى.',
   legacyClassNotDeployable:
     'يعمل هذا الحساب بإصدار أقدم من Kamui، ولم تعد الحسابات من هذا الإصدار تُنشأ. سجّل الدخول إلى الحساب الذي لديك، أو أنشئ حسابًا بالإصدار الحالي.',
+  // Upgrading the account, paid by Kamui
+  upgradesDisabled: 'لا يدفع Kamui رسوم ترقية الحسابات على هذه الشبكة الآن. لم يُرسل أي شيء.',
+  upgradeRefused: 'لا يمكن ترقية حسابك إلى هذا الإصدار. يبقى على إصداره الحالي.',
+  upgradeNotPending: 'لم تعد هذه الترقية مفتوحة. أعد تحميل الصفحة.',
   tokenExpired: 'استغرق تسجيل دخولك وقتًا طويلًا وانتهت صلاحيته. سجّل الدخول مرة أخرى.',
   tokenTooOld: 'تسجيل دخولك قديم جدًا ولا يمكن استخدامه. سجّل الدخول مرة أخرى.',
   tokenNotYetValid: 'تعذّر التحقق من تسجيل دخولك لأن ساعة هذا الجهاز تبدو خاطئة. تحقق من الوقت، ثم سجّل الدخول مرة أخرى.',
-  alreadyBeingSetUp: 'يجري إعداد حسابك بالفعل من تسجيل دخول سابق. انتظر دقيقة، ثم سجّل الدخول مرة أخرى.',
+  earlierSignInProcessing:
+    'لا يزال Kamui يعالج تسجيل دخول سابقًا إلى حسابك. قد يستغرق ذلك 10 دقائق أو أكثر. حاول تسجيل الدخول مرة أخرى لاحقًا.',
+  jobConflict: 'لم يتمكن Kamui من مطابقة هذا الطلب مع تسجيل دخولك. سجّل الدخول مرة أخرى.',
   recoveryInterrupted: 'توقفت إضافة هذا الجهاز من جهة Kamui. سجّل الدخول مرة أخرى.',
   recoverySuperseded: 'حلّ تسجيل دخول آخر محل هذا التسجيل. سجّل الدخول مرة أخرى.',
   recoveryReverted:
@@ -186,6 +195,8 @@ export const ar: Strings = {
   revertGuardiansFull: 'لدى حسابك بالفعل أكبر عدد ممكن من الأوصياء. أزل أحدهم أولًا.',
   revertNotOwner: 'لم يعد هذا المفتاح مالكًا لحسابك. أعد تحميل الصفحة.',
   revertTooSoon: 'بدأت استعادة لهذا الحساب قبل أقل من 12 ساعة. انتظر قبل أن تبدأ استعادة أخرى.',
+  revertLastGuardian: 'هذا آخر وصي لديك، لذا تستغرق إزالته 48 ساعة من وقت اقتراحها. حاول مرة أخرى عندها.',
+  revertGuardiansChanged: 'تغيّر أوصياؤك منذ اقتراح هذا، لذا لم يعد إكماله ممكنًا. اقترحه من جديد.',
   revertNotReady: 'لم تنتهِ فترة الانتظار على Starknet بعد. حاول مرة أخرى بعد بضع دقائق.',
   revertStateChanged: 'تغيّر حسابك منذ اقتراح هذا التغيير، فلم يعد بالإمكان إكماله. اقترحه مرة أخرى.',
   revertRecoveryPending: 'توجد استعادة جارية لهذا الحساب بالفعل.',
@@ -379,6 +390,7 @@ export const ar: Strings = {
     `تابع عبر ${services} لإنشاء حسابك، أو لإضافة هذا الجهاز إلى الحساب الذي لديك.`,
   continueWithGoogle: 'المتابعة عبر Google',
   continueWithApple: 'المتابعة عبر Apple',
+  continueWithDiscord: 'المتابعة عبر Discord',
   firstSignInNote:
     'يستغرق أول تسجيل دخول على جهاز بضع دقائق، وينهي كل جلسة لدى مواقعك على كل جهاز. يتطلب متصفح Chromium حديثًا على كمبيوتر، ويُنصح بذاكرة 8 GB.',
   storageCanDisappear:
@@ -391,6 +403,7 @@ export const ar: Strings = {
   measureNote:
     'للاختبار على هذه الشبكة فقط. سجّل الدخول بحساب موجود بالفعل على Sepolia: يُنشئ هذا المتصفح إثبات تسجيل الدخول، ويعرض المدة التي استغرقها، ثم يتوقف. لا يُرسل أي شيء إلى Starknet ولا يُضاف هذا الجهاز إلى الحساب.',
   measureWithGoogle: 'القياس عبر Google',
+  measureWithDiscord: 'القياس عبر Discord',
   moreWaysToSignIn: 'طرق أخرى لتسجيل الدخول',
   recoverWithGuardian: 'الاستعادة بمساعدة وصي',
   lostKeyAndPasskeys: 'فقدت مفتاح هذا الجهاز ومفاتيح المرور؟',
@@ -511,21 +524,26 @@ export const ar: Strings = {
   guardianProposed: 'تم اقتراح الوصي. عد بعد 48 ساعة لإكمال إضافته.',
   guardiansExplained: (days: string) =>
     `يستطيع الأوصياء معًا استعادة هذا الحساب إذا فقدت كل مالكيه: عندما يوافق عدد كافٍ منهم، يُضاف مالك جديد بعد فترة انتظار مدتها ${days} من الأيام، ما لم تلغِ ذلك. لا يوقّع الوصي عن حسابك أبدًا. تستغرق إضافة وصي 48 ساعة.`,
-  recoveryStarted: (kind: string, when: string) =>
-    `بدأ أوصياؤك استعادة هذا الحساب إلى مالك جديد (${kind})، وهي ${when}. إذا لم تكن أنت من طلبها، فألغها: عندها لا يُضاف المالك الجديد أبدًا وتفقد كل موافقة قيمتها.`,
   cancelRecovery: 'إلغاء هذه الاستعادة',
-  cancelRecoveryQuestion: 'أتريد إلغاء الاستعادة التي بدأها أوصياؤك؟ يستطيعون بدء استعادة أخرى بعد اثنتي عشرة ساعة.',
   yesCancelIt: 'نعم، ألغها',
   cancellingRecovery: 'جارٍ إلغاء الاستعادة…',
-  recoveryCancelled: 'أُلغيت الاستعادة. لم تتغير جلساتك وأوصياؤك؛ أزل أي وصي لم تعد تثق به.',
+  recoveryCancelled: 'أُلغيت الاستعادة.',
   noGuardians: 'ليس لحسابك أوصياء.',
   columnKey: 'المفتاح',
   columnWeight: 'الوزن',
   remove: 'إزالة',
-  removeGuardianQuestion: (kind: string) => `أتريد إزالة هذا الوصي (${kind})؟ تستغرق الإزالة 24 ساعة.`,
+  removeGuardianQuestion: (kind: string) => `أتريد إزالة هذا الوصي (${kind})؟`,
+  removalAlreadyProposed: (kind: string) => `إزالة هذا الوصي (${kind}) مقترحة بالفعل.`,
+  removalLowersCounted: (lower: string, left: string) =>
+    `من دون هذا الوصي لا يستطيع الأوصياء الآخرون بلوغ عدد الموافقات المطلوب، لذا يُقترح أيضًا اشتراط موافقة ${lower} من المتبقين (${left})، ويستغرق ذلك 48 ساعة. عد عندها وأكمل التغييرين معًا: إذا اكتمل الأول وحده، فقد يتمكن هذا الوصي من بدء استعادة بموافقات أقل.`,
+  removalLowersWeighted: (lower: string) =>
+    `من دون هذا الوصي لا يستطيع الأوصياء الآخرون بلوغ عدد الموافقات المطلوب، لذا يُقترح أيضًا اشتراط وزن إجمالي قدره ${lower}، ويستغرق ذلك 48 ساعة. عد عندها وأكمل التغييرين معًا: إذا اكتمل الأول وحده، فقد يتمكن هذا الوصي من بدء استعادة بموافقات أقل.`,
+  removalTakes24: 'تستغرق الإزالة 24 ساعة.',
+  removalLastGuardian: 'إنه آخر وصي لديك، لذا تستغرق الإزالة 48 ساعة. بعدها لا يستطيع أي وصي استعادة حسابك.',
   yesRemoveIt: 'نعم، أزله',
   proposingRemoval: 'جارٍ اقتراح الإزالة…',
   removalProposed: 'تم اقتراح الإزالة. عد بعد 24 ساعة لإكمالها.',
+  removalProposed48: 'تم اقتراح الإزالة. عد بعد 48 ساعة لإكمالها.',
   thresholdCounted: (threshold: string, guardians: string) =>
     `يجب أن يوافق ${threshold} من ${guardians} على أي استعادة.`,
   thresholdWeighted: (threshold: string, total: string) =>
@@ -546,6 +564,13 @@ export const ar: Strings = {
   completingChange: 'جارٍ إكمال التغيير…',
   changeCompleted: 'اكتمل التغيير.',
   pendingProposed: (what: string, when: string) => `${what}: مقترح، ويمكن إكماله ${when}.`,
+  finishRemoveAndLower: (label: string, threshold: string) => `إكمال: إزالة ${label} واشتراط ${threshold} للاستعادة`,
+  completingBoth: 'جارٍ إكمال التغييرين…',
+  bothCompleted: 'اكتمل التغييران.',
+  removalWaitsCounted: (label: string, count: number, n: string) =>
+    `إزالة ${label}: مقترحة. يمكن إكمالها عندما لا تتطلب الاستعادة أكثر من ${counted(count, n, ['وصي', 'وصيين', 'أوصياء', 'وصيًا'])}: غيّر ذلك أولًا.`,
+  removalWaitsWeighted: (label: string, weight: string) =>
+    `إزالة ${label}: مقترحة. يمكن إكمالها عندما لا تتطلب الاستعادة وزنًا إجماليًا يزيد على ${weight}: غيّر ذلك أولًا.`,
   walletLabel: (wallet: string) => `${wallet} (محفظة Starknet)`,
   addGuardianButton: (label: string) => `إضافة ${label} وصيًا`,
   addGuardianQuestion: (label: string) =>
@@ -856,6 +881,84 @@ export const ar: Strings = {
     'أتريد إنهاء الانتقال؟ لن تعرض هذه الصفحة بعد ذلك إلا الحساب الجديد؛ ويبقى الحساب السابق على Starknet كما هو.',
   listSeparator: '، ',
 
+  // recovery-notice.ts, recovery-controller.ts: a pending recovery, shown and cancelled
+  overrideRecoveryHeading: 'هناك من يحاول استعادة هذا الحساب',
+  guardianRecoveryHeading: 'يعمل أوصياؤك على استعادة هذا الحساب',
+  overrideRecoveryStarted: (started: string, service: string) =>
+    `في ${started} استُخدم تسجيل دخول بحسابك على ${service} في تطبيق آخر لإضافة جهاز جديد إلى هذا الحساب.`,
+  overrideRecoveryNotYou: 'إذا لم تكن أنت من بدأها، فألغها الآن. وإذا بدأت استعادة بنفسك، فتأكد من تطابق هذا الوقت.',
+  guardianRecoveryStarted: (started: string) => `في ${started} وافقوا على مالك جديد.`,
+  guardianRecoveryNotAsked: 'إذا لم تطلب ذلك، فألغِ هذه الاستعادة الآن.',
+  recoveryControlAnyMoment: 'يمكن أن تنتقل السيطرة إلى الجهة الجديدة في أي لحظة.',
+  recoveryControlIn: (left: string) => `الوقت المتبقي قبل انتقال السيطرة إلى الجهة الجديدة: ${left}.`,
+  recoveryControlUntil: (until: string) => `يمكن أن تنتقل السيطرة إلى الجهة الجديدة في أي لحظة، حتى ${until}.`,
+  recoveryControlUnless: (left: string, at: string) =>
+    `إذا لم تلغِها، فستنتقل السيطرة إلى الجهة الجديدة. الوقت المتبقي: ${left} (${at}).`,
+  recoveryStartedAgain: (service: string) =>
+    `ألغيت استعادة من قبل. إذا لم تبدأ هذه أيضًا، فتوقف عن استخدام أي تطبيق سجّلت الدخول إليه مؤخرًا عبر ${service}، وتحقق من حسابك على ${service} بحثًا عن عمليات تسجيل دخول لا تعرفها.`,
+  newDeviceNotAdded: 'لم يُضف الجهاز الجديد. تبقى تطبيقاتك متصلة.',
+  guardiansMayStartAnother:
+    'قد يستطيع أوصياؤك بدء استعادة أخرى فورًا. أزل أي وصي لم تعد تثق به: تستغرق الإزالة 24 ساعة.',
+  recoveryMayStartAgain:
+    'افتح هذه الصفحة مرة أخرى خلال سبعة أيام. قد تُبدأ استعادة من جديد، والاستعادة الجديدة تنتظر سبعة أيام أيضًا.',
+  recoveryNotStartedByYou: (service: string) =>
+    `إذا لم تبدأها أنت، فتوقف عن استخدام أي تطبيق سجّلت الدخول إليه مؤخرًا عبر ${service}، وتحقق من حسابك على ${service} بحثًا عن عمليات تسجيل دخول لا تعرفها.`,
+  isPreviousAccount: (account: string) => `هذا حسابك السابق، ${account}.`,
+  recoveryUnchecked: 'لم يتمكن Kamui من التحقق مما إذا كان هناك من يستعيد هذا الحساب.',
+  previousRecoveryUnchecked: (account: string) =>
+    `لم يتمكن Kamui من التحقق مما إذا كان هناك من يستعيد حسابك السابق، ${account}.`,
+  checkingAgain: 'جارٍ التحقق…',
+  seeDetails: 'عرض التفاصيل',
+  lookingItUp: 'جارٍ البحث…',
+  rowNewKey: 'المفتاح الجديد',
+  rowNewOwner: 'المالك الجديد',
+  rowStarted: 'البدء',
+  rowGetsControl: 'انتقال السيطرة',
+  transactionNotFound: 'لم يعثر Kamui عليها. أغلق التفاصيل وافتحها للمحاولة مرة أخرى.',
+  newKeyNotFound: 'لم يعثر Kamui عليه.',
+  ownersChangedHeading: 'تغيّر مالكو هذا الحساب',
+  ownersChangedSinceCancel: (day: string) => `منذ أن ألغيت استعادة في ${day}، أُضيف مالك أو أُزيل.`,
+  ownersChangedSince: (day: string) => `منذ ${day}، أُضيف مالك أو أُزيل.`,
+  recoveryFinishedFirst: 'اكتملت الاستعادة قبل أن يمكن إلغاؤها، وأُضيف مالك.',
+  checkOwnersBelow: 'راجع القائمة أدناه وأزل كل مالك لا تعرفه.',
+  cancelUncertain:
+    'لم يتمكن Kamui من تأكيد الإلغاء، فربما تم وربما لم يتم. انتظر دقيقة، ثم اضغط "إلغاء هذه الاستعادة" مرة أخرى: يتحقق Kamui أولًا.',
+  cancelUnread: 'تم الإلغاء، لكن Kamui لم يتمكن من قراءة حسابك مرة أخرى للتحقق منه. أعد تحميل هذه الصفحة بعد دقيقة.',
+
+  // upgrades.ts: upgrading the account in place
+  upgradeAvailable: 'يتوفر إصدار جديد من Kamui',
+  upgradeSameAccount: 'يبقى عنوانك ورموزك المميزة وNFT كما هي. لا يوجد ما يُنقل.',
+  upgradeTakes:
+    'تستغرق الترقية 48 ساعة. حتى تكتمل يعمل حسابك كما كان، ويستطيع أي جهاز مسجّل الدخول إليه إلغاءها. تسجيل الدخول على جهاز جديد، أو إضافة مالك أو إزالته، يلغيها أيضًا.',
+  upgradeExpired: 'لم تكتمل ترقيتك الأخيرة في الوقت المحدد وانتهت صلاحيتها. يمكنك بدؤها من جديد.',
+  upgradeOwnersChanged: 'أُلغيت ترقيتك الأخيرة لأن مالكي حسابك تغيّروا. يمكنك بدؤها من جديد.',
+  upgradeUnchecked:
+    'لم يتمكن Kamui من التحقق مما إذا كانت هناك ترقية لحسابك قيد الانتظار. أعد تحميل الصفحة للمحاولة مرة أخرى.',
+  startUpgrade: 'بدء الترقية',
+  startUpgradeQuestion:
+    'أتريد بدء الترقية إلى الإصدار الجديد؟ يمكنك إكمالها بعد 48 ساعة، ويستطيع أي من أجهزتك إلغاءها حتى ذلك الحين.',
+  yesStartIt: 'نعم، ابدأها',
+  startingUpgrade: 'جارٍ بدء الترقية…',
+  upgradeStarted: 'بدأت الترقية. عد بعد 48 ساعة لإكمالها.',
+  upgradeWithdrawn: 'سحب Kamui هذا الإصدار، لذا لا يمكن إكمال الترقية الآن.',
+  upgradeFinishNow: (until: string) => `يمكن إكمالها الآن، حتى ${until}.`,
+  upgradeFinishLater: (when: string) => `يمكن إكمالها ${when}.`,
+  upgradeReadyHeading: 'ترقيتك جاهزة',
+  upgradeWaitingHeading: 'ترقيتك قيد الانتظار',
+  upgradeStartedHere: 'بدأت ترقية إلى الإصدار الجديد من Kamui من هذا الجهاز.',
+  upgradeWaitingNote:
+    'يعمل حسابك كما كان حتى تكتمل الترقية. يستطيع أي جهاز مسجّل الدخول إليه إلغاءها. تسجيل الدخول على جهاز جديد، أو إضافة مالك أو إزالته، يلغيها أيضًا.',
+  upgradeStartedElsewhere: 'هناك ترقية لحسابك قيد الانتظار، وبحسب ما يستطيع Kamui معرفته لم يبدأها هذا الجهاز.',
+  upgradeVersionUnknown: 'وهي إلى إصدار لا يعرفه هذا الموقع.',
+  upgradeNotYou: 'إذا لم تبدأها على جهاز آخر، فألغها الآن، ثم أزل كل مالك لا تعرفه.',
+  cancelUpgrade: 'إلغاء الترقية',
+  cancelUpgradeQuestion: 'أتريد إلغاء الترقية؟ يبقى حسابك على الإصدار الذي يعمل به الآن.',
+  cancellingUpgrade: 'جارٍ إلغاء الترقية…',
+  upgradeCancelled: 'أُلغيت الترقية. يبقى حسابك على الإصدار الذي يعمل به الآن.',
+  finishUpgrade: 'إكمال الترقية',
+  finishingUpgrade: 'جارٍ إكمال الترقية…',
+  upgradeFinished: 'اكتملت الترقية. يعمل حسابك بالإصدار الجديد من Kamui.',
+
   // guardians.ts
   guardianNumbered: (kind: string, n: string) => `${kind} (الوصي ${n})`,
   thresholdLabelCounted: (n: string, of: string) => `${n} من ${of} للاستعادة`,
@@ -864,9 +967,6 @@ export const ar: Strings = {
   walletNoSingleKeyGuardian: (wallet: string) => `حساب ${wallet} لا يكشف مفتاح توقيع واحدًا، لذا لا يمكن أن يكون وصيًا.`,
   walletCannotGuard: (wallet: string) =>
     `لم توقّع ${wallet} بمفتاح التوقيع الوحيد لحسابها، لذا لم تستطع الموافقة على استعادة ولا يمكن أن تكون وصيًا. المحفظة التي لها وصي (مثل Argent Shield)، أو جهة توقيع مادية، أو عدة جهات توقيع غير مدعومة.`,
-  recoveryNeverCompleted: 'لم تكتمل قط ولم يعد إكمالها ممكنًا',
-  recoveryCompletableNow: 'يمكن إكمالها الآن',
-  recoveryCompletableIn: (when: string) => `يمكن إكمالها ${when}`,
 
   // recover-guardian.ts
   accountAddress: 'عنوان الحساب',
@@ -910,7 +1010,8 @@ export const ar: Strings = {
   waitPassedUnreadable:
     'انقضت فترة الانتظار. تحقق مرة أخرى عندما تمكن قراءة Starknet؛ إكمال الاستعادة عندئذ يضيف مفتاح هذا الجهاز مالكًا.',
   recoveryComplete: 'اكتملت الاستعادة: مفتاح هذا الجهاز الآن مالك لحسابك، وانتهت كل جلسة عليه.',
-  recoveryIsComplete: 'الاستعادة مكتملة: مفتاح هذا الجهاز مالك للحساب.',
+  recoveryIsComplete:
+    'الاستعادة مكتملة: مفتاح هذا الجهاز مالك للحساب. مفاتيح الأجهزة المفقودة لا تزال مالكة أيضًا: افتح الحساب وأزلها.',
   openAccount: 'فتح الحساب',
   recoveryNotInFlight:
     'هذه الاستعادة ليست جارية: لم تبدأ قط، أو ألغاها مالك، أو مُسحت. المفتاح الذي أُنشئ هنا لم يُضف قط.',

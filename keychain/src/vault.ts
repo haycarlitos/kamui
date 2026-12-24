@@ -25,7 +25,10 @@ type Sealed = { iv: Uint8Array; data: ArrayBuffer };
 export type AccountRecord = {
   account: string;
   chainId: string;
+  /** The class the account runs, as last read: an upgrade changes it (`noteAccountClass`). */
   classHash: string;
+  /** The class the account was deployed with, which gives its address. Missing when unknown or the same. */
+  classAtBirth?: string;
   /** Identifies this local login even when the same account signs in again. */
   loginId?: string;
   /** The pepper and the recovery file come from a login. A device signed in with a passkey has neither. */
@@ -44,7 +47,7 @@ export type AccountRecord = {
   /**
    * When this account was created to replace one on a legacy class, the account it replaces,
    * until the user finishes moving (src/migration.ts). The replaced login itself is kept under
-   * `previous`, so this device can still sign for it.
+   * `previous`, so this device can still sign for it. `classHash` is its class at birth.
    */
   movingFrom?: { account: string; classHash: string; movedAt?: number };
   /** The sign-in's hashed issuer and subject (`returning.ts`), so a login resumed after a reload is remembered too. */
@@ -258,6 +261,15 @@ export async function loadPrevious(): Promise<PreviousLogin | null> {
   return unseal<PreviousLogin>(await get<Sealed>('previous'));
 }
 
+/** Keeps the class the chain reports for the signed-in account, when it was upgraded since the last visit. */
+export async function noteAccountClass(record: AccountRecord, classHash: string): Promise<void> {
+  const sealed = await get<Sealed>('account');
+  if (!sealed) return;
+  const current = await unsealAccount(sealed);
+  if (!current || current.loginId !== record.loginId) return;
+  await replaceSealed('account', sealed, await seal({ ...current, classHash }));
+}
+
 /** Records that the funds were moved, while the login that moved them is still current. */
 export async function markMoved(record: AccountRecord): Promise<boolean> {
   const sealed = await get<Sealed>('account');
@@ -340,6 +352,49 @@ export async function loadKnownSignIns(): Promise<KnownSignIn[]> {
 export async function saveKnownSignIns(signIns: KnownSignIn[]): Promise<void> {
   if (signIns.length) await put('sign-ins', await seal(signIns));
   else await remove('sign-ins');
+}
+
+/**
+ * What this browser remembers after a cancel was sent from here, per account and network: when,
+ * and the owners at that time. Later owners that are not the result of a change made in this
+ * browser were changed from elsewhere (recovery-controller.ts). Kept by `forget`: the sign-in
+ * page needs it once this device is no longer an owner.
+ */
+export type CancelledRecovery = {
+  /** Unix seconds, on the chain's clock. */
+  at: number;
+  /** The owners anchor, and the block it was read at: an earlier block says nothing about a change. Older records have no block. */
+  anchor: string;
+  block?: number;
+  /** Whether a recovery started by a sign-in was cancelled, not only ones by the guardians. Holds once the cancel is confirmed. */
+  override: boolean;
+  /** How it ended, when the account showed it. Without it nothing may say that the user cancelled. */
+  outcome?: 'cancelled' | 'completed';
+  /** The block of a cancel that went through, until the account was read again after it. */
+  landedIn?: number;
+};
+
+type AccountId = Pick<AccountRecord, 'chainId' | 'account'>;
+const cancelledKey = ({ chainId, account }: AccountId) => `cancelled-recovery:${BigInt(chainId)}:${BigInt(account)}`;
+
+/** Null when there is none, or when it cannot be read: it only ever adds a notice to a page. */
+export async function loadCancelledRecovery(id: AccountId): Promise<CancelledRecovery | null> {
+  try {
+    const record = await unseal<CancelledRecovery>(await get<Sealed>(cancelledKey(id)));
+    if (!record || typeof record.at !== 'number' || typeof record.anchor !== 'string') return null;
+    BigInt(record.anchor);
+    return typeof record.block === 'number' ? record : { ...record, block: undefined };
+  } catch {
+    return null;
+  }
+}
+
+/** Null removes it. Storage that refuses must not turn a recovery that was cancelled into an error. */
+export async function saveCancelledRecovery(id: AccountId, record: CancelledRecovery | null): Promise<void> {
+  try {
+    if (!record) await remove(cancelledKey(id));
+    else await put(cancelledKey(id), await seal(record));
+  } catch { /* the next visit then has nothing to compare with */ }
 }
 
 /**

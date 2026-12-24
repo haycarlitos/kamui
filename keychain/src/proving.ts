@@ -1,9 +1,11 @@
 // Kamui adapter for the pinned Apache-2.0 SNIP-36 runtime. All witnesses stay in memory.
-import { CallData, byteArray, hash, RpcProvider, num } from 'starknet';
+import { CallData, byteArray, hash, RpcError, RpcProvider, num } from 'starknet';
+import { DISCORD_CERTS, DISCORD_ISS, discordModulus, limbs4096, rsa4096Witness } from '@kamui/shared/discord';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
 import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
 import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
 import { t } from './i18n';
+import { proveJwtReads } from './proving-reads';
 
 /**
  * What each pinned release makes: the circuit its proofs start with, and the prover module the
@@ -12,6 +14,7 @@ import { t } from './i18n';
 export const PROVER_PROFILES: Record<ProverName, { header: string; wasm: { bytes: number; sha256: string } }> = {
   'v1.1.2': { header: V2_HEADER, wasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } },
   'v2.0.0': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69461373, sha256: '06a75c9c7b45fcdaebf46bbb5a2bcf8f99f1e6202d34b061e83657c7d4351116' } },
+  'v2.0.1': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' } },
 };
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
 // back to PROVING_RPC_FALLBACK_ENDPOINT by itself, so both origins must be allowed to connect.
@@ -96,6 +99,10 @@ function receiptMetrics(receipt: Receipt): ProofMetrics {
 type Controller = { start(r: unknown, s: unknown, o: unknown): void; cancel(): void };
 type WorkerStatus = { kind: string; phase?: string };
 
+/** The pinned Worker for the execution step, and Kamui's in its place (src/execution-worker.ts). */
+const PINNED_EXECUTION_WORKER = './public-execution-worker.mjs';
+const EXECUTION_WORKER_PATH = '/execution-worker.js';
+
 /** The key id of an RS256 login token's header. */
 function loginTokenKid(header: string): string {
   try {
@@ -117,6 +124,42 @@ function signatureWitness(header: string, payload: string, signature: string, mo
   catch { throw new Error('prover: could not prepare the RSA signature witness'); }
 }
 
+type KeyReader = { call(entrypoint: string, iss: string, kid: string): Promise<string[]>; signal: AbortSignal; send?: typeof fetch };
+
+/** What the contract checks a token's signature with: the witness, against the key the registry holds. */
+export async function loginWitness(jwt: string, iss: string, reader: KeyReader): Promise<bigint[]> {
+  const [header, payload, signature] = jwt.split('.');
+  const kid = loginTokenKid(header!);
+  if (iss === DISCORD_ISS) {
+    const modulus = await discordKey(kid, reader);
+    const s = integer(bytes(signature!));
+    if (s >= modulus) throw new Error('prover: could not prepare the RSA signature witness');
+    return rsa4096Witness(s, modulus);
+  }
+  const modulus = registeredModulus(await reader.call('get_key', iss, kid));
+  await init();
+  return signatureWitness(header!, payload!, signature!, modulus);
+}
+
+/**
+ * Discord's key for `kid`. The registry keeps only the hash of a 4096-bit key, so the key comes from
+ * Discord and must hash to what the registry holds: that hash is what the contract checks.
+ */
+async function discordKey(kid: string, reader: KeyReader): Promise<bigint> {
+  const invalid = () => new Error('prover: invalid registered RSA key');
+  const [stored] = await reader.call('get_key_hash_4096', DISCORD_ISS, kid);
+  let keys: Parameters<typeof discordModulus>[0][];
+  try {
+    const answer = await (reader.send ?? fetch)(DISCORD_CERTS, { signal: reader.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
+    if (!answer.ok) throw new Error();
+    ({ keys } = await answer.json() as { keys: typeof keys });
+  } catch { throw new Error("prover: Discord's signing key could not be read"); }
+  const key = Array.isArray(keys) ? keys.find((k) => k?.kid === kid) : undefined;
+  const modulus = key ? discordModulus(key) : null;
+  if (modulus === null || BigInt(stored!) !== BigInt(hash.computePoseidonHashOnElements(limbs4096(modulus)))) throw invalid();
+  return modulus;
+}
+
 /** Shows a worker status. No raw worker errors, panics, captures or request data in UI/logs/telemetry. */
 function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelled: () => string, onStatus: (text: string) => void) {
   if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
@@ -133,7 +176,29 @@ function checkedReceipt(receipt: Receipt, header: string): { proof: Uint8Array; 
   return { proof, outputPreimage: receipt.output_preimage };
 }
 
-export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
+/** Waits between the tries of a read at a new block: about 8 seconds in all. */
+const NEW_BLOCK_WAITS_MS = [250, 500, 1000, 1500, 2000, 2750];
+/**
+ * A read at a block the node has just reported. The public endpoint is several nodes, and the next
+ * one may not have the newest block for a moment ("Block not found"). Only that answer is tried
+ * again, and the last one is thrown as it is. `check` throws once the sign-in is over.
+ */
+export async function readAtNewBlock<T>(
+  read: () => Promise<T>,
+  check: () => void,
+  sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }),
+): Promise<T> {
+  for (const wait of NEW_BLOCK_WAITS_MS) {
+    try { return await read(); }
+    catch (error) { if (!(error instanceof RpcError && error.isType('BLOCK_NOT_FOUND'))) throw error; }
+    check();
+    await sleep(wait);
+    check();
+  }
+  return read();
+}
+
+export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void }): ClientProver {
   return async (request, anchor) => {
     assertBrowserProvingSupported(args.rpcUrl, args.chain, args.onPhone);
     const lifetime = new AbortController();
@@ -168,35 +233,38 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       const block = await provider.getBlockWithTxHashes('latest');
       check();
       if (!('block_hash' in block)) throw new Error('prover: finalized base block unavailable');
-      const [chain, nonce] = await Promise.all([provider.getChainId(), provider.getNonceForAddress(args.executor, block.block_hash)]);
+      const [chain, nonce] = await Promise.all([provider.getChainId(), readAtNewBlock(() => provider.getNonceForAddress(args.executor, block.block_hash), check)]);
       check();
-      const [header, payload, signature] = request.jwt.split('.');
+      const [header, payload] = request.jwt.split('.');
       const kid = loginTokenKid(header!);
       args.onStatus(t.statusPreparingProof);
-      const limbs = await provider.callContract({ contractAddress: args.registry, entrypoint: 'get_key', calldata: CallData.compile([byteArray.byteArrayFromString(claims.iss), byteArray.byteArrayFromString(kid)]) }, block.block_hash);
-      check();
-      const modulus = registeredModulus(limbs);
-      await init();
-      check();
-      const hint = signatureWitness(header!, payload!, signature!, modulus);
+      const hint = await loginWitness(request.jwt, claims.iss, {
+        signal: lifetime.signal,
+        call: (entrypoint, iss, id) => {
+          const call = { contractAddress: args.registry, entrypoint, calldata: CallData.compile([byteArray.byteArrayFromString(iss), byteArray.byteArrayFromString(id)]) };
+          return readAtNewBlock(() => provider.callContract(call, block.block_hash), check);
+        },
+      });
       check();
       const calldata = CallData.compile([byteArray.byteArrayFromString(header!), byteArray.byteArrayFromString(payload!), byteArray.byteArrayFromString(kid), hint, request.newPubkey, request.blinding, request.pepper]);
       const virtual = createVirtualTransaction(chain, args.executor, request.account, calldata, nonce);
-      const base = new URL(PROVERS[args.prover].assets, location.origin);
+      const reads = proveJwtReads({ account: request.account, classHash: args.classHash, registry: args.registry, iss: claims.iss, kid });
+      const assets = PROVERS[args.prover].assets;
+      const base = new URL(assets, location.origin);
       const module = await import(new URL('public-run-controller.mjs', base).href);
       check();
       const receipt = await new Promise<Receipt>((resolve, reject) => {
         let finished = false;
         const fail = (message: string) => { if (finished) return; finished = true; controller?.cancel(); reject(new Error(message)); };
         controller = new module.PublicRunController({
-          workerFactory: (url: string) => new Worker(new URL(url, base), { type: 'module' }),
+          workerFactory: (url: string) => new Worker(new URL(url === PINNED_EXECUTION_WORKER ? EXECUTION_WORKER_PATH : url, base), { type: 'module' }),
           save: async () => {}, // Never persist receipts, private requests, captures or PIE.
           onStatus: (s: WorkerStatus) => workerStatus(s, fail, () => interruption().message, args.onStatus),
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
         args.onStatus(t.statusLoadingVerifier);
-        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash } }, { build: 'standard', expectedWasm: PROVER_PROFILES[args.prover].wasm });
+        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, { build: 'standard', expectedWasm: PROVER_PROFILES[args.prover].wasm });
       });
       check();
       const { proof, outputPreimage } = checkedReceipt(receipt, PROVER_PROFILES[args.prover].header);

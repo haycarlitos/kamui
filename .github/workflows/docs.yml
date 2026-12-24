@@ -62,8 +62,13 @@ jobs:
       - name: Test browser snippets
         run: bun test --tsconfig-override snippets/tsconfig.json tests
 
+      # Repository variables, empty until the site moves to its own domain: then DOCS_BASE=/ and
+      # DOCS_SITE_URL=https://kamui.page, with the custom domain set under Settings > Pages.
       - name: Build
         run: bun run build
+        env:
+          DOCS_BASE: ${{ vars.DOCS_BASE }}
+          DOCS_SITE_URL: ${{ vars.DOCS_SITE_URL }}
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.event_name != 'pull_request'

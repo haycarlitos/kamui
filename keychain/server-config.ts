@@ -39,7 +39,7 @@ export function keychainOrigin(settings: { port: number; publicOrigin?: string }
   return { origin: url.origin, redirectUri: `${url.origin}/callback` };
 }
 
-const publicPosts = new Set(['/recover/status', '/deploy/authenticated', '/relay', '/sponsor', '/wallet/sponsor', '/registry/sessions', '/registry/sessions/list', '/registry/sessions/remove', '/recovery/guardian']);
+const publicPosts = new Set(['/recover/status', '/deploy/authenticated', '/relay', '/sponsor', '/wallet/sponsor', '/wallet/upgrade/execute', '/registry/sessions', '/registry/sessions/list', '/registry/sessions/remove', '/recovery/guardian']);
 /** Explicit routes only: never expose metrics, operator commands, or legacy proving. */
 export function apiProxyAllowed(path: string, method: string): boolean {
   return method === 'POST' ? publicPosts.has(path) : method === 'GET' && (path === '/live' || path === '/health/api');
@@ -108,6 +108,7 @@ export function forwardedFor(incoming: string | null, peer: string | undefined, 
 export const PROVERS = {
   'v1.1.2': { dir: 'prover', assets: '/prover/v1.1.2/' },
   'v2.0.0': { dir: 'prover/v2.0.0', assets: '/prover/v2.0.0/' },
+  'v2.0.1': { dir: 'prover/v2.0.1', assets: '/prover/v2.0.1/' },
 } as const;
 export type ProverName = keyof typeof PROVERS;
 export const DEFAULT_PROVER: ProverName = 'v1.1.2';

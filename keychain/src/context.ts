@@ -2,6 +2,7 @@
 // the RPC provider. Evaluated once, at startup, before any page is drawn.
 import { RpcProvider } from 'starknet';
 import { loadPresetRegistry, type PresetRegistry } from '../../sdk/src';
+import type { ClassUpgrade } from '@kamui/shared/class-registry';
 import type { ProverName } from '../server-config';
 import { explain } from './explain';
 import { applyLocale, availableLocales, t } from './i18n';
@@ -20,7 +21,7 @@ type Config = {
   proverReady: boolean;
   proverExecutor: string;
   proverRpcUrl: string;
-  jwkRegistry: string; googleClientId: string; appleClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
+  jwkRegistry: string; googleClientId: string; appleClientId?: string; discordClientId?: string; rpcUrl: string; rpcFallbackUrl?: string; classHash: string; pepperUrl: string; apiUrl: string; redirectUri: string; pollMs: number;
   /**
    * Classes of accounts this keychain still serves but no longer creates. Absent in an older
    * server's answer: then none. Each says which registry and executor a Google or Apple sign-in
@@ -31,6 +32,8 @@ type Config = {
   sweepTokens?: string[];
   /** The languages the page has a string table for (src/i18n). Absent in an older server's answer. */
   locales?: string[];
+  /** The account upgrades offered on this network. Absent in an older server's answer: none. */
+  upgrades?: readonly ClassUpgrade[];
   /** The reviewed session presets, by file name, as the server read them. Checked below. */
   presets?: Record<string, unknown> };
 
@@ -84,8 +87,11 @@ async function loadConfig(): Promise<Config> {
 }
 export const config = await loadConfig();
 
-/** The sign-in services this site offers, for sentences that name them: "Google" or "Google or Apple". */
-export const signInServices = () => (config.appleClientId ? t.googleOrApple : 'Google');
+/** The sign-in services this site offers, for sentences that name them: "Google", "Google or Apple", "Google, Apple or Discord". */
+export const signInServices = () => {
+  if (config.appleClientId) return config.discordClientId ? t.googleAppleOrDiscord : t.googleOrApple;
+  return config.discordClientId ? t.googleOrDiscord : 'Google';
+};
 /**
  * The reviewed presets (presets/README.md). A registry that fails the SDK's rules is treated as
  * empty: every request that names a preset is then refused as unknown, which is visible, while
@@ -110,3 +116,5 @@ const rpcFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return fetch(config.rpcFallbackUrl, init);
 }) as typeof fetch;
 export const provider = new RpcProvider({ nodeUrl: config.rpcUrl, transactionRetryIntervalFallback: config.pollMs, baseFetch: rpcFetch });
+/** The same node, with reads started together sent as one request: for the pending recovery check. */
+export const batchProvider = new RpcProvider({ nodeUrl: config.rpcUrl, baseFetch: rpcFetch, batch: 0 });

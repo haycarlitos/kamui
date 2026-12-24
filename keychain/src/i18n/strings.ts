@@ -33,6 +33,8 @@ export type Strings = {
   startAgain: string;
   reload: string;
   googleOrApple: string;
+  googleOrDiscord: string;
+  googleAppleOrDiscord: string;
 
   // time.ts: moments, periods and counts. Counted words take the count (for agreement) and its digits.
   now: string;
@@ -45,6 +47,7 @@ export type Strings = {
   days: (count: number, n: string) => string;
   hours: (count: number, n: string) => string;
   minutes: (count: number, n: string) => string;
+  dayAtTime: (day: string, time: string) => string;
   seconds: (count: number, n: string) => string;
   elapsedSeconds: (s: string) => string;
   elapsedMinutesSeconds: (min: string, s: string) => string;
@@ -115,10 +118,15 @@ export type Strings = {
   sweepRecipient: string;
   sweepRecipientNotDeployed: string;
   legacyClassNotDeployable: string;
+  // Upgrading the account, paid by Kamui
+  upgradesDisabled: string;
+  upgradeRefused: string;
+  upgradeNotPending: string;
   tokenExpired: string;
   tokenTooOld: string;
   tokenNotYetValid: string;
-  alreadyBeingSetUp: string;
+  earlierSignInProcessing: string;
+  jobConflict: string;
   recoveryInterrupted: string;
   recoverySuperseded: string;
   recoveryReverted: string;
@@ -149,6 +157,8 @@ export type Strings = {
   revertGuardiansFull: string;
   revertNotOwner: string;
   revertTooSoon: string;
+  revertLastGuardian: string;
+  revertGuardiansChanged: string;
   revertNotReady: string;
   revertStateChanged: string;
   revertRecoveryPending: string;
@@ -291,6 +301,7 @@ export type Strings = {
   continueToCreate: (services: string) => string;
   continueWithGoogle: string;
   continueWithApple: string;
+  continueWithDiscord: string;
   firstSignInNote: string;
   storageCanDisappear: string;
   alreadyHaveAccount: string;
@@ -299,6 +310,7 @@ export type Strings = {
   measureHeading: string;
   measureNote: string;
   measureWithGoogle: string;
+  measureWithDiscord: string;
   moreWaysToSignIn: string;
   recoverWithGuardian: string;
   lostKeyAndPasskeys: string;
@@ -396,9 +408,7 @@ export type Strings = {
   proposingGuardian: string;
   guardianProposed: string;
   guardiansExplained: (days: string) => string;
-  recoveryStarted: (kind: string, when: string) => string;
   cancelRecovery: string;
-  cancelRecoveryQuestion: string;
   yesCancelIt: string;
   cancellingRecovery: string;
   recoveryCancelled: string;
@@ -407,9 +417,15 @@ export type Strings = {
   columnWeight: string;
   remove: string;
   removeGuardianQuestion: (kind: string) => string;
+  removalAlreadyProposed: (kind: string) => string;
+  removalLowersCounted: (lower: string, left: string) => string;
+  removalLowersWeighted: (lower: string) => string;
+  removalTakes24: string;
+  removalLastGuardian: string;
   yesRemoveIt: string;
   proposingRemoval: string;
   removalProposed: string;
+  removalProposed48: string;
   thresholdCounted: (threshold: string, guardians: string) => string;
   thresholdWeighted: (threshold: string, total: string) => string;
   requireThreshold: (threshold: string, of: string) => string;
@@ -427,6 +443,11 @@ export type Strings = {
   completingChange: string;
   changeCompleted: string;
   pendingProposed: (what: string, when: string) => string;
+  finishRemoveAndLower: (label: string, threshold: string) => string;
+  completingBoth: string;
+  bothCompleted: string;
+  removalWaitsCounted: (label: string, count: number, n: string) => string;
+  removalWaitsWeighted: (label: string, weight: string) => string;
   walletLabel: (wallet: string) => string;
   addGuardianButton: (label: string) => string;
   addGuardianQuestion: (label: string) => string;
@@ -679,6 +700,72 @@ export type Strings = {
   finishMovingQuestion: string;
   listSeparator: string;
 
+  // recovery-notice.ts, recovery-controller.ts: a pending recovery, shown and cancelled
+  overrideRecoveryHeading: string;
+  guardianRecoveryHeading: string;
+  overrideRecoveryStarted: (started: string, service: string) => string;
+  overrideRecoveryNotYou: string;
+  guardianRecoveryStarted: (started: string) => string;
+  guardianRecoveryNotAsked: string;
+  recoveryControlAnyMoment: string;
+  recoveryControlIn: (left: string) => string;
+  recoveryControlUntil: (until: string) => string;
+  recoveryControlUnless: (left: string, at: string) => string;
+  recoveryStartedAgain: (service: string) => string;
+  newDeviceNotAdded: string;
+  guardiansMayStartAnother: string;
+  recoveryMayStartAgain: string;
+  recoveryNotStartedByYou: (service: string) => string;
+  isPreviousAccount: (account: string) => string;
+  recoveryUnchecked: string;
+  previousRecoveryUnchecked: (account: string) => string;
+  checkingAgain: string;
+  seeDetails: string;
+  lookingItUp: string;
+  rowNewKey: string;
+  rowNewOwner: string;
+  rowStarted: string;
+  rowGetsControl: string;
+  transactionNotFound: string;
+  newKeyNotFound: string;
+  ownersChangedHeading: string;
+  ownersChangedSinceCancel: (day: string) => string;
+  ownersChangedSince: (day: string) => string;
+  recoveryFinishedFirst: string;
+  checkOwnersBelow: string;
+  cancelUncertain: string;
+  cancelUnread: string;
+
+  // upgrades.ts: upgrading the account in place
+  upgradeAvailable: string;
+  upgradeSameAccount: string;
+  upgradeTakes: string;
+  upgradeExpired: string;
+  upgradeOwnersChanged: string;
+  upgradeUnchecked: string;
+  startUpgrade: string;
+  startUpgradeQuestion: string;
+  yesStartIt: string;
+  startingUpgrade: string;
+  upgradeStarted: string;
+  upgradeWithdrawn: string;
+  upgradeFinishNow: (until: string) => string;
+  upgradeFinishLater: (when: string) => string;
+  upgradeReadyHeading: string;
+  upgradeWaitingHeading: string;
+  upgradeStartedHere: string;
+  upgradeWaitingNote: string;
+  upgradeStartedElsewhere: string;
+  upgradeVersionUnknown: string;
+  upgradeNotYou: string;
+  cancelUpgrade: string;
+  cancelUpgradeQuestion: string;
+  cancellingUpgrade: string;
+  upgradeCancelled: string;
+  finishUpgrade: string;
+  finishingUpgrade: string;
+  upgradeFinished: string;
+
   // guardians.ts: guardians and recoveries in flight
   guardianNumbered: (kind: string, n: string) => string;
   thresholdLabelCounted: (n: string, of: string) => string;
@@ -686,9 +773,6 @@ export type Strings = {
   walletOnOtherNetwork: (wallet: string) => string;
   walletNoSingleKeyGuardian: (wallet: string) => string;
   walletCannotGuard: (wallet: string) => string;
-  recoveryNeverCompleted: string;
-  recoveryCompletableNow: string;
-  recoveryCompletableIn: (when: string) => string;
 
   // recover-guardian.ts: recovering an account with its guardians
   accountAddress: string;

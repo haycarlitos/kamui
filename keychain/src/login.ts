@@ -19,6 +19,7 @@ import {
   findPasskeyOwner,
   newKeyPair,
   parseAuthenticatorData,
+  exchangeDiscordCode,
   parseLoginRedirect,
   parsePepperFile,
   webAuthnAvailable,
@@ -34,9 +35,11 @@ import { askToKeepStorage, consumePending, loadKnownSignIns, loadLogin, loadPend
 import { accountLeftBehind, lastSignIn, signInSubject, withSignIn, type KnownSignIn } from './returning';
 import { evictionQuestion, ownerEvictedBySignIn } from './eviction';
 import { declined } from './explain';
-import { isKnownClass, provesHere, servedClass, servedClasses } from './account-classes';
+import { classNow, isKnownClass, provesHere, servedClass, servedClasses } from './account-classes';
 import { showGuardianRecovery } from './recover-guardian';
+import { ownChange } from './recovery-notice';
 import { rpId, signingFor, storedStarkOwner } from './owner';
+import { DISCORD_ISS } from '@kamui/shared/discord';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
 import { ask, button, el, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
@@ -74,9 +77,10 @@ function assertProvingAvailable(measuring = false) {
 const ISSUERS: Record<LoginProvider, { name: string; iss: string }> = {
   google: { name: 'Google', iss: 'https://accounts.google.com' },
   apple: { name: 'Apple', iss: 'https://appleid.apple.com' },
+  discord: { name: 'Discord', iss: DISCORD_ISS },
 };
 
-const clientIdOf = (provider: LoginProvider) => (provider === 'google' ? config.googleClientId : config.appleClientId ?? '');
+const clientIdOf = (provider: LoginProvider) => ({ google: config.googleClientId, apple: config.appleClientId, discord: config.discordClientId })[provider] ?? '';
 
 /**
  * What the tab keeps while the user is at the issuer. The recovery file itself is in the vault.
@@ -106,7 +110,8 @@ async function readRecoveryFile(chosen: File): Promise<PepperFile> {
     throw new Error(t.fileNotRecoveryFile(ltr((error as Error).message.replace(/^pepper file: /, ''))));
   }
   if (!sameFelt(file.chainId, await provider.getChainId())) throw new Error(t.fileOtherNetwork);
-  const served = servedClass(file.classHash);
+  // The file names the class at birth. What the account proves against is the class it runs now.
+  const served = isKnownClass(file.classHash) ? servedClass(await classNow(file.account, file.classHash)) : undefined;
   if (!served) throw new Error(t.fileOtherVersion);
   if (!provesHere(served)) throw new Error(t.fileOlderVersion(signInServices()));
   return file;
@@ -259,6 +264,7 @@ async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null
   if (listed) {
     await saveLogin(storedStarkOwner(device), account, { consumePending: true });
     await rememberSignIn(account);
+    await ownChange(account, { addedKey: device.publicKey });
     noteDone(t.earlierSignInFinished);
     await askToKeepStorage();
     return 'signed-in';
@@ -292,14 +298,27 @@ async function resumeInterruptedMoveHeld(): Promise<boolean> {
     await keepPreviousLogin(account.movingFrom!.account);
     await saveLogin(storedStarkOwner(device), account, { consumePending: true });
     await rememberSignIn(account);
+    await ownChange(account, { addedKey: device.publicKey });
     noteDone(t.earlierMoveFinished);
   } else {
     await savePrevious({ owner: storedStarkOwner(device), account });
     await consumePending();
+    await ownChange(account, { addedKey: device.publicKey });
     noteDone(t.earlierPreviousFinished);
   }
   return true;
 }
+
+/** The button of each service. Read when drawing: the words follow the language. */
+const CONTINUE_WITH: Record<LoginProvider, () => string> = {
+  google: () => t.continueWithGoogle,
+  apple: () => t.continueWithApple,
+  discord: () => t.continueWithDiscord,
+};
+
+/** Google, and the services this server has a client id for. */
+const offeredProviders = (): LoginProvider[] =>
+  (['google', 'apple', 'discord'] as const).filter((via) => via === 'google' || clientIdOf(via));
 
 export function showSignIn(resume: Resume, reason = '') {
   const pending = pendingRequest();
@@ -352,9 +371,8 @@ export function showSignIn(resume: Resume, reason = '') {
   if (offersSignIn()) {
     primary.append(
       el('p', t.continueToCreate(signInServices())),
-      button(t.continueWithGoogle, signIn('google'), true),
+      ...offeredProviders().map((via) => button(CONTINUE_WITH[via](), signIn(via), true)),
     );
-    if (config.appleClientId) primary.append(button(t.continueWithApple, signIn('apple'), true));
     primary.append(
       el('p', t.firstSignInNote, 'note'),
     );
@@ -390,6 +408,7 @@ export function showSignIn(resume: Resume, reason = '') {
       el('p', t.measureNote, 'note'),
       button(t.measureWithGoogle, () => withSignInLock(() => startLogin('google', null, resume, { measure: true }))),
     );
+    if (config.discordClientId) measure.append(' ', button(t.measureWithDiscord, () => withSignInLock(() => startLogin('discord', null, resume, { measure: true }))));
     nodes.push(measure);
   }
   if (request) nodes.push(button(t.cancel, () => answer(request, { ok: false, error: 'cancelled by the user' })));
@@ -630,8 +649,11 @@ async function finishLoginHeld(): Promise<'measured' | void> {
   const chainId = await provider.getChainId();
   try {
     tell(t.statusLookingUp);
-    const { pepper, classHash, leftBehind } = await pepperAndClass(taken, chainId, tell);
-    const served = servedClass(classHash);
+    // `classHash` is the class at birth, which gives the address; the account proves against the
+    // registry and executor of the class it runs now.
+    const { pepper, classHash, running, leftBehind } = await pepperAndClass(taken, chainId, tell);
+    const address = accountAddressFromLogin(classHash, response.claims, pepper.pepper);
+    const served = servedClass(running);
     if (!served) throw new Error(t.signInOtherVersion);
     if (!provesHere(served)) {
       throw new Error(t.accountOlderVersion(signInServices()));
@@ -645,9 +667,10 @@ async function finishLoginHeld(): Promise<'measured' | void> {
     const subject = await signInSubject(response.claims.iss, response.claims.sub);
     record = {
       signInSubject: subject,
-      account: accountAddressFromLogin(classHash, response.claims, pepper.pepper),
+      account: address,
       chainId,
-      classHash,
+      classHash: running,
+      classAtBirth: classHash,
       pepper: pepper.pepper,
       keyVersion: pepper.keyVersion,
       pepperFile: exportPepper({ chainId, classHash, claims: response.claims, pepper: pepper.pepper, keyVersion: pepper.keyVersion }),
@@ -662,12 +685,13 @@ async function finishLoginHeld(): Promise<'measured' | void> {
     // Whichever way the account was named: when it is full, the login replaces its oldest owner. Ask first.
     await confirmEviction(record.account, device.publicKey);
     await savePendingAccount(record);
-    login = await proveAndSubmit(record, served, taken, pepper, tell);
+    login = await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell);
   } finally {
     progress.stop();
   }
 
   const transaction = 'transactionHash' in login && typeof login.transactionHash === 'string' ? { hash: login.transactionHash, chainId } : undefined;
+  const followed = () => ownChange({ chainId, account: login.account }, transaction ? { transaction: transaction.hash } : { addedKey: device.publicKey });
   if (asPrevious) {
     // The signed-in account stays the login; the one just signed in to is kept next to it.
     const current = await loadLogin();
@@ -676,6 +700,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
     }
     await savePrevious({ owner: storedStarkOwner(device), account: { ...record, account: login.account } });
     await consumePending();
+    await followed();
     noteDone(t.signedInPrevious, transaction);
     status('');
     return;
@@ -683,6 +708,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
   if (movingFrom) await keepPreviousLogin(movingFrom.account);
   await saveLogin(storedStarkOwner(device), { ...record, account: login.account }, { consumePending: true });
   await rememberSignIn({ ...record, account: login.account });
+  await followed();
   noteDone(doneMessage(Boolean(movingFrom), login.existed), transaction);
   await askToKeepStorage();
   status('');
@@ -693,7 +719,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
  * device and recovery file out of storage, all before anything can fail.
  */
 async function takeStoredAttempt() {
-  const fragment = location.hash;
+  const { hash: fragment, search: query } = location;
   history.replaceState(null, '', '/');
   const stored = sessionStorage.getItem(ATTEMPT);
   sessionStorage.removeItem(ATTEMPT);
@@ -701,7 +727,9 @@ async function takeStoredAttempt() {
   const file = await takePendingPepperFile();
   if (!stored || !device) throw new Error(t.signInNotStartedHere);
   const attempt = JSON.parse(stored) as StoredAttempt;
-  const response = parseLoginRedirect(fragment, attempt.attempt);
+  const response = attempt.attempt.provider === 'discord'
+    ? await exchangeDiscordCode(query, attempt.attempt, clientIdOf('discord'), config.redirectUri)
+    : parseLoginRedirect(fragment, attempt.attempt);
   if (!response) throw new Error(t.noSignInAnswer);
   return { ...attempt, device, file, response };
 }
@@ -709,7 +737,8 @@ async function takeStoredAttempt() {
 type TakenAttempt = Awaited<ReturnType<typeof takeStoredAttempt>>;
 
 /**
- * The pepper, and the class of the account this sign-in is for: the current class, unless the
+ * The pepper, and the class at birth of the account this sign-in is for (`classHash`), with the
+ * class it runs now (`running`): the current class, unless the
  * user's account exists only under a legacy class (then they sign in to that one), the recovery
  * file says otherwise, or the sign-in was pinned (a move always goes to the current class).
  */
@@ -726,12 +755,17 @@ async function pepperAndClass(taken: TakenAttempt, chainId: string, tell: (text:
       throw new Error(t.recoveryFileNotYours);
     }
     // The file names the class its account was made with; readRecoveryFile checked it is served here.
-    return { pepper, classHash: file.classHash };
+    return { pepper, classHash: file.classHash, running: await runningClass(file.account, file.classHash) };
   }
   const pepper = await fetchPepper({ serviceUrl: config.pepperUrl, idToken: response.idToken, attempt, device });
-  let classHash = forClass ?? config.classHash;
+  if (forClass) {
+    const account = accountAddressFromLogin(forClass, response.claims, pepper.pepper);
+    return { pepper, classHash: forClass, running: await runningClass(account, forClass) };
+  }
+  let classHash = config.classHash;
+  let running = classHash;
   let leftBehind: { account: string; classHash: string } | undefined;
-  if (!forClass && servedClasses().length > 1) {
+  if (servedClasses().length > 1) {
     tell(t.statusChecking);
     // Only "not deployed" skips a class: a read that fails for another reason asks to try again
     // (as confirmNewAccount does), or a returning user would be sent to a new, empty account on
@@ -745,13 +779,22 @@ async function pepperAndClass(taken: TakenAttempt, chainId: string, tell: (text:
       couldNotCheck,
       stopped,
     );
-    if (found[0]) classHash = found[0].classHash;
+    if (found[0]) ({ classHash, classNow: running } = found[0]);
     // An account on the current class and one on a legacy class: the sign-in goes to the current
     // one, and remembers the other so its funds can be moved (src/migration.ts).
-    const legacy = found.find((entry) => !sameFelt(entry.classHash, config.classHash));
-    if (found[0] && sameFelt(found[0].classHash, config.classHash) && legacy) leftBehind = { account: legacy.account, classHash: legacy.classHash };
+    const legacy = found.find((entry) => !sameFelt(entry.classNow, config.classHash));
+    if (found[0] && sameFelt(found[0].classNow, config.classHash) && legacy) leftBehind = { account: legacy.account, classHash: legacy.classHash };
+  } else {
+    // It may have been upgraded to a class this site does not know, which could not be signed in to.
+    running = await runningClass(accountAddressFromLogin(classHash, response.claims, pepper.pepper), classHash);
   }
-  return { pepper, classHash, leftBehind };
+  return { pepper, classHash, running, leftBehind };
+}
+
+/** The class the account runs now, asking to try again when the chain cannot be read. */
+function runningClass(account: string, atBirth: string): Promise<string> {
+  const { couldNotCheck, stopped } = uncheckedWords(account);
+  return readOrAsk(() => classNow(account, atBirth), couldNotCheck, stopped);
 }
 
 /** Thrown where a measured sign-in would send its proof, so nothing is sent. */
@@ -806,7 +849,8 @@ async function measureProof(
 
 /** Proves the login and submits it, with a cancel button while proving and a leave guard throughout. */
 async function proveAndSubmit(
-  record: Pick<AccountRecord, 'classHash' | 'chainId'>,
+  /** `classHash` is the class at birth: it gives the address. */
+  record: { classHash: string; chainId: string },
   served: NonNullable<ReturnType<typeof servedClass>>,
   taken: TakenAttempt,
   pepper: Pepper,
@@ -833,7 +877,7 @@ async function proveAndSubmit(
         },
         // A legacy class proves against the registry and executor its own entry pins.
         prove: browserProver({
-          chain: config.chain ?? 'SN_SEPOLIA', prover: config.prover, rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, onStatus: tell, signal: proving.signal,
+          chain: config.chain ?? 'SN_SEPOLIA', prover: config.prover, rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, classHash: served.classHash, onStatus: tell, signal: proving.signal,
           ...(measuring ? { onPhone: true, onMetrics: measuring.onMetrics } : {}),
         }),
       }),
