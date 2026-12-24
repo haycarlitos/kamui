@@ -1,0 +1,111 @@
+/* The landing's styles. Tailwind without its preflight, so the docs pages keep VitePress's base
+   styles; the few resets the landing needs are scoped under .k-landing. */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+/* `important` so the layered utilities win over VitePress's unlayered base rules (img height,
+   heading weights) on the landing. The docs pages use none of these classes. */
+@import 'tailwindcss/utilities.css' layer(utilities) important;
+@source './';
+
+/* Kamui tokens. Accent, ok, warn and type are the keychain's (keychain/theme/tokens.css); the
+   surfaces are near black, like Starknet's social presence, instead of the keychain's Infinite Blue. */
+:root {
+  --k-bg: #0a0a0b;
+  --k-surface: #151517;
+  --k-surface-2: #202024;
+  --k-ink: #fbfbfb;
+  --k-mute: #a3a3ad;
+  --k-line: #ffffff1f;
+  --k-line-strong: #ffffff40;
+  --k-accent: #ec796b;
+  --k-accent-2: #d672ef;
+  --k-on-accent: #0a0a0b;
+  --k-gradient: linear-gradient(90deg, var(--k-accent) 0%, var(--k-accent-2) 100%);
+  --k-ok: #90eac4;
+  --k-warn: #fbf2b1;
+  --k-warn-bg: #fbf2b11a;
+  --k-warn-line: #fbf2b166;
+  --k-galaxy: #3f8cff;
+  --k-font: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --k-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --k-radius-m: 14px;
+  --k-radius-l: 24px;
+  --k-shadow: 0px 24px 64px #0000148c;
+  --k-glow: 0px 10px 30px #ec796b4c;
+  --k-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@theme inline {
+  --color-bg: var(--k-bg);
+  --color-surface: var(--k-surface);
+  --color-surface-2: var(--k-surface-2);
+  --color-ink: var(--k-ink);
+  --color-mute: var(--k-mute);
+  --color-line: var(--k-line);
+  --color-line-strong: var(--k-line-strong);
+  --color-accent: var(--k-accent);
+  --color-accent-2: var(--k-accent-2);
+  --color-on-accent: var(--k-on-accent);
+  --color-ok: var(--k-ok);
+  --color-warn: var(--k-warn);
+  --color-warn-bg: var(--k-warn-bg);
+  --color-warn-line: var(--k-warn-line);
+  --color-galaxy: var(--k-galaxy);
+  --font-sans: var(--k-font);
+  --font-mono: var(--k-mono);
+  --radius-m: var(--k-radius-m);
+  --radius-l: var(--k-radius-l);
+  --shadow-card: var(--k-shadow);
+  --shadow-glow: var(--k-glow);
+}
+
+@layer base {
+.k-landing {
+  color-scheme: dark;
+  background: var(--k-bg);
+  color: var(--k-ink);
+  font-family: var(--k-font);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  line-height: 1.5;
+}
+.k-landing *, .k-landing *::before, .k-landing *::after { box-sizing: border-box; border: 0 solid; }
+.k-landing h1, .k-landing h2, .k-landing h3, .k-landing p, .k-landing ul, .k-landing ol, .k-landing pre { margin: 0; padding: 0; }
+.k-landing ul, .k-landing ol { list-style: none; }
+.k-landing h1, .k-landing h2, .k-landing h3 { font-size: inherit; font-weight: inherit; line-height: inherit; }
+.k-landing a { color: inherit; text-decoration: none; }
+.k-landing button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; }
+.k-landing img, .k-landing svg, .k-landing video, .k-landing iframe { display: block; max-width: 100%; }
+}
+.k-landing ::selection { background: #ec796b66; }
+
+.k-gradient-text {
+  background: var(--k-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.k-button {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  border-radius: var(--k-radius-m); padding: 0.8rem 1.25rem;
+  font-weight: 600; font-size: 0.95rem; line-height: 1.2;
+  transition: transform 160ms var(--k-ease), box-shadow 160ms var(--k-ease), background 160ms var(--k-ease);
+}
+.k-button:active { transform: translateY(1px); }
+.k-button-primary { background: var(--k-gradient); color: var(--k-on-accent); box-shadow: var(--k-glow); }
+.k-button-primary:hover { box-shadow: 0px 14px 40px #ec796b66; }
+.k-button-ghost { background: var(--k-surface); color: var(--k-ink); border: 1px solid var(--k-line-strong); }
+.k-button-ghost:hover { border-color: var(--k-mute); }
+
+/* The slow conic backdrop the keychain uses behind its pages. */
+.k-backdrop {
+  position: absolute; inset: -30%; pointer-events: none; opacity: 0.45; filter: blur(60px);
+  background: conic-gradient(from 200deg at 50% 50%, transparent 0 40%, rgba(236, 121, 107, 0.55) 55%, rgba(214, 114, 239, 0.55) 75%, transparent 90%);
+  animation: k-spin 60s linear infinite;
+}
+@keyframes k-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .k-backdrop { animation: none; }
+}
+
+.k-landing code, .k-landing pre { font-family: var(--k-mono); }
