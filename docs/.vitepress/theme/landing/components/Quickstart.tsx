@@ -1,6 +1,6 @@
 import { LINKS } from '../links';
 
-// The three steps of the docs quickstart, shortened. Every line is in that page.
+// The three steps of the docs quickstart, shortened. Keep them in step with docs/guide/quickstart.md.
 const STEPS = [
   {
     title: 'Add the SDK',
@@ -11,24 +11,30 @@ const STEPS = [
     title: 'Ask for a session, in words',
     code: `import { beginConnect } from '@starknetfoundation/kamui-sdk';
 
-location.assign(beginConnect({
-  keychainUrl: 'https://keychain.kamui.page',
+const SESSION = {
+  keychainUrl: 'https://sepolia.kamui.page',
   redirectUri: \`\${location.origin}/\`,
   appName: 'My game',
   validUntil: Math.floor(Date.now() / 1000) + 24 * 3600,
   maxCalls: 200,
   calls: [{ to: GAME, entrypoint: 'move' }],
-  lang: 'es',
-}, localStorage));`,
+};
+
+location.assign(beginConnect(SESSION, localStorage));`,
     note: 'The player sees what your game may call, with what limits, until when. One approval.',
   },
   {
     title: 'Sign and sponsor your own calls',
-    code: `import { sessionCall, sponsor } from '@starknetfoundation/kamui-sdk';
+    code: `import { beginExtend, sessionCall, sponsor } from '@starknetfoundation/kamui-sdk';
 
 const prepared = await sessionCall(connection,
   [{ contractAddress: GAME, entrypoint: 'move', calldata: ['0x1'] }], provider);
-const hash = await sponsor('/api/kamui/sponsor', prepared.call);`,
+if (!prepared) {
+  // Every call of the session is used: ask to renew it.
+  location.assign(beginExtend(connection, SESSION, localStorage));
+} else {
+  const hash = await sponsor('/api/kamui/sponsor', prepared.call);
+}`,
     note: 'No popup. Your sponsor route pays the fee from your budget.',
   },
 ];
