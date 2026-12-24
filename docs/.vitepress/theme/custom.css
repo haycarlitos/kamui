@@ -129,4 +129,7 @@ html:not(.dark) .VPHome::before { opacity: 0.22; }
 .k-landing-static h1 { max-width: 14ch; font-size: clamp(2.5rem, 8vw, 5.5rem); font-weight: 700; line-height: 0.95; letter-spacing: -0.03em; }
 .k-landing-static p { max-width: 40ch; color: #a3a3ad; }
 .k-landing-static .k-landing-static-eyebrow { font-family: var(--vp-font-family-mono); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.4em; color: #ec796b; }
+.k-landing-static .k-landing-static-notice { max-width: 64ch; font-size: 0.9rem; }
+.k-landing-static .k-landing-static-notice strong { color: #fbf2b1; }
+.k-landing-static .k-landing-static-notice a { margin: 0; }
 .k-landing-static a { color: #fbfbfb; margin: 0 0.5rem; text-decoration: underline; text-underline-offset: 4px; }

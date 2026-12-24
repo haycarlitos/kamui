@@ -170,6 +170,12 @@ function Headline() {
           See how a game does it
         </a>
       </div>
+      <p className="pointer-events-auto mt-6 text-sm text-mute">
+        <strong className="text-warn">Not audited, early on mainnet.</strong> Keep only what you can afford to lose.{' '}
+        <a className="underline underline-offset-4 hover:text-ink" href={LINKS.limitations}>
+          Status and limitations
+        </a>
+      </p>
     </>
   );
 }
