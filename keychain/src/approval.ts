@@ -24,7 +24,7 @@ import { amountText, limitRows, lookUpTokens, spendingLimits, tokenCaution, toke
 import { isolate, ltr } from './bidi';
 import { count, formatNumber, localTime, localTimeWithZone, relative } from './time';
 import { t } from './i18n';
-import { addressCode, button, code, el, networkName, sameFelt, show, status, table } from './ui';
+import { addressCode, button, code, el, networkName, raw, sameFelt, show, status, table } from './ui';
 import { explainProblem } from './explain';
 
 //
@@ -297,18 +297,18 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
     el('p', t.signMessageWarning, 'warn'),
     el('h2', t.whoMessageIsFor),
     el('p', t.siteWrittenValues, 'note'),
-    table([], Object.keys(domain).map((key) => [key, code(domainText(domain[key]))])),
+    table([], Object.keys(domain).map((key) => [raw('span', key), code(domainText(domain[key]))])),
     el('h2', t.messageHeading(ltr(String(data.primaryType)))),
-    table([t.columnField, t.columnType, t.columnValue], typedDataFields(data).map((field) => [code(field.path), field.type, code(field.value)])),
+    table([t.columnField, t.columnType, t.columnValue], typedDataFields(data).map((field) => [code(field.path), raw('span', field.type), code(field.value)])),
     el('h2', t.messageHash),
     el('p', t.messageHashNote, 'note'),
     table([], [[t.rowHash, code(typedDataHash(data, record.account))]]),
   ];
 
   // Everything that goes into the hash, as the site wrote it, for anyone who wants to check.
-  const raw = el('details');
-  raw.append(el('summary', t.fullTypedData), el('pre', JSON.stringify(data, null, 2)));
-  nodes.push(raw);
+  const rawData = el('details');
+  rawData.append(el('summary', t.fullTypedData), raw('pre', JSON.stringify(data, null, 2)));
+  nodes.push(rawData);
 
   if (problems.length) return showRefused(await notice, nodes, t.willNotSign, reasons, request, problems);
 

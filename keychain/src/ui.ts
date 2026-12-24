@@ -1,7 +1,7 @@
 // Small DOM helpers. Everything a site or a token supplies is written with textContent, never as HTML.
 import { statusLine, view } from './context';
 import { explain, short } from './explain';
-import { bdi, ltr, setText, textNodes } from './bidi';
+import { bdi, literal, ltr, setText, textNodes } from './bidi';
 import { t } from './i18n';
 import { OWNER_KINDS } from '../../sdk/src';
 
@@ -241,8 +241,16 @@ export function table(headers: string[], rows: (string | Node)[][]): HTMLTableEl
  * A machine value (a felt, an address, a hash, a selector, calldata): monospace, and always left
  * to right, isolated from the sentence around it (style.css gives code `unicode-bidi: isolate`).
  */
+/** An element whose text is a value as a site or a chain wrote it, never a sentence: see `literal`. */
+export function raw<K extends keyof HTMLElementTagNameMap>(tag: K, text: string, className = ''): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  literal(node, text);
+  if (className) node.className = className;
+  return node;
+}
+
 export function code(text: string): HTMLElement {
-  const node = el('code', text);
+  const node = raw('code', text);
   node.dir = 'ltr';
   return node;
 }

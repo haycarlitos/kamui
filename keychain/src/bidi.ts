@@ -59,6 +59,15 @@ export function textNodes(text: string): Node[] {
   );
 }
 
+/**
+ * Puts a value a site or a chain wrote in an element as it is. A private-use character in it is the
+ * site's data, not a mark: what the reader sees is what is hashed and signed. For values shown on
+ * their own (a field of a message, its JSON, a hash); a value inside a sentence goes through `ltr`.
+ */
+export function literal(node: Element, text: string) {
+  node.textContent = text;
+}
+
 /** Puts a sentence in an element, its marked values isolated. Plain text is set as it always was. */
 export function setText(node: Element, text: string) {
   if (text.search(MARKS) < 0) node.textContent = text;

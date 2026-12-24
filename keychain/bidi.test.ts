@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { bidiSegments, isolate, ltr, plainText, setText } from './src/bidi';
+import { bidiSegments, isolate, literal, ltr, plainText, setText } from './src/bidi';
 import { setLocale } from './src/i18n';
 import { formatAmount, formatNumber } from './src/time';
 
@@ -106,4 +106,16 @@ test('an amount keeps the SDK separators in a language whose digits are not ASCI
   } finally {
     setLocale('en');
   }
+});
+
+test('a value a site wrote keeps a private-use character: it is data, not a mark', () => {
+  const node = new FakeNode('code');
+  const value = 'order\uE00242';
+  literal(node as unknown as Element, value);
+  expect(node.text).toBe(value);
+  expect(node.children).toHaveLength(0);
+  // The same value through setText would lose the character and draw two pieces.
+  const sentence = new FakeNode('p');
+  setText(sentence as unknown as Element, value);
+  expect(sentence.text === value).toBe(false);
 });
