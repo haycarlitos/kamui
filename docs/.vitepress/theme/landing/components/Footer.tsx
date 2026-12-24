@@ -42,12 +42,13 @@ export default function Footer() {
               Status and limitations
             </a>
           </div>
+          {/* Static files, not docs pages: a target keeps VitePress's router from opening them as its 404. */}
           <div className="flex flex-col gap-2">
             <span className="font-mono text-[11px] uppercase tracking-[0.25em] text-mute">Legal</span>
-            <a className="text-ink/90 hover:text-ink" href={LINKS.privacy}>
+            <a className="text-ink/90 hover:text-ink" href={LINKS.privacy} target="_self">
               Privacy notice
             </a>
-            <a className="text-ink/90 hover:text-ink" href={LINKS.terms}>
+            <a className="text-ink/90 hover:text-ink" href={LINKS.terms} target="_self">
               Terms of use
             </a>
           </div>
