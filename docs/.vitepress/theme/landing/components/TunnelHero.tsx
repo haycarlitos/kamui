@@ -42,21 +42,59 @@ const CARDS: CardData[] = GAMES.map((game, i) => {
 
 const SPRING = { stiffness: 60, damping: 25, mass: 0.5 };
 
-function useCameraParallax(enabled: boolean) {
+function useCameraParallax() {
   const rawX = useMotionValue(0);
   const rawY = useMotionValue(0);
   const x = useSpring(rawX, SPRING);
   const y = useSpring(rawY, SPRING);
   useEffect(() => {
-    if (!enabled) return;
     const onMove = (e: PointerEvent) => {
       rawX.set((e.clientX / window.innerWidth - 0.5) * 2);
       rawY.set((e.clientY / window.innerHeight - 0.5) * 2);
     };
     window.addEventListener('pointermove', onMove, { passive: true });
     return () => window.removeEventListener('pointermove', onMove);
-  }, [enabled, rawX, rawY]);
+  }, [rawX, rawY]);
   return { x, y };
+}
+
+function CardFace({ game }: { game: Game }) {
+  return (
+    <div className="relative h-full w-full overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-white/15 transition-all duration-500 group-hover:ring-accent/70 group-focus-visible:ring-accent group-hover:shadow-[0_24px_64px_#ec796b40]">
+      <img
+        src={thumbnail(game)}
+        alt=""
+        draggable={false}
+        loading="lazy"
+        className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-110"
+      />
+      <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-[#000000]/90 via-[#000000]/10 to-transparent p-3 sm:p-4">
+        <div className="flex justify-between">
+          {game.onStarknet ? (
+            <span className="rounded-full bg-ok/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-ok backdrop-blur">
+              On Starknet
+            </span>
+          ) : (
+            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-white/80 backdrop-blur">
+              Could be next
+            </span>
+          )}
+          <span
+            className="grid size-7 place-items-center rounded-full bg-white/10 text-white/90 opacity-0 backdrop-blur transition group-hover:opacity-100"
+            aria-hidden="true"
+          >
+            <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor">
+              <path d="M0 0l10 6-10 6z" />
+            </svg>
+          </span>
+        </div>
+        <div className="text-left">
+          <div className="font-mono text-[10px] uppercase tracking-[0.25em] text-white/70">{game.genre}</div>
+          <div className="text-sm font-semibold text-white sm:text-base">{game.title}</div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function TunnelCard({
@@ -104,47 +142,86 @@ function TunnelCard({
       className="group pointer-events-auto absolute left-1/2 top-1/2 aspect-[4/5] cursor-pointer select-none will-change-transform focus:outline-none"
       aria-label={`Play the ${game.title} video`}
     >
-      <div className="relative h-full w-full overflow-hidden rounded-2xl bg-surface shadow-card ring-1 ring-white/15 transition-all duration-500 group-hover:ring-accent/70 group-focus-visible:ring-accent group-hover:shadow-[0_24px_64px_#ec796b40]">
-        <img
-          src={thumbnail(game)}
-          alt=""
-          draggable={false}
-          loading="lazy"
-          className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-110"
-        />
-        <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-[#000000]/90 via-[#000000]/10 to-transparent p-3 sm:p-4">
-          <div className="flex justify-between">
-            {game.onStarknet ? (
-              <span className="rounded-full bg-ok/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-ok backdrop-blur">
-                On Starknet
-              </span>
-            ) : (
-              <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.15em] text-white/80 backdrop-blur">
-                Could be next
-              </span>
-            )}
-            <span
-              className="grid size-7 place-items-center rounded-full bg-white/10 text-white/90 opacity-0 backdrop-blur transition group-hover:opacity-100"
-              aria-hidden="true"
-            >
-              <svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor">
-                <path d="M0 0l10 6-10 6z" />
-              </svg>
-            </span>
-          </div>
-          <div className="text-left">
-            <div className="font-mono text-[10px] uppercase tracking-[0.25em] text-white/70">{game.genre}</div>
-            <div className="text-sm font-semibold text-white sm:text-base">{game.title}</div>
-          </div>
-        </div>
-      </div>
+      <CardFace game={game} />
     </motion.button>
   );
 }
 
+function Headline() {
+  return (
+    <>
+      <p className="mb-5 font-mono text-[11px] uppercase tracking-[0.4em] text-accent sm:text-xs">
+        Open source embedded wallet for Starknet
+      </p>
+      <h1 className="text-5xl font-bold leading-[0.95] tracking-[-0.03em] sm:text-7xl md:text-8xl">
+        Sign in with Google.
+        <br />
+        <span className="k-gradient-text">Ship the game.</span>
+      </h1>
+      <p className="mt-6 max-w-[40ch] text-base text-mute sm:text-lg">
+        The wallet your players never install. One approval, then your game signs and pays. Open source, with the
+        Starknet Foundation.
+      </p>
+      <div className="pointer-events-auto mt-8 flex flex-wrap items-center justify-center gap-3">
+        <a className="k-button k-button-primary" href={LINKS.quickstart}>
+          Start building
+        </a>
+        <a className="k-button k-button-ghost" href={LINKS.games}>
+          See how a game does it
+        </a>
+      </div>
+    </>
+  );
+}
+
+function Outro() {
+  return (
+    <>
+      <p className="font-mono text-[11px] uppercase tracking-[0.4em] text-accent">
+        Four on Starknet. Four could be next.
+      </p>
+      <h2 className="mt-4 text-3xl font-bold tracking-[-0.03em] sm:text-5xl">One sign-in for all of them.</h2>
+      <p className="mt-4 max-w-[40ch] text-mute">
+        Same keychain for every game. A player who signed in once is known everywhere.
+      </p>
+    </>
+  );
+}
+
+// For readers who asked for reduced motion: the same words and cards, laid out and still.
+function StillHero({ onOpen }: { onOpen: (game: Game) => void }) {
+  return (
+    <section className="relative isolate z-0 overflow-hidden pb-24" aria-label="Kamui">
+      <div className="k-backdrop" />
+      <div className="relative mx-auto flex min-h-[100svh] max-w-3xl flex-col items-center justify-center px-6 pt-24 text-center">
+        <Headline />
+      </div>
+      <div className="relative mx-auto grid max-w-6xl grid-cols-2 gap-4 px-5 md:grid-cols-4">
+        {GAMES.map((game) => (
+          <button
+            key={game.id}
+            type="button"
+            onClick={() => onOpen(game)}
+            className="group aspect-[4/5] cursor-pointer focus:outline-none"
+            aria-label={`Play the ${game.title} video`}
+          >
+            <CardFace game={game} />
+          </button>
+        ))}
+      </div>
+      <div className="relative mx-auto mt-16 flex max-w-2xl flex-col items-center px-6 text-center">
+        <Outro />
+      </div>
+    </section>
+  );
+}
+
 export default function TunnelHero({ onOpen }: { onOpen: (game: Game) => void }) {
+  return useReducedMotion() ? <StillHero onOpen={onOpen} /> : <Tunnel onOpen={onOpen} />;
+}
+
+function Tunnel({ onOpen }: { onOpen: (game: Game) => void }) {
   const sectionRef = useRef<HTMLDivElement>(null);
-  const reduce = useReducedMotion();
   const [stage, setStage] = useState<Stage>({ width: 1440, height: 900, isMobile: false });
 
   useEffect(() => {
@@ -157,9 +234,8 @@ export default function TunnelHero({ onOpen }: { onOpen: (game: Game) => void })
 
   const { scrollYProgress } = useScroll({ target: sectionRef, offset: ['start start', 'end end'] });
   // Stiff enough that the stage keeps up with the wheel; the spring only rounds off the steps.
-  const smooth = useSpring(scrollYProgress, { stiffness: 170, damping: 32, restDelta: 0.0001 });
-  const progress = reduce ? useMotionValue(0.5) : smooth;
-  const pointer = useCameraParallax(!reduce);
+  const progress = useSpring(scrollYProgress, { stiffness: 170, damping: 32, restDelta: 0.0001 });
+  const pointer = useCameraParallax();
 
   // The headline leaves before the cards reach the camera, so the two never fight for the eye.
   const titleScale = useTransform(progress, [0, 0.28], [1, 1.12]);
@@ -184,26 +260,7 @@ export default function TunnelHero({ onOpen }: { onOpen: (game: Game) => void })
           style={{ scale: titleScale, opacity: titleOpacity }}
           className="pointer-events-none z-0 flex max-w-3xl flex-col items-center px-6 text-center"
         >
-          <p className="mb-5 font-mono text-[11px] uppercase tracking-[0.4em] text-accent sm:text-xs">
-            Open source embedded wallet for Starknet
-          </p>
-          <h1 className="text-5xl font-bold leading-[0.95] tracking-[-0.03em] sm:text-7xl md:text-8xl">
-            Sign in with Google.
-            <br />
-            <span className="k-gradient-text">Ship the game.</span>
-          </h1>
-          <p className="mt-6 max-w-[40ch] text-base text-mute sm:text-lg">
-            The wallet your players never install. One approval, then your game signs and pays. Open source, with the
-            Starknet Foundation.
-          </p>
-          <div className="pointer-events-auto mt-8 flex flex-wrap items-center justify-center gap-3">
-            <a className="k-button k-button-primary" href={LINKS.quickstart}>
-              Start building
-            </a>
-            <a className="k-button k-button-ghost" href={LINKS.games}>
-              See how a game does it
-            </a>
-          </div>
+          <Headline />
         </motion.div>
 
         <motion.div
@@ -219,13 +276,7 @@ export default function TunnelHero({ onOpen }: { onOpen: (game: Game) => void })
           style={{ opacity: outroOpacity }}
           className="pointer-events-none absolute z-0 flex max-w-2xl flex-col items-center px-6 text-center"
         >
-          <p className="font-mono text-[11px] uppercase tracking-[0.4em] text-accent">
-            Four on Starknet. Four could be next.
-          </p>
-          <h2 className="mt-4 text-3xl font-bold tracking-[-0.03em] sm:text-5xl">One sign-in for all of them.</h2>
-          <p className="mt-4 max-w-[40ch] text-mute">
-            Same keychain for every game. A player who signed in once is known everywhere.
-          </p>
+          <Outro />
         </motion.div>
 
         <div className="pointer-events-none absolute inset-0" style={{ transformStyle: 'preserve-3d' }}>
