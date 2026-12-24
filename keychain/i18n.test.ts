@@ -27,7 +27,7 @@ test('every English value is a non-empty string, or a function that makes one', 
 });
 
 test('no English sentence uses an em dash or an en dash', () => {
-  for (const [key, text] of rendered(en)) expect(/[–—]/.test(text as string), key).toBe(false);
+  for (const [key, text] of rendered(en)) expect(/[\u2013\u2014]/.test(text as string), key).toBe(false);
 });
 
 test('the language is the app one when the browser lists it, then the browser ones, each by exact tag then base language, then English', () => {

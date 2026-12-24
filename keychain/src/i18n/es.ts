@@ -1,6 +1,6 @@
-// El keychain en español: español neutro de América Latina (México primero). Imperativo con tú,
-// nunca usted; sin signos de exclamación y sin culpar a quien lee. Se traduce la idea, no la
-// palabra (skills/build-on-kamui/references/vocabulary.md). Cada clave es la de en.ts.
+// The keychain in Spanish: neutral Latin American Spanish (Mexico first). Imperatives with tú, never
+// usted; no exclamation marks and no blame on the reader. The idea is translated, not the word
+// (skills/build-on-kamui/references/vocabulary.md). Every key is en.ts's.
 import type { Strings } from './strings';
 
 export const es: Strings = {
