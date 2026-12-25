@@ -29,6 +29,7 @@ import {
   type KeyPair,
   type LoginAttempt,
   type LoginProvider,
+  type LoginResult,
   type Pepper,
   type PepperFile,
 } from '../../sdk/src';
@@ -38,6 +39,7 @@ import { evictionQuestion, ownerEvictedBySignIn } from './eviction';
 import { declined } from './explain';
 import { classNow, isKnownClass, provesHere, servedClass, servedClasses } from './account-classes';
 import { showGuardianRecovery } from './recover-guardian';
+import { finishWaitingLogin, showWaitingSignIn, waitingSignIn } from './login-waiting';
 import { ownChange } from './recovery-notice';
 import { rpId, signingFor, storedStarkOwner } from './owner';
 import { DISCORD_ISS } from '@kamui/shared/discord';
@@ -46,7 +48,7 @@ import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { config, provider, signInServices, view } from './context';
 import { answer, noteLeavingForIssuer, pendingRequest } from './request';
 import { ask, button, el, guardLeaving, noteDone, sameFelt, short, show, signInButton, status } from './ui';
-import { elapsedWords, formatNumber } from './time';
+import { elapsedWords, formatNumber, inWords, reached } from './time';
 import { ltr, plainText, setText } from './bidi';
 import { t } from './i18n';
 
@@ -275,15 +277,64 @@ async function resumeInterruptedLoginHeld(): Promise<'signed-in' | string | null
     checked = true;
   } catch { /* the chain could not be read: the sign-in page says the sign-in was interrupted */ }
   if (listed) {
-    await saveLogin(storedStarkOwner(device), account, { consumePending: true });
-    await rememberSignIn(account);
-    await ownChange(account, { addedKey: device.publicKey });
-    noteDone(t.earlierSignInFinished);
-    askToKeepStorage();
+    await adoptListed(device, account);
     return 'signed-in';
   }
+  // It waited, and it is not on the account any more (`waitingSignIn` came first).
+  if (checked && account.loginWait) return t.loginWaitEnded;
   if (died) return checked ? t.closedWhileProvingNotAdded : t.closedWhileProving;
   return t.signInInterrupted(signInServices());
+}
+
+/** The pending sign-in is finished: this device is signed in with it. */
+async function adoptPending(device: KeyPair, { loginWait: _, ...account }: AccountRecord): Promise<void> {
+  await saveLogin(storedStarkOwner(device), account, { consumePending: true });
+  await rememberSignIn(account);
+}
+
+/** The account lists the pending key already: the sign-in landed while nobody was looking. */
+async function adoptListed(device: KeyPair, account: AccountRecord): Promise<void> {
+  await adoptPending(device, account);
+  await ownChange(account, { addedKey: device.publicKey });
+  noteDone(t.earlierSignInFinished);
+  askToKeepStorage();
+}
+
+/**
+ * The stored key lost its access, and the sign-in that was to replace it has landed since: it
+ * waited and somebody finished it, or the page closed before it was stored. True when this device
+ * is signed in with it now.
+ */
+export function replaceLostLogin(): Promise<boolean> {
+  return withSignInLock(async () => {
+    const [device, account] = await Promise.all([loadPendingDevice(), loadPendingAccount()]);
+    if (!device || !account) return false;
+    const listed = await new KamuiReader(provider, account.account).isOwner(device.publicKey).catch(() => false);
+    if (listed) await adoptListed(device, account);
+    return listed;
+  }, () => false);
+}
+
+/**
+ * Shows the sign-in from this device that waits for the period the account's owners chose, with
+ * the button that finishes it once the period is over. False when none waits.
+ */
+export async function showSignInThatWaits(resume: Resume): Promise<boolean> {
+  const found = await waitingSignIn();
+  if (!found) return false;
+  const { device, account } = found;
+  const finish = () =>
+    withSignInLock(async () => {
+      // The owners may have changed since the sign-in, and a full account still loses its oldest one.
+      await confirmEviction(account.account, device.publicKey);
+      const transaction = await finishWaitingLogin(account.account, device);
+      await adoptPending(device, account);
+      await ownChange(account, { transaction });
+      noteDone(t.doneExisted, { hash: transaction, chainId: account.chainId });
+      askToKeepStorage();
+    }).then(resume);
+  showWaitingSignIn(found, finish, resume, () => showSignIn(resume));
+  return true;
 }
 
 /**
@@ -702,6 +753,8 @@ async function finishLoginHeld(): Promise<'measured' | void> {
     await confirmEviction(record.account, device.publicKey);
     await savePendingAccount(record);
     login = await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell);
+    // The key and the account wait in the vault. The page is showSignInThatWaits, from main.ts.
+    if (login.waiting && !(await finishedWaiting(login, record, device, Boolean(movingFrom || asPrevious)))) return;
   } finally {
     progress.stop();
   }
@@ -728,6 +781,27 @@ async function finishLoginHeld(): Promise<'measured' | void> {
   noteDone(doneMessage(Boolean(movingFrom), login.existed), transaction);
   askToKeepStorage();
   status('');
+}
+
+/**
+ * A login that waits: finishes it when its time is up already, and otherwise notes that it waits
+ * and answers false. `elsewhere`: another account stays signed in here, so no page can wait for this one.
+ */
+async function finishedWaiting(
+  login: LoginResult,
+  record: AccountRecord,
+  device: KeyPair,
+  elsewhere: boolean,
+): Promise<boolean> {
+  const { readyAt } = login.waiting!;
+  if (reached(readyAt)) {
+    login.transactionHash = await finishWaitingLogin(login.account, device);
+    return true;
+  }
+  if (elsewhere) throw new Error(t.loginWaitsHere(inWords(readyAt)));
+  await savePendingAccount({ ...record, loginWait: login.waiting });
+  status('');
+  return false;
 }
 
 /**

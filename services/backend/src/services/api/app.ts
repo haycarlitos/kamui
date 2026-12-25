@@ -24,6 +24,7 @@ import { parseGraceSeconds } from '../sponsor/apps';
 import { resetToken, type SignedAppRequest, signUp } from '../sponsor/signup';
 import { KnownCredentials } from './known-credentials';
 import { sponsorGuardianRecovery, type GuardianRecoveryRequest } from '../recovery/guardian-recovery';
+import { sponsorFinishLogin, type FinishLoginRequest } from '../recovery/finish-login';
 import type { UpgradeRequest } from '../recovery/upgrade';
 import { sponsorUpgradeExecution, sponsorWalletManagement } from '../recovery/wallet-sponsor';
 
@@ -154,6 +155,7 @@ export function buildApp(deps: AppDeps) {
     '/wallet/sponsor': { limit: 'sponsor', fields: ['account'], handler: (b: SponsorRequest) => sponsorWalletManagement(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
     '/wallet/upgrade/execute': { limit: 'sponsor', fields: ['account', 'opId', 'newClass'], handler: (b: UpgradeRequest) => sponsorUpgradeExecution(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
     '/recovery/guardian': { limit: 'sponsor', fields: ['account', 'action'], handler: (b: GuardianRecoveryRequest) => sponsorGuardianRecovery(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
+    '/recovery/login': { limit: 'sponsor', fields: ['account', 'newPubkey'], handler: (b: FinishLoginRequest) => sponsorFinishLogin(b, { ...deps.sponsor, chainId: deps.registry.chainId }) },
     '/sponsor': { limit: 'sponsor', fields: ['account'], handler: (b: SponsorRequest, _client, req) => {
       const [appKey, token] = [req.headers.get(APP_KEY_HEADER), req.headers.get(SPONSOR_TOKEN_HEADER)];
       return sponsorOutsideExecution(b, appKey, deps.sponsor, token, () => known.add(appKey, token));

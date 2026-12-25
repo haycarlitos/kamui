@@ -44,6 +44,7 @@ use starknet::{ClassHash, ContractAddress, SyscallResultTrait};
 use super::test_guardians::{
     add_stark_guardian, g1, g2, guardians, initiated, new_device, setup_guardians, warp,
 };
+use super::test_override_replay::attacker;
 use super::test_rsa4096::{
     NEW_KEY, TOKEN_NOW, deploy_account, deploy_owned, discord_aud, discord_identity, facts_of, keys,
     prove as prove_4096, token as token_4096,
@@ -211,7 +212,7 @@ fn guardian_and_override_recoveries_and_a_spent_session_cross_an_upgrade_togethe
     let (t0, _, _) = initiated(env);
     let valid_until = add_spending_session(env);
     assert!(session_sends(env, array![transfer(env, 100)].span(), 0, valid_until).is_ok());
-    let thief: felt252 = 0x777;
+    let thief = attacker().public_key;
     let facts = recovery_facts_at(env.account, thief, 10, true);
     assert_eq!(recover_error(env.account, thief, facts, 11), 'OK');
     let names = array![
@@ -401,7 +402,8 @@ fn a_session_cannot_call_any_new_entry_point_of_the_account_even_a_view() {
         selector!("propose_upgrade"), selector!("cancel_upgrade"), selector!("execute_upgrade"),
         selector!("migrate_account"), selector!("account_class_version"), selector!("login_state"),
         selector!("get_pending_override_recovery"), selector!("cancel_override_recovery"),
-        selector!("recover"), selector!("prove_jwt"),
+        selector!("recover"), selector!("prove_jwt"), selector!("set_login_delay"),
+        selector!("get_login_delay"), selector!("add_owner_keep_sessions"),
     ] {
         let calls = array![call(env.account, selector)];
         let result = session_sends(env, calls.span(), offset, valid_until);
@@ -464,11 +466,11 @@ fn a_second_approved_move_dies_with_the_class_it_started_from() {
 #[test]
 fn both_classes_state_the_constant_and_their_version() {
     let env = setup();
-    assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, 1));
-    assert_eq!(raw(env.account, selector!("Upgrade_version")), 1);
-    upgraded(env);
     assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, 2));
     assert_eq!(raw(env.account, selector!("Upgrade_version")), 2);
+    upgraded(env);
+    assert_eq!(upgrades(env).account_class_version(), (ACCOUNT_CLASS_MAGIC, 3));
+    assert_eq!(raw(env.account, selector!("Upgrade_version")), 3);
 }
 
 /// `WrongMagic` has the entry point and a high version, but not the constant.

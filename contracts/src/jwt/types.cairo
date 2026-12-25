@@ -1,12 +1,16 @@
 use core::poseidon::poseidon_hash_span;
 
 /// The only issuers the accounts trust. Serialized as the variant index: Google = 0, Apple = 1,
-/// and, added by Kamui, Discord = 2.
+/// and, added by Kamui, Discord = 2, Facebook = 3 and Twitch = 4. The index is what the registry's
+/// calls carry:
+/// append only.
 #[derive(Copy, Drop, Serde, PartialEq, Debug)]
 pub enum Issuer {
     Google,
     Apple,
     Discord,
+    Facebook,
+    Twitch,
 }
 
 #[generate_trait]
@@ -17,6 +21,8 @@ pub impl IssuerImpl of IssuerTrait {
             Issuer::Google => "https://accounts.google.com",
             Issuer::Apple => "https://appleid.apple.com",
             Issuer::Discord => "https://discord.com",
+            Issuer::Facebook => "https://www.facebook.com",
+            Issuer::Twitch => "https://id.twitch.tv/oauth2",
         }
     }
 }
