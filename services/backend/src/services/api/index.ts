@@ -212,7 +212,7 @@ async function main(): Promise<void> {
     // Only fixed codes: driver errors can carry the URL. TLS refusals carry a TLS code, no secrets.
     const message = e instanceof Error ? e.message : '';
     const code = e && typeof e === 'object' && 'code' in e && typeof e.code === 'string' && /^[A-Z_]{3,60}$/.test(e.code) ? e.code : undefined;
-    log('error', 'storage_startup_failed', { error: /^(POSTGRES_[A-Z_]+|DATABASE_[A-Z_]+|SQLITE_JOURNAL_MODE_BUSY|SQLITE_JOURNAL_MODE_UNCHANGED)$/.test(message) ? message : code });
+    log('error', 'storage_startup_failed', { error: /^(POSTGRES_[A-Z_]+|DATABASE_[A-Z_]+|SPONSOR_APPS_INVALID|SQLITE_JOURNAL_MODE_BUSY|SQLITE_JOURNAL_MODE_UNCHANGED)$/.test(message) ? message : code });
     process.exit(1);
   });
   const { store, recoveryJobs } = storage;
@@ -251,6 +251,7 @@ async function main(): Promise<void> {
     ctx,
     // /wallet/sponsor: the session grant ceilings and fee margins (WALLET_SESSION_*, WALLET_FEE_MARGIN_*) are read once here; a bad value stops startup.
     sponsor: { ...ctx, funding: sponsorFunding, paymaster: paymasterFromEnvironment(chainId), presets, chainId, sessionCeilings: sessionCeilings(process.env), feeMargins: walletFeeMargins(process.env), sweepTokens: sweepTokens(chain, process.env), nftCollections: nftCollections(chain, process.env), upgradeTargets: upgradeClasses },
+    appSignup: storage.appSignup,
     registry: { provider, classHash: ctx.classHash, knownClassHashes: ctx.knownClassHashes, chainId, store },
     limiter,
     limits: parseLimits(process.env.RATE_LIMITS),
