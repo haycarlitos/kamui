@@ -123,7 +123,9 @@ test('with KAMUI_EXPORT_PIE and the box ticked, the result offers the execution 
   const [pie, proof] = downloads;
   expect(pie.suggestedFilename()).toMatch(/^kamui-login-\d{4}-\d{2}-\d{2}T[\d-]+Z\.pie\.zip$/);
   expect(proof.suggestedFilename()).toMatch(/^kamui-login-\d{4}-\d{2}-\d{2}T[\d-]+Z\.proof\.bin$/);
-  expect(pie.suggestedFilename().replace(/\.pie\.zip$/, '')).toBe(proof.suggestedFilename().replace(/\.proof\.bin$/, ''));
+  expect(pie.suggestedFilename().replace(/\.pie\.zip$/, '')).toBe(
+    proof.suggestedFilename().replace(/\.proof\.bin$/, ''),
+  );
   // The bytes are the receipts' own: the fake execution's PIE and the fake proof, header first.
   expect((await readFile((await pie.path())!)).toString()).toBe('PK fake pie');
   expect((await readFile((await proof.path())!)).toString('hex')).toBe(PROVER_HEADER + '00');
@@ -135,7 +137,10 @@ test('with KAMUI_EXPORT_PIE and the box ticked, the result offers the execution 
   expect(await vaultKeys(page)).not.toContain('account');
 });
 
-test('with KAMUI_EXPORT_PIE and the box left alone, the measuring sign-in keeps and offers no file', async ({ page, context }) => {
+test('with KAMUI_EXPORT_PIE and the box left alone, the measuring sign-in keeps and offers no file', async ({
+  page,
+  context,
+}) => {
   const { sent, downloads } = await exporting(page, context);
   await page.goto('/');
   await page.getByRole('button', { name: 'Measure with Google' }).click();
@@ -147,7 +152,10 @@ test('with KAMUI_EXPORT_PIE and the box left alone, the measuring sign-in keeps 
   expect(sent).toEqual([]);
 });
 
-test('when proving fails after the execution, no file is saved or offered, though the box was ticked', async ({ page, context }) => {
+test('when proving fails after the execution, no file is saved or offered, though the box was ticked', async ({
+  page,
+  context,
+}) => {
   const { world, sent, downloads } = await exporting(page, context);
   // The execution's receipt, with its PIE, is handed over; then the prover fails.
   await context.route(`${KEYCHAIN}${PROVER_PATH}public-run-controller.mjs`, (route) =>

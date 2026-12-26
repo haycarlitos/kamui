@@ -315,6 +315,33 @@ export function replaceLostLogin(): Promise<boolean> {
   }, () => false);
 }
 
+/** The measuring part of the sign-in page (issue #44), with the box of KAMUI_EXPORT_PIE when that is on. */
+function measureSection(resume: Resume): HTMLElement {
+  const measure = el('div', '', 'signin-measure');
+  measure.id = 'measure-proof';
+  measure.append(
+    el('h3', t.measureHeading),
+    el('p', t.measureNote, 'note'),
+  );
+  // KAMUI_EXPORT_PIE=1 (issue #44, step 3): the user may ask, for this sign-in only, that the
+  // execution and the proof stay in the page to be saved from its result. Off unless ticked.
+  let keep: HTMLInputElement | null = null;
+  if (config.exportPie === true) {
+    keep = el('input');
+    keep.type = 'checkbox';
+    keep.id = 'measure-keep-files';
+    const label = el('label', t.measureKeepFiles);
+    label.htmlFor = keep.id;
+    const row = el('p');
+    row.append(keep, ' ', label);
+    measure.append(el('p', t.measureFilesNote, 'warn'), row);
+  }
+  const measuring = (): LoginTarget => ({ measure: true, ...(keep?.checked ? { keepFiles: true as const } : {}) });
+  measure.append(button(t.measureWithGoogle, () => withSignInLock(() => startLogin('google', null, resume, measuring()))));
+  if (config.discordClientId) measure.append(' ', button(t.measureWithDiscord, () => withSignInLock(() => startLogin('discord', null, resume, measuring()))));
+  return measure;
+}
+
 /**
  * Shows the sign-in from this device that waits for the period the account's owners chose, with
  * the button that finishes it once the period is over. False when none waits.
@@ -467,31 +494,7 @@ export function showSignIn(resume: Resume, reason = '') {
     );
     nodes.push(passkey);
   }
-  if (measureOffered() && !request) {
-    const measure = el('div', '', 'signin-measure');
-    measure.id = 'measure-proof';
-    measure.append(
-      el('h3', t.measureHeading),
-      el('p', t.measureNote, 'note'),
-    );
-    // KAMUI_EXPORT_PIE=1 (issue #44, step 3): the user may ask, for this sign-in only, that the
-    // execution and the proof stay in the page to be saved from its result. Off unless ticked.
-    let keep: HTMLInputElement | null = null;
-    if (config.exportPie === true) {
-      keep = el('input');
-      keep.type = 'checkbox';
-      keep.id = 'measure-keep-files';
-      const label = el('label', t.measureKeepFiles);
-      label.htmlFor = keep.id;
-      const row = el('p');
-      row.append(keep, ' ', label);
-      measure.append(el('p', t.measureFilesNote, 'warn'), row);
-    }
-    const measuring = (): LoginTarget => ({ measure: true, ...(keep?.checked ? { keepFiles: true as const } : {}) });
-    measure.append(button(t.measureWithGoogle, () => withSignInLock(() => startLogin('google', null, resume, measuring()))));
-    if (config.discordClientId) measure.append(' ', button(t.measureWithDiscord, () => withSignInLock(() => startLogin('discord', null, resume, measuring()))));
-    nodes.push(measure);
-  }
+  if (measureOffered() && !request) nodes.push(measureSection(resume));
   if (request) nodes.push(button(t.cancel, () => answer(request, { ok: false, error: 'cancelled by the user' })));
 
   // Everything else folds away, so the page is one decision for a first-time user. Where there
