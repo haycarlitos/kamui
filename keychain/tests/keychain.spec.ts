@@ -248,12 +248,14 @@ test.describe('signing in', () => {
     expect(world.owners).toEqual([world.pepperRequests[0].public_key]);
   });
 
+  // These replace the methods on the prototype: WebKit can drop the page's `navigator.storage` object
+  // and make a new one, without what a test put on the old one.
   test('after a sign-in the browser is asked once to keep the site\'s storage, and a refusal is said in one line', async ({ page, context }) => {
     await setup(context);
     await context.addInitScript(() => {
       (window as any).persistAsked = 0;
-      navigator.storage.persisted = async () => false;
-      navigator.storage.persist = async () => {
+      StorageManager.prototype.persisted = async () => false;
+      StorageManager.prototype.persist = async () => {
         (window as any).persistAsked += 1;
         return false;
       };
@@ -272,12 +274,27 @@ test.describe('signing in', () => {
   test('a browser that promises to keep the storage gets no hint', async ({ page, context }) => {
     await setup(context);
     await context.addInitScript(() => {
-      navigator.storage.persisted = async () => false;
-      navigator.storage.persist = async () => true;
+      StorageManager.prototype.persisted = async () => false;
+      StorageManager.prototype.persist = async () => true;
     });
     await signIn(page);
     await expect(page.getByText('Your account is ready, and this device is signed in.')).toBeVisible();
     await expect(page.getByText('This browser has not promised to keep', { exact: false })).toHaveCount(0);
+  });
+
+  test('a browser that asks the user whether to keep the storage does not hold up the sign-in', async ({ page, context }) => {
+    await setup(context);
+    // Firefox answers only when the user presses Allow or Block in its own prompt.
+    await context.addInitScript(() => {
+      StorageManager.prototype.persisted = async () => false;
+      StorageManager.prototype.persist = () => new Promise((resolve) => { (window as any).answerPersist = resolve; });
+    });
+    await signIn(page);
+    await expect(page.getByText('Your account is ready, and this device is signed in.')).toBeVisible();
+    await expect(page.getByText('This browser has not promised to keep', { exact: false })).toHaveCount(0);
+    // A refusal, whenever it comes, is still said on the page.
+    await page.evaluate(() => (window as any).answerPersist(false));
+    await expect(page.getByText('This browser has not promised to keep', { exact: false })).toBeVisible();
   });
 
   test('a device whose key was removed elsewhere is asked to sign in again', async ({ page, context }) => {
@@ -705,7 +722,8 @@ test.describe('connection requests', () => {
     await signIn(page);
     const store = await requestFrom(page, APP, { calls: [{ to: GAME, entrypoint: 'move' }, { to: OTHER_TOKEN, entrypoint: 'set_approval_for_all' }] });
     await expect(page.getByText('Kamui will not approve this request')).toBeVisible();
-    await expect(page.getByText("The site asked to call 'set_approval_for_all' on 0x01234567…abcdef, without asking you each time.")).toBeVisible();
+    // short() drops the leading zeros of an address, so one value has one short form.
+    await expect(page.getByText("The site asked to call 'set_approval_for_all' on 0x12345678…abcdef, without asking you each time.")).toBeVisible();
     await expect(page.getByText('approve it one transaction at a time instead')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
     await page.getByRole('link', { name: /^Back to / }).click();
@@ -1155,7 +1173,8 @@ test.describe('transaction requests', () => {
     const twin = await opened;
     await expect(twin.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
 
-    world.sponsorDelayMs = 1500;
+    // Long enough for the other tab to be answered and denied first, on a slow runner too.
+    world.sponsorDelayMs = 5000;
     await page.getByRole('button', { name: 'Approve' }).click();
     await expect.poll(() => world.sponsorRequests.length).toBe(1);
     await twin.route('**/api/sponsor', (route) => route.fulfill({
@@ -1167,7 +1186,7 @@ test.describe('transaction requests', () => {
     await expect(twin.getByRole('alert')).toContainText('may or may not have gone through');
     await twin.getByRole('button', { name: 'Deny' }).click();
     expect(await transactionAnswer(twin, store)).toEqual({ ok: false, error: 'keychain: denied by the user, but the request may still go through' });
-    await expect.poll(() => world.usedNonces.size).toBe(1);
+    await expect.poll(() => world.usedNonces.size, { timeout: 10_000 }).toBe(1);
     expect(world.sponsorRequests).toHaveLength(1);
   });
 
@@ -2223,6 +2242,22 @@ test.describe('signing in with Apple', () => {
     expect(world.recoverRequests[0].newPubkey).toBe(world.pepperRequests[0].public_key);
     // The token and the code are gone from the address bar.
     expect(page.url()).toBe(`${KEYCHAIN}/`);
+  });
+
+  test('the Apple button is black or white, no smaller than the Google one', async ({ page, context }) => {
+    await setup(context);
+    for (const [theme, background, color] of [['light', 'rgb(0, 0, 0)', 'rgb(255, 255, 255)'], ['dark', 'rgb(255, 255, 255)', 'rgb(0, 0, 0)']] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto('/');
+      const apple = page.getByRole('button', { name: 'Continue with Apple' });
+      await expect(apple).toHaveCSS('background-color', background);
+      await expect(apple).toHaveCSS('background-image', 'none');
+      await expect(apple).toHaveCSS('color', color);
+      const [a, g] = await Promise.all([apple.boundingBox(), page.getByRole('button', { name: 'Continue with Google' }).boundingBox()]);
+      // Firefox lays out in fractions of a pixel.
+      expect(a!.width).toBeCloseTo(g!.width, 1);
+      expect(a!.height).toBeCloseTo(g!.height, 1);
+    }
   });
 
   test('the recovery file of an Apple account holds Apple as its issuer, and signs in with Apple', async ({ page, context }) => {

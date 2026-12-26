@@ -4,6 +4,7 @@
 // checks EIP-191 support for older accounts. The device signed in here sends the change through wallet
 // sponsorship; the wallet only signs the ownership acceptance.
 import {
+  addOwnerKeepSessionsCall,
   addOwnerOfKindCall,
   evmOwnerSigner,
   ownerKey,
@@ -17,6 +18,8 @@ import {
 import type { TypedData } from 'starknet';
 import { provider } from './context';
 import { sameFelt } from './ui';
+import { isolate } from './bidi';
+import { t } from './i18n';
 
 /** What an injected Starknet wallet exposes (get-starknet's window object), reduced to what is used here. */
 export type InjectedStarknetWallet = {
@@ -56,24 +59,25 @@ export function ethereumProvider(): Eip1193Provider | null {
   return ethereum && typeof ethereum.request === 'function' ? ethereum : null;
 }
 
-const refuseIfOwner = (owners: OwnerRecord[], signer: OwnerSigner, what: string) => {
+const refuseIfOwner = (owners: OwnerRecord[], signer: OwnerSigner) => {
   const key = ownerKey(signer.kind, signer.pubkey);
-  if (owners.some((owner) => sameFelt(ownerKey(owner.kind, owner.pubkey), key))) throw new Error(`${what} is already an owner of your account.`);
+  if (owners.some((owner) => sameFelt(ownerKey(owner.kind, owner.pubkey), key))) throw new Error(t.walletAlreadyOwner);
 };
 
 /**
  * A Starknet wallet accepts ownership. The wallet must be on this account's network; its signing
  * key is read from the wallet contract, and the signature it returns is checked against that key
- * before anything is sent. Returns the call for `add_owner_of_kind` and the signer.
+ * before anything is sent. Returns the call that adds
+ * it (`add_owner_of_kind`, or `add_owner_keep_sessions` with `keepSessions`) and the signer.
  */
-export async function starknetWalletAcceptance(wallet: InjectedStarknetWallet, chainId: string, account: string, owners: OwnerRecord[], anchor: string, alsoRefuse?: (signer: OwnerSigner) => void) {
+export async function starknetWalletAcceptance(wallet: InjectedStarknetWallet, chainId: string, account: string, owners: OwnerRecord[], anchor: string, alsoRefuse?: (signer: OwnerSigner) => void, keepSessions = false) {
   const accounts = (await wallet.request({ type: 'wallet_requestAccounts' })) as string[];
   const walletAddress = accounts?.[0];
-  if (!walletAddress) throw new Error(`${wallet.name} gave no account.`);
+  if (!walletAddress) throw new Error(t.walletGaveNoAccount(isolate(wallet.name)));
   const walletChain = (await wallet.request({ type: 'wallet_requestChainId' })) as string;
-  if (!sameFelt(walletChain, chainId)) throw new Error(`${wallet.name} is on another network. Switch it to this account's network and try again.`);
+  if (!sameFelt(walletChain, chainId)) throw new Error(t.walletOtherNetwork(isolate(wallet.name)));
   const starkPublicKey = await readStarkPublicKey(provider, walletAddress);
-  if (!starkPublicKey) throw new Error(`${wallet.name}'s account does not expose a single signing key, so it cannot be an owner. A wallet with a guardian or several signers is not supported.`);
+  if (!starkPublicKey) throw new Error(t.walletNoSingleKeyOwner(isolate(wallet.name)));
   const signer = walletOwnerSigner({
     account,
     chainId,
@@ -82,26 +86,27 @@ export async function starknetWalletAcceptance(wallet: InjectedStarknetWallet, c
     signTypedData: (data: TypedData) => wallet.request({ type: 'wallet_signTypedData', params: data }) as Promise<string[]>,
     selectedAddress: async () => ((await wallet.request({ type: 'wallet_requestAccounts' })) as string[])[0]!,
   });
-  refuseIfOwner(owners, signer, 'This wallet');
+  refuseIfOwner(owners, signer);
   alsoRefuse?.(signer);
   const acceptance = await signNewOwnerWith(signer, account, anchor);
-  return { signer, call: addOwnerOfKindCall(account, signer.kind, signer.pubkey, acceptance) };
+  return { signer, call: (keepSessions ? addOwnerKeepSessionsCall : addOwnerOfKindCall)(account, signer.kind, signer.pubkey, acceptance) };
 }
 
 /**
  * An Ethereum wallet accepts ownership through `personal_sign`. Its public key is not known until
  * it signs, so the acceptance signature is what reveals it; the signer checks that the signature
- * came from the selected address. Returns the call for `add_owner_of_kind` and the signer.
+ * came from the selected address. Returns the call that adds
+ * it (`add_owner_of_kind`, or `add_owner_keep_sessions` with `keepSessions`) and the signer.
  */
-export async function ethereumWalletAcceptance(ethereum: Eip1193Provider, account: string, owners: OwnerRecord[], anchor: string, alsoRefuse?: (signer: OwnerSigner) => void) {
+export async function ethereumWalletAcceptance(ethereum: Eip1193Provider, account: string, owners: OwnerRecord[], anchor: string, alsoRefuse?: (signer: OwnerSigner) => void, keepSessions = false) {
   const accounts = (await ethereum.request({ method: 'eth_requestAccounts' })) as string[];
   const address = accounts?.[0];
-  if (!address) throw new Error('The Ethereum wallet gave no account.');
+  if (!address) throw new Error(t.ethereumGaveNoAccount);
   const signer = evmOwnerSigner({ provider: ethereum, address });
   const acceptance = await signNewOwnerWith(signer, account, anchor);
-  refuseIfOwner(owners, signer, 'This wallet');
+  refuseIfOwner(owners, signer);
   alsoRefuse?.(signer);
-  return { signer, call: addOwnerOfKindCall(account, signer.kind, signer.pubkey, acceptance) };
+  return { signer, call: (keepSessions ? addOwnerKeepSessionsCall : addOwnerOfKindCall)(account, signer.kind, signer.pubkey, acceptance) };
 }
 
 export { inWords } from './time';

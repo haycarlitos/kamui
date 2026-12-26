@@ -133,6 +133,12 @@ export type KamuiWalletOptions = {
   mode?: 'redirect' | 'popup';
   /** Popup mode settings. */
   popup?: PopupOptions;
+  /**
+   * The app's language as a BCP 47 tag (`es`, `es-MX`), sent with every keychain request this
+   * wallet makes (connect, renew, `approveInKeychain`) unless the session request names its own.
+   * The keychain shows its screens in it when it has that language, and otherwise follows the browser.
+   */
+  lang?: string;
 };
 
 /** The calls of a `wallet_addInvokeTransaction` request. */
@@ -344,7 +350,8 @@ export class KamuiWallet {
   private connectOptions(): ConnectOptions {
     const { session } = this.options;
     const request = typeof session === 'function' ? session() : session;
-    return { ...request, keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri() };
+    const lang = request.lang ?? this.options.lang;
+    return { ...request, ...(lang !== undefined ? { lang } : {}), keychainUrl: this.options.keychainUrl, redirectUri: this.page.redirectUri() };
   }
 
   private requireCurrent(generation: number): void {
@@ -596,6 +603,7 @@ export class KamuiWallet {
       keychainUrl: this.options.keychainUrl,
       redirectUri: this.page.redirectUri(),
       appName,
+      ...(this.options.lang !== undefined ? { lang: this.options.lang } : {}),
       calls,
       ...(this.options.sponsor === undefined ? {} : { send: 'app' as const }),
     };

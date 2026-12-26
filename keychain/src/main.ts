@@ -16,13 +16,17 @@
 //   request.ts   the pending request from a site, and the answer sent back
 //   tokens.ts    tokens and limits as the pages show them
 //   login.ts     sign-in
+//   login-waiting.ts    a sign-in that waits, because the owners chose a waiting period
+//   login-delay.ts      that waiting period, on the account page
+//   proving-session.ts  screen lock and mark while the proof is made
 //   sessions.ts  the session registry, and what the account says
 //   approval.ts  the connect, execute and sign-message approval pages
 //   home.ts      the account page
 //   recovery-notice.ts      show and cancel a pending recovery, on the account page and above a request
 //   recovery-controller.ts  the rules of that, without the page
 //   main.ts      routing (this file)
-import { finishLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn } from './login';
+import { finishLogin, replaceLostLogin, resumeInterruptedLogin, resumeInterruptedMove, showSignIn, showSignInThatWaits } from './login';
+import { diedWhileProving } from './proving-session';
 import { parseConnectRequest, parseExecuteRequest, parseSignMessageRequest } from '../../sdk/src';
 import { loadLogin, noteAccountClass, saveSignCount, type AccountRecord } from './vault';
 import { isKnownClass } from './account-classes';
@@ -35,6 +39,7 @@ import { showHome } from './home';
 import { checkRecovery, ownersChangedSentence, recoveryNotice } from './recovery-notice';
 import { button, el, errorNode, show, status } from './ui';
 import { explain } from './explain';
+import { t } from './i18n';
 
 //
 // Routing
@@ -42,14 +47,16 @@ import { explain } from './explain';
 
 /** Shows the right page for where things stand: sign in, a pending request, or home. */
 async function resume() {
-  status('Loading…');
+  status(t.loading);
   const login = await loadLogin();
   if (!login) {
+    if (await showSignInThatWaits(resume)) return;
     // A sign-in interrupted during its submission may have landed since: then this device is signed in.
     const interrupted = await resumeInterruptedLogin();
     if (interrupted === 'signed-in') return resume();
     return showSignIn(resume, interrupted ?? '');
   }
+  diedWhileProving(); // Signed in: nothing to say about an earlier attempt, now or after signing out.
   // A move step interrupted during its submission may have landed since: then the login, or the
   // previous account kept next to it, changed (src/migration.ts).
   if (await resumeInterruptedMove()) return resume();
@@ -61,10 +68,11 @@ async function resume() {
   const refreshed = refreshClass(login.account);
   const checking = refreshed.then(() => checkRecovery(login.account));
   if (!(await signing.isOwner())) {
+    // This device may be on its way back in with another key, or back in already.
+    if (await showSignInThatWaits(resume)) return;
+    if (await replaceLostLogin()) return resume();
     const changed = ownersChangedSentence(await checking);
-    const reason = login.owner.kind === 'STARK'
-      ? 'This device no longer has access to your account. Sign in again to add it back.'
-      : 'This passkey is no longer an owner of your account. Sign in another way, or with a passkey that still is.';
+    const reason = login.owner.kind === 'STARK' ? t.deviceLostAccess : t.passkeyNoLongerOwner;
     return showSignIn(resume, changed ? `${changed} ${reason}` : reason);
   }
   await refreshed;
@@ -116,10 +124,10 @@ async function main() {
 function fail(error: unknown) {
   status('');
   const explained = explain(error);
-  const nodes: Node[] = [el('h2', explained.cancelled ? 'Sign-in cancelled' : 'Something went wrong'), errorNode(error)];
+  const nodes: Node[] = [el('h2', explained.cancelled ? t.signInCancelled : t.somethingWentWrong), errorNode(error)];
   const pending = pendingRequest();
-  if (pending) nodes.push(button('Go back to the site', () => answer(pending.request, { ok: false, error: 'the keychain could not complete the request' }), true));
-  nodes.push(button('Start again', () => location.assign('/')));
+  if (pending) nodes.push(button(t.goBackToSite, () => answer(pending.request, { ok: false, error: 'the keychain could not complete the request' }), true));
+  nodes.push(button(t.startAgain, () => location.assign('/')));
   show(...nodes);
 }
 

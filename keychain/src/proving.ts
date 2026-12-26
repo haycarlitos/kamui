@@ -2,18 +2,36 @@
 import { CallData, byteArray, hash, RpcError, RpcProvider, num } from 'starknet';
 import { DISCORD_CERTS, DISCORD_ISS, discordModulus, limbs4096, rsa4096Witness } from '@kamui/shared/discord';
 import { init, rsa2048Sha256CalldataBuilder } from 'garaga';
-import { MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
-import { clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
+import { DEFAULT_PROVER, hasThreads, MAINNET_PROVER_RPC, PROVERS, type ProverName, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK } from '../server-config';
+import { assertTokenLastsForProving, clientProofFacts, decodeIdToken, identity, recoveryMessage, V2_HEADER, V2_HEADER_9EC459A7, type ClientProver } from '../../sdk/src';
+import { t } from './i18n';
 import { proveJwtReads } from './proving-reads';
 
+type WasmPin = { bytes: number; sha256: string };
 /**
  * What each pinned release makes: the circuit its proofs start with, and the prover module the
- * loader must get. proving.test.ts checks both against the release's own files.
+ * loader must get (`threads`: its second module, for the same proofs with several threads).
+ * proving.test.ts checks them against the release's own files.
  */
-export const PROVER_PROFILES: Record<ProverName, { header: string; wasm: { bytes: number; sha256: string } }> = {
+export const PROVER_PROFILES: Record<ProverName, { header: string; wasm: WasmPin; threads?: WasmPin }> = {
   'v1.1.2': { header: V2_HEADER, wasm: { bytes: 76739466, sha256: '5d8170484a5eebc82ca9c6d650bfb3eb639d8e4313ef89df1e3c3a326ff64918' } },
   'v2.0.0': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69461373, sha256: '06a75c9c7b45fcdaebf46bbb5a2bcf8f99f1e6202d34b061e83657c7d4351116' } },
   'v2.0.1': { header: V2_HEADER_9EC459A7, wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' } },
+  'v2.1.0': {
+    header: V2_HEADER_9EC459A7,
+    wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' },
+    threads: { bytes: 65270888, sha256: '3898072c1e8adc1c53cb7be7758dff8f018737b1de8c9d775f4bd3f776eb67cb' },
+  },
+  'v2.2.0': {
+    header: V2_HEADER_9EC459A7,
+    wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' },
+    threads: { bytes: 71082880, sha256: '39a33efb08377d4466d70b0bfdd214179b5699334ecc744dd3cd2b27e3a9af76' },
+  },
+  'v2.3.0': {
+    header: V2_HEADER_9EC459A7,
+    wasm: { bytes: 69420332, sha256: 'ffd324935d9267f8b98265474540c4ef3fa5f90d4d3294a3d3e517d931f805e0' },
+    threads: { bytes: 71667111, sha256: '2f03a6cc1a3ef86720392a9f96b252c35c21d9b8c2172e6785e1f355f34444e0' },
+  },
 };
 // Kept identical to the pinned upstream read-only transport allow-list. The transport falls
 // back to PROVING_RPC_FALLBACK_ENDPOINT by itself, so both origins must be allowed to connect.
@@ -22,28 +40,83 @@ export const PROVING_RPC_ENDPOINT = SEPOLIA_PROVER_RPC;
 export const PROVING_RPC_FALLBACK_ENDPOINT = SEPOLIA_PROVER_RPC_FALLBACK;
 const PROVING_TIMEOUT_MS = 20 * 60_000;
 const MEMORY64 = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]);
+/** A module with shared memory, an atomic load and a SIMD constant: what the threaded module is made of. */
+const THREADS = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 4, 1, 3, 1, 1, 10, 30, 1, 28, 0,
+  65, 0, 254, 16, 2, 0, 26, 253, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 26, 11,
+]);
+/** Chromium's client hints and memory size. Other browsers have neither. */
+type Device = {
+  userAgentData?: { mobile?: unknown; platform?: unknown };
+  deviceMemory?: unknown;
+  maxTouchPoints?: unknown;
+  userAgent?: unknown;
+};
+const device = () => globalThis.navigator as Device | undefined;
+/** The memory a phone must report for the threaded module. A phone sold with 8 GB reports 8. */
+const PHONE_MEMORY_GB = 8;
+
 /**
- * Whether this browser can make the login proof: a Worker, WebAssembly memory64, and not a phone or
- * tablet. The pinned prover is measured on desktop Chromium with about 8 GB of memory
- * (CLIENT_PROVING.md). Safari fails the memory64 test. Chrome on Android passes it, so the
- * `mobile` client hint (Chromium only) rules it out; this is a feature test and a client hint, not
- * a reading of the user agent string.
+ * The module of `prover` this page proves with. Threads need a release that has them and a page
+ * that got the server's isolation headers (server-config.ts). Anything else gets the module every
+ * release has.
  */
-export function provingSupported(): boolean {
-  if (!provingRuntimeAvailable()) return false;
-  const hints = (globalThis.navigator as { userAgentData?: { mobile?: unknown } } | undefined)?.userAgentData;
-  return hints?.mobile !== true;
+export function proverBuild(prover: ProverName): 'threads' | 'standard' {
+  return hasThreads(prover) && globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function' && WebAssembly.validate(THREADS)
+    ? 'threads' : 'standard';
 }
-/** A Worker and WebAssembly memory64: what the prover needs to start at all, phone or not. */
-export function provingRuntimeAvailable(): boolean {
-  return typeof Worker !== 'undefined' && typeof WebAssembly !== 'undefined' && WebAssembly.validate(MEMORY64);
+/**
+ * The module the page that proves will use. Chromium isolates every page of the keychain. Firefox
+ * and Safari isolate only the page the issuer returns to (`callbackHeaders` in server-config.ts),
+ * so the page that offers the sign-in is not isolated yet.
+ */
+export function expectedBuild(prover: ProverName): 'threads' | 'standard' {
+  return device()?.userAgentData === undefined && hasThreads(prover) && WebAssembly.validate(THREADS) ? 'threads' : proverBuild(prover);
+}
+/**
+ * A phone or tablet: by the client hints, and in a browser without them by a touch screen and the
+ * system it names. An iPad says it is a Mac, and no Mac has a touch screen.
+ */
+export function onPhone(): boolean {
+  const { userAgentData: hints, maxTouchPoints, userAgent } = device() ?? {};
+  if (hints) return hints.mobile === true || hints.platform === 'Android';
+  return Number(maxTouchPoints) > 0 && /Android|iPhone|iPad|iPod|Macintosh/.test(String(userAgent));
+}
+/**
+ * How many threads the threaded module gets: up to eight, one per core. By itself it takes four at
+ * most. Measured on a computer and a phone in CLIENT_PROVING.md.
+ */
+export function provingThreads(prover: ProverName): { threads?: number } {
+  if (proverBuild(prover) !== 'threads') return {};
+  return { threads: Math.min(8, Math.max(2, globalThis.navigator?.hardwareConcurrency || 2)) };
+}
+/**
+ * Whether this browser can make the login proof with `prover`.
+ *
+ * The standard module needs a Worker, WebAssembly memory64, and not a phone. It is measured on
+ * desktop Chromium with about 8 GB of memory (CLIENT_PROVING.md). Chrome on Android has memory64,
+ * and Safari has it since 27.3, on iPhones too, so phones are ruled out by themselves (`onPhone`).
+ *
+ * The threaded module needs no memory64 and is offered on a phone too, if it reports the memory.
+ * Only Chromium reports it.
+ */
+export function provingSupported(prover: ProverName): boolean {
+  if (!provingRuntimeAvailable(prover)) return false;
+  if (expectedBuild(prover) === 'threads') return !onPhone() || Number(device()?.deviceMemory) >= PHONE_MEMORY_GB;
+  return device()?.userAgentData ? device()!.userAgentData!.mobile !== true : !onPhone();
+}
+/** What the prover needs to start at all, phone or not: a Worker, and WebAssembly threads or memory64. */
+export function provingRuntimeAvailable(prover: ProverName): boolean {
+  if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return false;
+  return expectedBuild(prover) === 'threads' || WebAssembly.validate(MEMORY64);
 }
 // The primary endpoint per network; the transport itself checks the chain id and falls back.
 const PROVING_ENDPOINTS: Record<string, string> = { SN_SEPOLIA: SEPOLIA_PROVER_RPC, SN_MAIN: MAINNET_PROVER_RPC };
 /** Accepts only the pinned endpoint of the keychain's own network. */
-export function assertBrowserProvingSupported(endpoint: string, chain: string, onPhone = false) {
+const UNSUPPORTED = 'Recovery proving requires a recent browser on a computer, with WebAssembly threads or memory64 and enough memory (at least 8 GB device RAM recommended).';
+export function assertBrowserProvingSupported(endpoint: string, chain: string, anyDevice = false, prover: ProverName = DEFAULT_PROVER) {
   if (!PROVING_ENDPOINTS[chain] || endpoint !== PROVING_ENDPOINTS[chain]) throw new Error('Browser proving requires the pinned public RPC endpoint of this keychain\'s network.');
-  if (!(onPhone ? provingRuntimeAvailable() : provingSupported())) throw new Error('Recovery proving requires a recent desktop Chromium browser with WebAssembly memory64 support and enough memory (at least 8 GB device RAM recommended).');
+  if (!(anyDevice ? provingRuntimeAvailable(prover) : provingSupported(prover))) throw new Error(UNSUPPORTED);
 }
 const felt = (v: string | bigint | number) => num.toHex(v);
 const bytes = (v: string) => Uint8Array.from(atob(v.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -85,11 +158,15 @@ export function createVirtualTransaction(chain: string, executor: string, accoun
 }
 
 type Receipt = { kind: string; pie?: number[]; proof?: number[]; output_preimage?: string[]; report?: Record<string, unknown>; execution_report?: Record<string, unknown> };
-/** What a measuring sign-in may take away: the execution's PIE (a Cairo PIE zip) and the proof. Both hold the login token and the pepper. */
-export type ProofArtifact = { kind: 'pie' | 'proof'; bytes: Uint8Array<ArrayBuffer> };
 
 /** Timings and memory sizes from a receipt: numbers only, so no hash of private input leaves it. */
 export type ProofMetrics = Record<string, number>;
+/**
+ * What a measuring sign-in may keep when its user asked for it: the execution's PIE (a Cairo PIE
+ * zip) and the proof. The PIE holds the private input, so the login token and the pepper; the
+ * proof is what any sign-in sends to the API.
+ */
+export type ProofArtifact = { kind: 'pie' | 'proof'; bytes: Uint8Array<ArrayBuffer> };
 const METRICS = ['load_ms', 'init_ms', 'prove_ms', 'total_ms', 'wasm_linear_memory_bytes', 'rust_requested_peak_bytes', 'proof_bytes'];
 const EXECUTION_METRICS = ['total_ms', 'acquisition_execution_witness_ms', 'virtual_os_ms', 'wasm_linear_memory_bytes', 'rust_requested_peak_bytes'];
 function receiptMetrics(receipt: Receipt): ProofMetrics {
@@ -98,7 +175,21 @@ function receiptMetrics(receipt: Receipt): ProofMetrics {
   return { ...pick(receipt.report, METRICS, 'prover_'), ...pick(receipt.execution_report, EXECUTION_METRICS, 'execution_') };
 }
 type Controller = { start(r: unknown, s: unknown, o: unknown): void; cancel(): void };
-type WorkerStatus = { kind: string; phase?: string };
+type WorkerStatus = { kind: string; phase?: string; code?: string; error?: unknown; message?: unknown };
+
+/**
+ * Whether a failed Worker ran out of memory: the release says so with a code, and the panic that
+ * can come before that error with Rust's own words. Nothing else of the text is used.
+ */
+const outOfMemory = (s: WorkerStatus) =>
+  s.code === 'out_of_memory' || /memory allocation of \d+ bytes failed/.test(String(s.message ?? s.error ?? ''));
+
+/**
+ * Whether the account refused the login token because it was issued before the account's last
+ * sign-in or recovery (`STALE_IAT`, contracts/src/social/component.cairo). The proof is of that
+ * check, so it fails in the execution step, with the contract's reason as a felt and in quotes.
+ */
+const staleSignIn = (s: WorkerStatus) => /0x5354414c455f494154\b|'STALE_IAT'/i.test(String(s.error ?? ''));
 
 /** The pinned Worker for the execution step, and Kamui's in its place (src/execution-worker.ts). */
 const PINNED_EXECUTION_WORKER = './public-execution-worker.mjs';
@@ -163,9 +254,11 @@ async function discordKey(kid: string, reader: KeyReader): Promise<bigint> {
 
 /** Shows a worker status. No raw worker errors, panics, captures or request data in UI/logs/telemetry. */
 function workerStatus(s: WorkerStatus, fail: (message: string) => void, cancelled: () => string, onStatus: (text: string) => void) {
-  if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
+  if ((s.kind === 'error' || s.kind === 'panic') && outOfMemory(s)) fail('Browser proving ran out of memory. Close other tabs and apps and start a fresh sign-in, or use a computer.');
+  else if (s.kind === 'error' && staleSignIn(s)) fail('Browser proving refused an old sign-in. Start a fresh sign-in to continue.');
+  else if (s.kind === 'error' || s.kind === 'panic') fail('Browser proving failed. Try a fresh sign-in in desktop Chrome with enough free memory.');
   else if (s.kind === 'cancelled') fail(cancelled());
-  else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? 'Verifying your sign-in in this browser. Keep this page open…' : 'Preparing your sign-in in this browser…');
+  else if (s.kind === 'phase') onStatus(s.phase === 'recursive proving' ? t.statusVerifying : t.statusPreparingSignIn);
 }
 
 /** The proof and its output preimage, once the receipt is a proof of the chosen prover's circuit. */
@@ -199,9 +292,15 @@ export async function readAtNewBlock<T>(
   return read();
 }
 
-export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; onPhone?: boolean; onMetrics?: (metrics: ProofMetrics) => void; onArtifact?: (artifact: ProofArtifact) => void }): ClientProver {
+/** The module to prove with, and the only bytes the release's loader may run for it. */
+export function pinnedBuild(prover: ProverName): { build: 'threads' | 'standard'; expectedWasm: WasmPin } {
+  const { wasm, threads } = PROVER_PROFILES[prover];
+  return threads && proverBuild(prover) === 'threads' ? { build: 'threads', expectedWasm: threads } : { build: 'standard', expectedWasm: wasm };
+}
+
+export function browserProver(args: { chain: string; prover: ProverName; rpcUrl: string; executor: string; registry: string; classHash: string; onStatus: (text: string) => void; signal?: AbortSignal; anyDevice?: boolean; onMetrics?: (metrics: ProofMetrics) => void; onArtifact?: (artifact: ProofArtifact) => void }): ClientProver {
   return async (request, anchor) => {
-    assertBrowserProvingSupported(args.rpcUrl, args.chain, args.onPhone);
+    assertBrowserProvingSupported(args.rpcUrl, args.chain, args.anyDevice, args.prover);
     const lifetime = new AbortController();
     const deadline = Date.now() + PROVING_TIMEOUT_MS;
     let controller: Controller | undefined;
@@ -225,8 +324,10 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
     const run = async () => {
       if (args.signal?.aborted) abort();
       check();
+      // Offered for the threads this page should have (`expectedBuild`), and it did not get them.
+      if (proverBuild(args.prover) === 'standard' && !WebAssembly.validate(MEMORY64)) throw new Error(UNSUPPORTED);
       const claims = decodeIdToken(request.jwt);
-      if (claims.exp - Date.now() / 1000 < 15 * 60) throw new Error('Sign in again: this token expires too soon for browser proving.');
+      assertTokenLastsForProving(claims);
       const provider = new RpcProvider({ nodeUrl: args.rpcUrl, baseFetch: (input, init) => fetch(input, {
         ...init, signal: lifetime.signal, credentials: 'omit', redirect: 'error',
       }) });
@@ -238,7 +339,7 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
       check();
       const [header, payload] = request.jwt.split('.');
       const kid = loginTokenKid(header!);
-      args.onStatus('Preparing the browser proof…');
+      args.onStatus(t.statusPreparingProof);
       const hint = await loginWitness(request.jwt, claims.iss, {
         signal: lifetime.signal,
         call: (entrypoint, iss, id) => {
@@ -260,8 +361,8 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
         controller = new module.PublicRunController({
           workerFactory: (url: string) => new Worker(new URL(url === PINNED_EXECUTION_WORKER ? EXECUTION_WORKER_PATH : url, base), { type: 'module' }),
           // Never persist receipts, private requests, captures or PIE. The controller hands each
-          // receipt here before it goes on; a measuring sign-in that asked for them (onArtifact)
-          // gets the execution's PIE and the proof as bytes, and nothing is stored.
+          // receipt here before it goes on. Only a measuring sign-in whose user asked for the files
+          // (onArtifact) gets the execution's PIE and the proof, as bytes in memory.
           save: async (receipt: Receipt) => {
             if (!args.onArtifact) return;
             if (receipt.kind === 'execution' && receipt.pie) args.onArtifact({ kind: 'pie', bytes: Uint8Array.from(receipt.pie) });
@@ -271,8 +372,8 @@ export function browserProver(args: { chain: string; prover: ProverName; rpcUrl:
           onComplete: (r: Receipt) => { if (!finished) { finished = true; resolve(r); } },
         });
         check();
-        args.onStatus('Loading the verifier (about 100 MB on first use)…');
-        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, { build: 'standard', expectedWasm: PROVER_PROFILES[args.prover].wasm });
+        args.onStatus(t.statusLoadingVerifier);
+        controller!.start(virtual, { endpoint: args.rpcUrl, block_id: { block_hash: block.block_hash }, prover: assets, reads }, { ...pinnedBuild(args.prover), ...provingThreads(args.prover) });
       });
       check();
       const { proof, outputPreimage } = checkedReceipt(receipt, PROVER_PROFILES[args.prover].header);

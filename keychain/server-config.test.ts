@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting } from './server-config';
+import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainLocales, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, proverSetting, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting, encoded } from './server-config';
 import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
@@ -112,16 +112,81 @@ test('KEYCHAIN_HSTS=true puts Strict-Transport-Security on every response, 404s 
   }
 }, 10_000);
 
+// The page, its Workers and everything a Worker loads: one response without the headers and threads fail.
+// Cross-Origin-Opener-Policy cuts the opener of popup mode, so only the page that proves has it, and
+// only in a browser without Document-Isolation-Policy.
+test.each([['v2.3.0', 'isolate-and-require-corp'], ['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: isolation headers on every response are %s', async (prover, policy) => {
+  const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('reserved') });
+  const port = reservation.port!;
+  reservation.stop(true);
+  const child = Bun.spawn([process.execPath, 'server.ts'], {
+    cwd: import.meta.dir,
+    env: { ...process.env, PORT: String(port), KEYCHAIN_PUBLIC_ORIGIN: 'https://sepolia.kamui.page', KEYCHAIN_PROVER: prover,
+      GOOGLE_CLIENT_ID: 'test-google-client', RPC_URL: 'https://rpc.example.test', PEPPER_URL: 'https://pepper.example.test',
+      KAMUI_ACCOUNT_CLASS_HASH: '0x1', API_URL: 'http://127.0.0.1:5195' },
+    stdout: 'ignore', stderr: 'ignore',
+  });
+  try {
+    let ready = false;
+    for (let i = 0; i < 400 && !ready; i++) {
+      try { ready = (await fetch(`http://127.0.0.1:${port}/live`)).ok; } catch { await Bun.sleep(20); }
+    }
+    if (!ready) throw new Error('Test keychain server did not become ready');
+    const assets = PROVERS[proverSetting(prover)].assets;
+    for (const path of ['/', '/connect', '/callback', '/config.json', '/main.js', '/execution-worker.js', '/style.css', '/live', '/nope', '/api/metrics', '/api/live', `${assets}public-prover-worker.mjs`, `${assets}prover-thread-worker.mjs`, `${assets}sequencer-prover.wasm`, `${assets}nope.wasm`]) {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`);
+      await response.body?.cancel();
+      expect(response.headers.get('document-isolation-policy')).toBe(policy);
+      expect(response.headers.get('cross-origin-embedder-policy')).toBe(policy && 'require-corp');
+      expect(response.headers.get('cross-origin-opener-policy')).toBe(policy && path === '/callback' ? 'same-origin' : null);
+      expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    }
+    // The page's script is compressed at start, the prover's Wasm when the image is built.
+    for (const acceptEncoding of ['gzip, br', 'gzip', 'br;q=0']) {
+      const script = await fetch(`http://127.0.0.1:${port}/main.js`, { headers: { 'accept-encoding': acceptEncoding } });
+      expect((await script.text()).length).toBeGreaterThan(1_000_000);
+      expect(script.headers.get('vary')).toBe('accept-encoding');
+      expect(script.headers.get('content-encoding')).toBe(acceptEncoding === 'gzip, br' ? 'br' : null);
+    }
+    const chromium = await fetch(`http://127.0.0.1:${port}/callback`, { headers: { 'sec-ch-ua': '"Chromium";v="159"' } });
+    await chromium.body?.cancel();
+    expect(chromium.headers.get('document-isolation-policy')).toBe(policy);
+    expect(chromium.headers.get('cross-origin-opener-policy')).toBeNull();
+  } finally {
+    child.kill();
+    await child.exited;
+  }
+}, 10_000);
+
+test('a compressed copy goes only to a browser that takes Brotli', () => {
+  const raw = new Uint8Array([1]), br = new Uint8Array([2]);
+  const asking = (value?: string) => new Headers(value === undefined ? {} : { 'accept-encoding': value });
+  for (const value of ['br', 'gzip, deflate, br, zstd', 'gzip;q=0.5, br;q=0.9']) {
+    expect(encoded({ raw, br }, asking(value))).toEqual({ bytes: br, headers: { 'content-encoding': 'br', vary: 'accept-encoding' } });
+  }
+  for (const value of [undefined, '', 'gzip', 'br;q=0', 'br; q=0.0', 'brotli']) {
+    expect(encoded({ raw, br }, asking(value))).toEqual({ bytes: raw, headers: { vary: 'accept-encoding' } });
+  }
+  expect(encoded({ raw }, asking('br'))).toEqual({ bytes: raw, headers: {} });
+});
+
 test('public proxy admits only reviewed API methods and exact paths', async () => {
   const { apiProxyAllowed, publicHttpsUrl } = await import('./server-config');
   expect(apiProxyAllowed('/relay', 'POST')).toBe(true);
   expect(apiProxyAllowed('/wallet/sponsor', 'POST')).toBe(true);
   expect(apiProxyAllowed('/wallet/sponsor', 'GET')).toBe(false);
+  for (const path of ['/sponsor', '/apps/usage', '/apps/token/rotate', '/apps/signup', '/apps/token/reset']) {
+    expect(apiProxyAllowed(path, 'POST')).toBe(true);
+    expect(apiProxyAllowed(path, 'GET')).toBe(false);
+  }
   expect(apiProxyAllowed('/wallet/upgrade/execute', 'POST')).toBe(true);
   expect(apiProxyAllowed('/recover/status', 'POST')).toBe(true);
   // Guardian recovery (initiate, finalize, clear) from recover-guardian.ts goes through this proxy.
   expect(apiProxyAllowed('/recovery/guardian', 'POST')).toBe(true);
   expect(apiProxyAllowed('/recovery/guardian', 'GET')).toBe(false);
+  // A sign-in that waited is finished from login-waiting.ts through it too.
+  expect(apiProxyAllowed('/recovery/login', 'POST')).toBe(true);
+  expect(apiProxyAllowed('/recovery/login', 'GET')).toBe(false);
   expect(apiProxyAllowed('/health/api', 'GET')).toBe(true);
   for (const path of ['/metrics', '/metrics/', '/recover', '/deploy', '/registry/sessions/../metrics', '/relay?next=x', '//relay']) {
     expect(apiProxyAllowed(path, 'POST')).toBe(false);
@@ -133,7 +198,7 @@ test('public proxy admits only reviewed API methods and exact paths', async () =
   }
 });
 
-test('proxy forwards a caller sponsor credential only to sponsor and strips upstream secret headers', async () => {
+test('proxy forwards a caller sponsor credential only to the routes of the app itself and strips upstream secret headers', async () => {
   const seen: (string | null)[] = [];
   const backend = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     seen.push(request.headers.get('x-kamui-sponsor-token'));
@@ -151,14 +216,14 @@ test('proxy forwards a caller sponsor credential only to sponsor and strips upst
       await Bun.sleep(20);
     }
     if(!ready) throw Error('TEST_KEYCHAIN_UNAVAILABLE');
-    for (const path of ['/api/sponsor','/api/wallet/sponsor','/api/registry/sessions/list']) {
+    for (const path of ['/api/sponsor','/api/apps/usage','/api/apps/token/rotate','/api/wallet/sponsor','/api/registry/sessions/list']) {
       const response=await fetch(`http://127.0.0.1:${port}${path}`, { method:'POST', headers:{'x-kamui-sponsor-token':'fixture-server-token'},body:'{}' });
       expect(response.status).toBe(200);
       expect(response.headers.get('x-kamui-sponsor-token')).toBeNull();
       expect(response.headers.get('set-cookie')).toBeNull();
       expect(await response.json()).toEqual({ok:true});
     }
-    expect(seen).toEqual(['fixture-server-token',null,null]);
+    expect(seen).toEqual(['fixture-server-token','fixture-server-token','fixture-server-token',null,null]);
     expect((await fetch(`http://127.0.0.1:${port}/api/metrics`)).status).toBe(404);
   } finally { child.kill(); await child.exited; backend.stop(true); }
 },10_000);
@@ -199,7 +264,7 @@ describe('chain profile', () => {
       expect(chainProfile(env, deployments)).toEqual({
         chain: 'SN_SEPOLIA', browserProving: true,
         proverRpcUrl: SEPOLIA_PROVER_RPC, proverRpcFallbackUrl: SEPOLIA_PROVER_RPC_FALLBACK,
-        proverExecutor: '0xe1', jwkRegistry: '0x5e', classHash: '0xc5', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN],
+        proverExecutor: '0xe1', jwkRegistry: '0x5e', classHash: '0xc5', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], nftCollections: [],
         defaultRpcUrl: 'https://sepolia.nodes.starknet.org/rpc/v0_10', ignored: [],
       });
     }
@@ -211,7 +276,7 @@ describe('chain profile', () => {
     const profile = chainProfile({ CHAIN_ID: 'SN_MAIN' }, deployments);
     expect(profile).toEqual({
       chain: 'SN_MAIN', browserProving: false, proverRpcUrl: '', proverRpcFallbackUrl: '',
-      proverExecutor: '', jwkRegistry: '', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], defaultRpcUrl: undefined, ignored: [],
+      proverExecutor: '', jwkRegistry: '', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], nftCollections: [], defaultRpcUrl: undefined, ignored: [],
     });
   });
 
@@ -225,13 +290,14 @@ describe('chain profile', () => {
     // The current class is never listed as legacy, however the file spells it.
     expect(sepolia.legacyClasses).toEqual([{ classHash: '0xc4', jwkRegistry: '0x5e', proverExecutor: '0xe1' }]);
     expect(chainProfile({ KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '' }, { ...deployments, SN_SEPOLIA_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0xc4' }).legacyClasses).toEqual([]);
-    const mainnet = chainProfile({ CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0xc0,0xc2,0xc9', SN_MAIN_SWEEP_TOKENS: '0x77' }, deployments, false, registries);
+    const mainnet = chainProfile({ CHAIN_ID: 'SN_MAIN', SN_MAIN_KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0xc0,0xc2,0xc9', SN_MAIN_SWEEP_TOKENS: '0x77', SN_MAIN_NFT_COLLECTIONS: 'erc721:0x78' }, deployments, false, registries);
     expect(mainnet.legacyClasses).toEqual([
       { classHash: '0xc0', jwkRegistry: '0xaaa', proverExecutor: '0x122' },
       { classHash: '0xc2', jwkRegistry: '', proverExecutor: '' },
       { classHash: '0xc9', jwkRegistry: '', proverExecutor: '' },
     ]);
     expect(mainnet.sweepTokens).toEqual([STRK_TOKEN, ETH_TOKEN, '0x77']);
+    expect(mainnet.nftCollections).toEqual([{ address: '0x78', standard: 'erc721' }]);
     expect(() => chainProfile({ CHAIN_ID: 'SN_MAIN', KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: 'class' }, deployments, false, registries)).toThrow('KAMUI_LEGACY_ACCOUNT_CLASS_HASHES holds a value that is not a class hash');
   });
 
@@ -254,7 +320,7 @@ describe('chain profile', () => {
     const full = {
       chain: 'SN_MAIN', browserProving: true,
       proverRpcUrl: MAINNET_PROVER_RPC, proverRpcFallbackUrl: MAINNET_PROVER_RPC_FALLBACK,
-      proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], defaultRpcUrl: undefined, ignored: [],
+      proverExecutor: '0x123', jwkRegistry: '0xabc', classHash: '0xc1', legacyClasses: [], sweepTokens: [STRK_TOKEN, ETH_TOKEN], nftCollections: [], defaultRpcUrl: undefined, ignored: [],
     };
     // Unset executor and registry take the table's values; the same values written another way are accepted.
     expect(chainProfile(on, deployments, false, registries)).toEqual(full);
@@ -366,4 +432,23 @@ test('chunked yields every byte once, in views of the given size, and closes on 
   expect(await read(chunked(new Uint8Array(10), 4))).toEqual([4, 4, 2]);
   expect(await read(chunked(new Uint8Array(8), 4))).toEqual([4, 4]);
   expect(await read(chunked(new Uint8Array(0), 4))).toEqual([]);
+});
+
+test('/config.json lists the reviewed languages, English first, and an unreviewed one only where the operator turned it on', async () => {
+  const { availableLocales, setLocale, currentLocale } = await import('./src/i18n');
+  const locales = keychainLocales(undefined);
+  expect(locales[0]).toBe('en');
+  expect(locales).toEqual(['en', 'es']);
+  expect(locales).toEqual(availableLocales());
+  expect(keychainLocales('')).toEqual(['en', 'es']);
+  // The Arabic table awaits its native review: served only with KAMUI_UNREVIEWED_LOCALES=ar.
+  expect(keychainLocales('ar')).toEqual(['en', 'es', 'ar']);
+  expect(keychainLocales(' ar, ')).toEqual(['en', 'es', 'ar']);
+  expect(() => keychainLocales('he')).toThrow(/KAMUI_UNREVIEWED_LOCALES names a language with no unreviewed table: he/);
+  expect(() => keychainLocales('es')).toThrow(/no unreviewed table: es/);
+  for (const locale of keychainLocales('ar')) {
+    setLocale(locale);
+    expect(currentLocale()).toBe(locale);
+  }
+  setLocale('en');
 });

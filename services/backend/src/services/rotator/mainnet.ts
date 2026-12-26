@@ -6,8 +6,12 @@
 //
 // What it may do there, and nothing else: `set_key(Google, kid, modulus)` on the pinned registry,
 // for a kid Google publishes and the registry's storage lacks. Never `remove_key`, never a role or
-// upgrade function, never a replacement (the registry refuses one too: KEY_EXISTS). A kid whose
-// stored material differs from Google's, and a kid Google no longer publishes, are logged and left
+// upgrade function, never a replacement (the registry refuses one too: KEY_EXISTS). With
+// ROTATOR_APPLE_KEYS=on, also `set_key(Apple, kid, modulus)`, with ROTATOR_FACEBOOK_KEYS=on, also
+// `set_key(Facebook, kid, modulus)`, with ROTATOR_TWITCH_KEYS=on, also
+// `set_key(Twitch, kid, modulus)`, and with ROTATOR_DISCORD_KEYS=on, also
+// `set_key_4096(Discord, kid, modulus)`, by the same rules. A kid whose
+// stored material differs from the issuer's, and a kid it no longer publishes, are logged and left
 // to the watcher and the REVOKER_ROLE holder.
 //
 // Signing reuses the relayer's Cloud KMS code (src/kms/): `gcpSecp256k1Kms` (REST client, CRC32C
@@ -19,7 +23,7 @@
 // `KeyWriterSigner` wraps it: the call guard and the fee cap are checked again on every hash it
 // is asked to sign, fee estimates included.
 //
-// Env (all required on SN_MAIN except ROTATOR_MAX_FEE_FRI; nothing is read from deployments.env):
+// Env (all required on SN_MAIN except the last five; nothing is read from deployments.env):
 //   CHAIN_ID                     SN_MAIN, explicitly (env.ts checks the node agrees before signing)
 //   RPC_URL                      the mainnet node (env.ts; RPC_FALLBACK_URL optional)
 //   ROTATOR_KMS_KEY_VERSION      full Cloud KMS key *version* name (EC_SIGN_SECP256K1_SHA256, HSM)
@@ -30,9 +34,18 @@
 //                                comma separated without spaces: the registry may then run either
 //   ROTATOR_REGISTRY_BLOCK       block the registry was deployed at (event scan start)
 //   ROTATOR_MAX_FEE_FRI          per-transaction ceiling, default 3 STRK, at most 5 STRK
+//   ROTATOR_APPLE_KEYS           `on` also writes Apple's keys. Every reviewed registry class takes them
+//   ROTATOR_DISCORD_KEYS         `on` also writes Discord's keys. Only once the registry runs a class
+//                                with `set_key_4096`; before that, every Discord sync fails
+//   ROTATOR_FACEBOOK_KEYS        `on` also writes Facebook's keys. Only once the registry runs a class
+//                                that knows the issuer; before that, every Facebook sync fails
+//   ROTATOR_TWITCH_KEYS          the same for Twitch
 // OWNER_PRIVATE_KEY must be unset on SN_MAIN: a raw key is refused.
 import type { Call, InvocationsSignerDetails, RpcProvider, Signature, SignerInterface } from 'starknet';
 import { CallData } from 'starknet';
+import { DISCORD_ISS, LIMBS_4096 } from '@kamui/shared/discord';
+import { FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { ISSUERS } from '../../jwk/verification';
 import { GCP_KEY_VERSION, gcpSecp256k1Kms, type Secp256k1Kms } from '../../kms/gcp-kms';
 import { GcpKmsEthSigner } from '../../kms/gcp-kms-signer';
@@ -44,6 +57,10 @@ import {
 } from '../../scripts/mainnet-registry-plan';
 
 export const GOOGLE = ISSUERS[0];
+export const APPLE = ISSUERS.find((i) => i.iss === 'https://appleid.apple.com')!;
+export const DISCORD = ISSUERS.find((i) => i.iss === DISCORD_ISS)!;
+export const FACEBOOK = ISSUERS.find((i) => i.iss === FACEBOOK_ISS)!;
+export const TWITCH = ISSUERS.find((i) => i.iss === TWITCH_ISS)!;
 const STRK = 10n ** 18n;
 export const DEFAULT_MAX_FEE_FRI = 3n * STRK;
 /** The operator tooling's hard ceiling (infra/registry-admin/networks.ts MAINNET_PINS.maxFeeFri). */
@@ -83,6 +100,18 @@ export function keyWriterPins(chain: string, env: Record<string, string | undefi
 
 const CHAIN_IDS: Record<KeyWriterChain, string> = { SN_MAIN: SN_MAIN_CHAIN_ID, SN_SEPOLIA: SN_SEPOLIA_CHAIN_ID };
 
+/** The issuers whose keys may be written next to Google's. None, unless its setting is `on`. */
+export type ExtraIssuers = {
+  /** ROTATOR_APPLE_KEYS=on */
+  appleKeys?: boolean;
+  /** ROTATOR_DISCORD_KEYS=on */
+  discordKeys?: boolean;
+  /** ROTATOR_FACEBOOK_KEYS=on */
+  facebookKeys?: boolean;
+  /** ROTATOR_TWITCH_KEYS=on */
+  twitchKeys?: boolean;
+};
+
 export type MainnetRotatorConfig = {
   chain: KeyWriterChain;
   keyVersion: string;
@@ -92,7 +121,7 @@ export type MainnetRotatorConfig = {
   registryClasses: string[];
   fromBlock: number;
   maxFeeFri: bigint;
-};
+} & Required<ExtraIssuers>;
 
 const FIELD = (1n << 251n) + 17n * (1n << 192n) + 1n;
 const ADDRESS_BOUND = 1n << 251n;
@@ -138,7 +167,17 @@ export function parseMainnetEnv(env: Record<string, string | undefined>, pins: M
   }
   if (maxFee > MAX_FEE_CEILING_FRI) throw new Error('ROTATOR_MAINNET_CONFIG_INVALID: ROTATOR_MAX_FEE_FRI');
 
-  return { chain, keyVersion, account, registry, registryClasses, fromBlock: Number(block), maxFeeFri: maxFee };
+  // Anything but `on` or nothing is a mistake: it must not read as off.
+  const on = (name: string) => {
+    if (env[name] && env[name] !== 'on') throw new Error(`ROTATOR_MAINNET_CONFIG_INVALID: ${name}`);
+    return env[name] === 'on';
+  };
+  const appleKeys = on('ROTATOR_APPLE_KEYS');
+  const discordKeys = on('ROTATOR_DISCORD_KEYS');
+  const facebookKeys = on('ROTATOR_FACEBOOK_KEYS');
+  const twitchKeys = on('ROTATOR_TWITCH_KEYS');
+
+  return { chain, keyVersion, account, registry, registryClasses, fromBlock: Number(block), maxFeeFri: maxFee, appleKeys, discordKeys, facebookKeys, twitchKeys };
 }
 
 type RegistryReader = Pick<RpcProvider, 'getClassHashAt' | 'callContract'>;
@@ -170,24 +209,33 @@ function forbidden(): never { throw new Error('ROTATOR_CALL_FORBIDDEN'); }
 /**
  * The last check before anything is signed or sent: every call is `set_key` on the pinned
  * registry with the Google variant, a printable-ASCII kid ByteArray and 24 u96 limbs of an odd
- * 2048-bit modulus, and nothing more. Anything else throws ROTATOR_CALL_FORBIDDEN.
+ * 2048-bit modulus, and nothing more. With `appleKeys`, `facebookKeys` or `twitchKeys`, that issuer's variant too.
+ * With `discordKeys`, also `set_key_4096` with the Discord variant, such a kid and 43 limbs of an odd 4096-bit modulus. Anything else throws
+ * ROTATOR_CALL_FORBIDDEN.
  */
-export function assertKeyWriterCalls(calls: Call[], registry: string): void {
+export function assertKeyWriterCalls(calls: Call[], registry: string, extra: ExtraIssuers = {}): void {
   if (!Array.isArray(calls) || calls.length === 0) forbidden();
-  for (const call of calls) assertKeyWriterCall(call, registry);
+  for (const call of calls) assertKeyWriterCall(call, registry, extra);
 }
 
-/** One call of assertKeyWriterCalls: `set_key` on `registry`, then its calldata read to the end. */
-function assertKeyWriterCall(call: Call, registry: string): void {
+/** One call of assertKeyWriterCalls: a key write on `registry`, then its calldata read to the end. */
+function assertKeyWriterCall(call: Call, registry: string, extra: ExtraIssuers): void {
   if (!call || typeof call.contractAddress !== 'string' || !HEX.test(call.contractAddress) || !same(call.contractAddress, registry)) forbidden();
-  if (call.entrypoint !== 'set_key') forbidden();
+  const discord = !!extra.discordKeys && call.entrypoint === 'set_key_4096';
+  if (!discord && call.entrypoint !== 'set_key') forbidden();
   let data: bigint[];
   try { data = CallData.toCalldata(call.calldata ?? []).map(BigInt); } catch { forbidden(); }
   let i = 0;
   const next = () => (i < data.length ? data[i++]! : forbidden());
-  if (next() !== BigInt(GOOGLE.variant)) forbidden();
+  const with2048: number[] = [GOOGLE.variant, ...(extra.appleKeys ? [APPLE.variant] : []), ...(extra.facebookKeys ? [FACEBOOK.variant] : []), ...(extra.twitchKeys ? [TWITCH.variant] : [])];
+  const variants = discord ? [DISCORD.variant] : with2048;
+  const variant = next();
+  if (!variants.some((allowed) => variant === BigInt(allowed))) forbidden();
   assertKidByteArray(next);
-  assertModulusLimbs(next);
+  // `set_key_4096` takes the limbs as a span, so their number comes first.
+  if (discord && next() !== BigInt(LIMBS_4096)) forbidden();
+  if (discord) assertModulusLimbs(next, LIMBS_4096, 4096n);
+  else assertModulusLimbs(next, 24, 2048n);
   if (i !== data.length) forbidden();
 }
 
@@ -207,15 +255,15 @@ function assertKidByteArray(next: () => bigint): void {
   if (bytes.length === 0 || bytes.some((byte) => byte < 0x21 || byte > 0x7e)) forbidden();
 }
 
-/** 24 u96 limbs of an odd 2048-bit modulus. */
-function assertModulusLimbs(next: () => bigint): void {
+/** `limbs` u96 limbs, low to high, of an odd modulus of exactly `bits` bits. */
+function assertModulusLimbs(next: () => bigint, limbs: number, bits: bigint): void {
   let n = 0n;
-  for (let limb = 0; limb < 24; limb++) {
+  for (let limb = 0; limb < limbs; limb++) {
     const value = next();
     if (value < 0n || value >> 96n !== 0n) forbidden();
     n |= value << (96n * BigInt(limb));
   }
-  if (n >> 2047n !== 1n || (n & 1n) !== 1n) forbidden();
+  if (n >> (bits - 1n) !== 1n || (n & 1n) !== 1n) forbidden();
 }
 
 type BoundsLike = Record<'l1_gas' | 'l2_gas' | 'l1_data_gas', { max_amount: unknown; max_price_per_unit: unknown }>;
@@ -250,12 +298,12 @@ export function assertFeeWithinCap(bounds: unknown, tip: unknown, cap: bigint): 
  * declare, no account deployment.
  */
 export class KeyWriterSigner implements SignerInterface {
-  constructor(private readonly inner: SignerInterface, private readonly registry: string, private readonly cap: bigint) {}
+  constructor(private readonly inner: SignerInterface, private readonly registry: string, private readonly cap: bigint, private readonly extra: ExtraIssuers = {}) {}
 
   getPubKey(): Promise<string> { return this.inner.getPubKey(); }
 
   async signTransaction(calls: Call[], details: InvocationsSignerDetails): Promise<Signature> {
-    assertKeyWriterCalls(calls, this.registry);
+    assertKeyWriterCalls(calls, this.registry, this.extra);
     assertFeeWithinCap(details.resourceBounds, details.tip, this.cap);
     return this.inner.signTransaction(calls, details);
   }
@@ -280,7 +328,7 @@ export function keyWriterSubmitter(deps: { account: KeyWriterAccount; provider: 
   const { account, provider, config } = deps;
   return {
     async execute(calls: Call[]): Promise<{ transaction_hash: string }> {
-      assertKeyWriterCalls(calls, config.registry);
+      assertKeyWriterCalls(calls, config.registry, config);
       await assertRegistryState(provider, config);
       const estimate = await account.estimateInvokeFee(calls, { skipValidate: false, tip: 0n });
       if (estimate.unit !== undefined && estimate.unit !== 'FRI') throw new Error('ROTATOR_FEE_INVALID');
@@ -313,7 +361,7 @@ export async function mainnetStartup(deps: {
   const inner = new GcpKmsEthSigner(kms, { publicKey, accountAddress: config.account, chainId: CHAIN_IDS[config.chain] });
   await assertRelayerAccountKey(deps.provider, config.account, publicKey, 3, deps.retryMs ?? 2_000);
   await assertRegistryState(deps.provider, config);
-  return { config, signer: new KeyWriterSigner(inner, config.registry, config.maxFeeFri) };
+  return { config, signer: new KeyWriterSigner(inner, config.registry, config.maxFeeFri, config) };
 }
 
 /**

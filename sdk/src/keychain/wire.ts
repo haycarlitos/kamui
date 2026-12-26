@@ -24,6 +24,12 @@ export type ConnectRequest = {
   redirectUri: string;
   /** A display name. Shown next to the origin, never instead of it. */
   appName?: string;
+  /**
+   * The language the app is in, as a BCP 47 tag (`es`, `es-MX`, `pt-BR`): the keychain shows its
+   * screens in it when it has that language, and otherwise follows the browser. Optional; a tag that
+   * is not well formed is ignored.
+   */
+  lang?: string;
   session: WireSession;
   /**
    * The id of a reviewed preset (`presets/<id>.json`). When the keychain has it for this origin
@@ -49,6 +55,12 @@ export type ExecuteRequest = {
   id: string;
   redirectUri: string;
   appName?: string;
+  /**
+   * The language the app is in, as a BCP 47 tag (`es`, `es-MX`, `pt-BR`): the keychain shows its
+   * screens in it when it has that language, and otherwise follows the browser. Optional; a tag that
+   * is not well formed is ignored.
+   */
+  lang?: string;
   calls: WireCall[];
   /**
    * `'app'`: the keychain signs the transaction and hands it back unsent, and the app sends it
@@ -73,6 +85,12 @@ export type SignMessageRequest = {
   id: string;
   redirectUri: string;
   appName?: string;
+  /**
+   * The language the app is in, as a BCP 47 tag (`es`, `es-MX`, `pt-BR`): the keychain shows its
+   * screens in it when it has that language, and otherwise follows the browser. Optional; a tag that
+   * is not well formed is ignored.
+   */
+  lang?: string;
   /** SNIP-12 revision 1 typed data. */
   typedData: TypedData;
 };
@@ -89,6 +107,17 @@ export const MAX_SIGN_MESSAGE_FIELDS = 200;
 /** Bounds on an execute request, so the approval screen can show all of it. */
 export const MAX_EXECUTE_CALLS = 10;
 export const MAX_EXECUTE_CALLDATA = 100;
+
+/** The longest language tag a request may carry. */
+export const MAX_LANGUAGE_TAG_LENGTH = 35;
+
+/**
+ * Whether `value` is a language tag a request may carry: a BCP 47 shape (two or three letters,
+ * then subtags of two to eight letters or digits), at most 35 characters. The keychain ignores any
+ * other value rather than refusing the request: a language is a preference, not a permission.
+ */
+export const isLanguageTag = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= MAX_LANGUAGE_TAG_LENGTH && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(value);
 
 const FRAGMENT_KEY = 'kamui';
 export const isHex = (value: unknown): value is string => typeof value === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(value);

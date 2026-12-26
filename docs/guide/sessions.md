@@ -9,6 +9,7 @@ type ConnectOptions = {
   keychainUrl: string;   // https://sepolia.kamui.page
   redirectUri: string;   // where the answer goes; its origin is what the user sees
   appName?: string;      // up to 60 characters, shown next to the origin
+  lang?: string;         // the app's language, BCP 47 ('es', 'es-MX'): the keychain's screens use it when they can
   validUntil: number;    // unix seconds
   maxCalls: number;      // sponsored transactions the session may send
   maxFeePerTx?: bigint;  // fee cap per self-paid transaction, in fri. 0 (default) = sponsored only
@@ -29,6 +30,10 @@ type SpendingLimit = {
 The keychain shows the user every contract and function, the expiry, the call and fee caps, and each spending limit with the token's name and exact amount. It also tells them the session can sign messages for app authentication while it lasts. With a [preset](/guide/presets), the contracts and functions are shown by the names the review gave them.
 
 Without `maxFeePerTx` the session is **sponsored only**: the request carries a fee cap of 0, the approval screen says every transaction is paid by Kamui, and the account refuses to pay a fee for the session's calls. Set `maxFeePerTx` only if your app needs [self-paid session transactions](#self-paid-session-transactions); the screen then names the cap the account may spend per transaction.
+
+## Language
+
+The keychain shows its screens in English or Spanish (an Arabic table exists and is served once a native speaker has reviewed it). Pass `lang`, your app's language as a BCP 47 tag (`es`, `es-MX`, `pt-BR`), and the keychain uses it when it has that language and the player's browser lists it too (in any region), matching the exact tag and then the base language; otherwise it follows the browser's languages, then English. An app cannot put the approval screen in a language the player does not read. A tag that is not well formed is ignored, never refused. `beginExecute`, `beginSignMessage` and their popup variants take the same `lang`, and `KamuiWallet` takes it once as an option for every request it makes. `GET {keychainUrl}/config.json` lists what the keychain speaks in `locales`. For a right-to-left table the keychain lays its screens out right to left, with addresses and amounts kept left to right.
 
 ## Rules the keychain enforces
 
@@ -181,7 +186,7 @@ A session stops working when:
 
 - it reaches `validUntil`;
 - the user revokes it, or revokes all sessions, from the keychain's account page;
-- **the user adds or removes an owner**: a device key, a passkey or a Starknet wallet. Any change of owners revokes every session on the account, including signing in on a new phone or laptop.
+- **the user adds or removes an owner**: a device key, a passkey or a Starknet wallet. Any change of owners revokes every session on the account, including signing in on a new phone or laptop. On [version 2 of the account class](/guide/owners#version-2-of-the-class-two-choices-for-the-user), an owner that adds a passkey or a wallet can keep the sessions.
 
 Check before you rely on a stored session, and offer to reconnect when it is gone:
 

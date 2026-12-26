@@ -68,6 +68,17 @@ test('a sign-in that timed out says whether to wait or to sign in again', () => 
   );
 });
 
+test('a sentence in a script without capitals is shown as is, not hidden under a generic message', () => {
+  // The keychain throws its own sentences (`throw new Error(t.notAnAddress)`); in Arabic they start
+  // with a letter that has no case, which must still count as a sentence.
+  const arabic = 'هذا ليس عنوان Starknet.';
+  expect(explain(new Error(arabic)).title).toBe(arabic);
+  expect(explain(new Error('Esa no es una dirección de Starknet.')).title).toBe('Esa no es una dirección de Starknet.');
+  // A technical message in lowercase still gets the generic sentence with the raw text kept.
+  expect(explain(new Error('fetch failed')).title).not.toBe('fetch failed');
+  expect(explain(new Error('fetch failed')).raw).toBe('fetch failed');
+});
+
 test('a sign-in proof that Starknet refused says the problem may be on our side', () => {
   const { title } = explain(new KamuiServiceError('recovery', 'RECOVERY_INVALID_PROOF', 400, {}));
   expect(title).toBe(

@@ -15,6 +15,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hash, type ProviderInterface } from 'starknet';
 import { accountAddressFromLogin, type LoginClaims } from './address.js';
+import { waitingLogin, type WaitingLogin } from './login-delay.js';
 import { signNewOwner } from './owners.js';
 import { MAX_PEPPER, pepperFileMatchesLogin, type PepperFile } from './pepper.js';
 import { KamuiServiceError, serviceRefusal } from './service-error.js';
@@ -22,7 +23,7 @@ import { KamuiReader } from './reader.js';
 import { toBase64Url } from './signers/encoding.js';
 import { type KeyPair, randomFelt, sameFelt, shortStringFelt, signHash, toHex } from './utils.js';
 
-export type LoginProvider = 'google' | 'apple' | 'discord';
+export type LoginProvider = 'google' | 'apple' | 'discord' | 'facebook' | 'twitch';
 
 const DISCORD_ISS = 'https://discord.com';
 
@@ -30,6 +31,8 @@ const AUTH_URLS: Record<LoginProvider, string> = {
   google: 'https://accounts.google.com/o/oauth2/v2/auth',
   apple: 'https://appleid.apple.com/auth/authorize',
   discord: `${DISCORD_ISS}/api/oauth2/authorize`,
+  facebook: 'https://www.facebook.com/dialog/oauth',
+  twitch: 'https://id.twitch.tv/oauth2/authorize',
 };
 
 /** What must survive the redirect to the issuer and back. Holds no secret key; `verifier` must stay in this tab. */
@@ -62,6 +65,8 @@ function authParams(attempt: LoginAttempt): Record<string, string> {
   // Apple refuses a bare id_token, and any scope forces form_post. Without a scope the token
   // lands in the fragment like Google's. The code that comes with it is ignored.
   if (attempt.provider === 'apple') return { response_type: 'code id_token', response_mode: 'fragment' };
+  // Only `openid`: a further permission could add a nested claim, which the contract refuses.
+  if (attempt.provider === 'facebook' || attempt.provider === 'twitch') return { response_type: 'id_token', scope: 'openid' };
   if (!attempt.verifier) throw new Error('login: the Discord attempt has no verifier');
   return {
     response_type: 'code',
@@ -72,7 +77,7 @@ function authParams(attempt: LoginAttempt): Record<string, string> {
 }
 
 /**
- * Where to send the user. Google and Apple answer with the id_token in the URL fragment of
+ * Where to send the user. Google, Apple, Facebook and Twitch answer with the id_token in the URL fragment of
  * `redirectUri` (`parseLoginRedirect`), Discord with a code in its query (`exchangeDiscordCode`).
  */
 export function authUrl(attempt: LoginAttempt, clientId: string, redirectUri: string): string {
@@ -120,13 +125,21 @@ export function decodeIdToken(idToken: string): IdTokenClaims {
  * Reads the issuer's answer from the redirect URL fragment (`#id_token=...&state=...`).
  * Returns null when the fragment is not a login answer. Throws on an issuer error, a state
  * that does not match the attempt, or a token issued for another nonce.
+ *
+ * Facebook and Twitch put the token in the fragment but an error, a cancelled sign-in included, in the query:
+ * pass the redirect's query too, or that answer reads as none.
  */
 export function parseLoginRedirect(
   fragment: string,
   attempt: LoginAttempt,
+  query = '',
 ): { idToken: string; claims: IdTokenClaims } | null {
   if (attempt.provider === 'discord') throw new Error('login: a Discord sign-in answers with a code');
-  const params = new URLSearchParams(fragment.replace(/^#/, ''));
+  let params = new URLSearchParams(fragment.replace(/^#/, ''));
+  if ((attempt.provider === 'facebook' || attempt.provider === 'twitch') && !params.has('id_token')) {
+    const inQuery = new URLSearchParams(query);
+    if (inQuery.has('error')) params = inQuery;
+  }
   if (!params.has('id_token') && !params.has('error')) return null;
   if (params.has('error')) throw new Error(`login: ${attempt.provider} answered ${params.get('error')}`);
   if (params.get('state') !== attempt.state) throw new Error('login: state mismatch');
@@ -434,8 +447,13 @@ export type LoginResult = {
   /**
    * 'already-owner': this device's key was already an owner; nothing was sent.
    * 'added': the key was added by a recovery. Every session on the account was revoked.
+   * 'waiting': the account's owners set a waiting period for logins (login-delay.ts). This key
+   * becomes an owner once somebody sends `finishLoginCall` after `waiting.readyAt`, unless an
+   * owner cancels before. Keep the device key: signing in again with another one starts it again.
    */
-  status: 'already-owner' | 'added';
+  status: 'already-owner' | 'added' | 'waiting';
+  /** Only with 'waiting'. */
+  waiting?: WaitingLogin;
   /** Whether the account existed before this login. */
   existed: boolean;
   transactionHash?: string;
@@ -455,6 +473,9 @@ const OWNER_READS = 10;
  * proof: the recovery adapter deploys if needed, proves the token and submits `recover`,
  * which adds the device key. If the account already has the maximum number of owners, the
  * oldest key is replaced.
+ *
+ * On an account whose owners set a waiting period, the login waits instead: the result says
+ * 'waiting'. Called again for a key that already waits, it answers the same and proves nothing.
  *
  * The wait for the recovery transaction is bounded by `confirmTimeoutMs` (default
  * `DEFAULT_LOGIN_CONFIRM_TIMEOUT_MS`): past it the login fails with `login: the recovery
@@ -500,6 +521,10 @@ export async function completeLogin(args: {
   if (existed && !(await reader.supportsOwnerSlots())) {
     throw new Error('login: this account runs an older Kamui account class that this app cannot use; nothing was proved or sent');
   }
+  if (existed) {
+    const waiting = await waitingLogin(reader, args.device.publicKey);
+    if (waiting) return { ...result, status: 'waiting', waiting, existed };
+  }
 
   // A fresh account has no owners and anchor 0. The signature is bound to the anchor, so it is
   // useless once the owners change; if they change before `recover` lands, the proof is refused
@@ -525,13 +550,22 @@ export async function completeLogin(args: {
   );
   // A public RPC has several nodes, and the one that answers next may be a block or two behind the
   // one that gave the receipt.
-  let owner = await reader.isOwner(args.device.publicKey);
-  for (let read = 1; !owner && read < OWNER_READS; read++) {
-    await new Promise((resolve) => setTimeout(resolve, args.ownerReadIntervalMs ?? 2000));
-    owner = await reader.isOwner(args.device.publicKey);
+  const outcome = await readOutcome(reader, args.device.publicKey, args.ownerReadIntervalMs ?? 2000);
+  return { ...result, ...outcome, existed, transactionHash: transaction_hash };
+}
+
+/** What the recovery did for `publicKey`: added it, or made it wait. */
+async function readOutcome(
+  reader: KamuiReader,
+  publicKey: string,
+  intervalMs: number,
+): Promise<Pick<LoginResult, 'status' | 'waiting'>> {
+  for (let read = 1; ; read++) {
+    if (await reader.isOwner(publicKey)) return { status: 'added' };
+    if (read === OWNER_READS) break;
+    const waiting = await waitingLogin(reader, publicKey);
+    if (waiting) return { status: 'waiting', waiting };
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
-  if (!owner) {
-    throw new Error('login: the recovery was sent but this device is not an owner of the account');
-  }
-  return { ...result, status: 'added', existed, transactionHash: transaction_hash };
+  throw new Error('login: the recovery was sent but this device is not an owner of the account');
 }

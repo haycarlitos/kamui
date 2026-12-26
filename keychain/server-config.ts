@@ -1,5 +1,21 @@
 import { legacyAccountClassHashes, sweepTokens, sameClass } from '@kamui/shared/account-classes';
+import { availableLocales, UNREVIEWED_LOCALES } from './src/i18n';
+import { nftCollections, type NftCollection } from '@kamui/shared/nft-collections';
 import { assertMainnetRegistryMatchesClass, mainnetClassExecutor, mainnetClassRegistry, SN_MAIN_CLASS_REGISTRIES, type ClassRegistry } from '@kamui/shared/class-registry';
+
+/**
+ * The languages the page speaks, as /config.json lists them for apps and <html data-locales>
+ * tells the page: the tables a native speaker has reviewed, plus the unreviewed ones that
+ * `KAMUI_UNREVIEWED_LOCALES` names (comma separated), for a review deployment or the tests. A
+ * name with no unreviewed table refuses to start, so a typo cannot pass unnoticed.
+ */
+export function keychainLocales(unreviewed: string | undefined): string[] {
+  const enabled = (unreviewed ?? '').split(',').map((tag) => tag.trim()).filter(Boolean);
+  const unknown = enabled.filter((tag) => !UNREVIEWED_LOCALES.includes(tag));
+  if (unknown.length) throw new Error(`KAMUI_UNREVIEWED_LOCALES names a language with no unreviewed table: ${unknown.join(', ')} (unreviewed: ${UNREVIEWED_LOCALES.join(', ') || 'none'})`);
+  return availableLocales(enabled);
+}
+
 /** Public OAuth origin is configured by the operator, never inferred from request headers. */
 export function keychainOrigin(settings: { port: number; publicOrigin?: string }): { origin: string; redirectUri: string } {
   if (!Number.isInteger(settings.port) || settings.port < 1 || settings.port > 65535) throw new Error('PORT must be an integer from 1 to 65535');
@@ -24,7 +40,9 @@ export function keychainOrigin(settings: { port: number; publicOrigin?: string }
   return { origin: url.origin, redirectUri: `${url.origin}/callback` };
 }
 
-const publicPosts = new Set(['/recover/status', '/deploy/authenticated', '/relay', '/sponsor', '/wallet/sponsor', '/wallet/upgrade/execute', '/registry/sessions', '/registry/sessions/list', '/registry/sessions/remove', '/recovery/guardian']);
+/** The routes an app's server calls with its own sponsor token. The token is forwarded to no other. */
+export const sponsorTokenPosts: ReadonlySet<string> = new Set(['/sponsor', '/apps/usage', '/apps/token/rotate']);
+const publicPosts = new Set(['/recover/status', '/deploy/authenticated', '/relay', '/wallet/sponsor', '/wallet/upgrade/execute', '/registry/sessions', '/registry/sessions/list', '/registry/sessions/remove', '/recovery/guardian', '/recovery/login', '/apps/signup', '/apps/token/reset', ...sponsorTokenPosts]);
 /** Explicit routes only: never expose metrics, operator commands, or legacy proving. */
 export function apiProxyAllowed(path: string, method: string): boolean {
   return method === 'POST' ? publicPosts.has(path) : method === 'GET' && (path === '/live' || path === '/health/api');
@@ -94,8 +112,47 @@ export const PROVERS = {
   'v1.1.2': { dir: 'prover', assets: '/prover/v1.1.2/' },
   'v2.0.0': { dir: 'prover/v2.0.0', assets: '/prover/v2.0.0/' },
   'v2.0.1': { dir: 'prover/v2.0.1', assets: '/prover/v2.0.1/' },
+  'v2.1.0': { dir: 'prover/v2.1.0', assets: '/prover/v2.1.0/', threads: true },
+  'v2.2.0': { dir: 'prover/v2.2.0', assets: '/prover/v2.2.0/', threads: true },
+  'v2.3.0': { dir: 'prover/v2.3.0', assets: '/prover/v2.3.0/', threads: true },
 } as const;
 export type ProverName = keyof typeof PROVERS;
+
+/** Whether the release also has a prover module that uses several threads (src/proving.ts). */
+export const hasThreads = (prover: ProverName): boolean => 'threads' in PROVERS[prover];
+/**
+ * What a release with threads adds to every response. WebAssembly threads need a cross-origin
+ * isolated page. Document-Isolation-Policy isolates this page alone and keeps `window.opener`,
+ * which popup mode uses. Workers and their scripts need it too. Only Chromium knows it. Firefox and
+ * Safari need Cross-Origin-Embedder-Policy on the same responses, and Cross-Origin-Opener-Policy on
+ * the page (`callbackHeaders`).
+ */
+export const isolationHeaders = (prover: ProverName): Record<string, string> =>
+  hasThreads(prover) ? { 'document-isolation-policy': 'isolate-and-require-corp', 'cross-origin-embedder-policy': 'require-corp' } : {};
+/**
+ * What a release with threads adds to the page the issuer returns to, the one that proves, in a
+ * browser without Document-Isolation-Policy. Cross-Origin-Opener-Policy cuts `window.opener`. In
+ * popup mode the app has been told by then that this may happen (`noteLeavingForIssuer` in
+ * src/request.ts), and issuers do it too, so no other page gets the header. Chromium is told by the
+ * client hint it sends with every request to a secure origin.
+ */
+export const callbackHeaders = (prover: ProverName, path: string, request: Headers): Record<string, string> =>
+  hasThreads(prover) && path === '/callback' && !request.has('sec-ch-ua') ? { 'cross-origin-opener-policy': 'same-origin' } : {};
+/** Whether the browser takes Brotli. Browsers ask for it over https, and on localhost. */
+export const takesBrotli = (request: Headers): boolean =>
+  (request.get('accept-encoding') ?? '').split(',').some((item) => {
+    const [name, ...parameters] = item.split(';').map((part) => part.trim());
+    return name === 'br' && !parameters.some((parameter) => /^q=0(\.0*)?$/.test(parameter));
+  });
+/** A file to send: as it is, or compressed when there is such a copy and the browser takes it. */
+export type Asset = { raw: Uint8Array; br?: Uint8Array };
+export const encoded = ({ raw, br }: Asset, request: Headers): { bytes: Uint8Array; headers: Record<string, string> } => {
+  if (!br) return { bytes: raw, headers: {} };
+  return takesBrotli(request)
+    ? { bytes: br, headers: { 'content-encoding': 'br', vary: 'accept-encoding' } }
+    : { bytes: raw, headers: { vary: 'accept-encoding' } };
+};
+
 export const DEFAULT_PROVER: ProverName = 'v1.1.2';
 
 /** KEYCHAIN_PROVER: the release to prove with. Unset or empty is the default; an unknown name stops the server. */
@@ -137,6 +194,8 @@ export type ChainProfile = {
   legacyClasses: LegacyClass[];
   /** The tokens "Move to your new account" moves: STRK, ETH and SWEEP_TOKENS / <CHAIN>_SWEEP_TOKENS. */
   sweepTokens: string[];
+  /** The NFT collections the account page shows and sends from: NFT_COLLECTIONS / <CHAIN>_NFT_COLLECTIONS. None by default. */
+  nftCollections: NftCollection[];
   /** The page's RPC when none is configured. None on mainnet: it must be explicit. */
   defaultRpcUrl: string | undefined;
   /** Settings this chain does not use and that were set anyway, for a warning at startup. */
@@ -169,12 +228,13 @@ export function chainProfile(env: Record<string, string | undefined>, deployment
   // The classes still served next to the current one; the current one is never listed as legacy.
   const legacy = legacyAccountClassHashes(chain, vars).filter((hash) => !sameClass(hash, classHash));
   const tokens = sweepTokens(chain, vars);
-  if (chain === 'SN_SEPOLIA') return sepoliaProfile(env, deployments, prefixed, classHash, legacy, tokens);
-  if (chain === 'SN_MAIN') return mainnetProfile(env, classHash, legacy, tokens, registries);
+  const nfts = () => nftCollections(chain, vars);
+  if (chain === 'SN_SEPOLIA') return { ...sepoliaProfile(env, deployments, prefixed, classHash, legacy, tokens), nftCollections: nfts() };
+  if (chain === 'SN_MAIN') return { ...mainnetProfile(env, classHash, legacy, tokens, registries), nftCollections: nfts() };
   throw new Error('CHAIN_ID must be SN_SEPOLIA or SN_MAIN');
 }
 
-function sepoliaProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, prefixed: (name: string) => string | undefined, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens']): ChainProfile {
+function sepoliaProfile(env: Record<string, string | undefined>, deployments: Record<string, string | undefined>, prefixed: (name: string) => string | undefined, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens']): Omit<ChainProfile, 'nftCollections'> {
   const proverExecutor = env.PROVER_EXECUTOR_ADDRESS ?? deployments.PROVER_EXECUTOR_ADDRESS ?? '';
   const jwkRegistry = env.JWK_REGISTRY_ADDRESS ?? prefixed('REGISTRY_ADDRESS') ?? '';
   return {
@@ -193,7 +253,7 @@ function sepoliaProfile(env: Record<string, string | undefined>, deployments: Re
   };
 }
 
-function mainnetProfile(env: Record<string, string | undefined>, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens'], registries: Readonly<Record<string, ClassRegistry>>): ChainProfile {
+function mainnetProfile(env: Record<string, string | undefined>, classHash: string | undefined, legacy: readonly string[], tokens: ChainProfile['sweepTokens'], registries: Readonly<Record<string, ClassRegistry>>): Omit<ChainProfile, 'nftCollections'> {
   const legacyClasses = legacy.map((hash) => mainnetLegacyClass(hash, registries));
   // The class decides the registry (class-registry.ts). A JWK_REGISTRY_ADDRESS that names
   // another one refuses startup: proofs against it would fail at submission, after minutes of proving.

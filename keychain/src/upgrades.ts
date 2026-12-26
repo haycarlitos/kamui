@@ -6,6 +6,7 @@ import { sameFelt } from '../../sdk/src/utils';
 import { isKnownClass } from './account-classes';
 import { config, provider } from './context';
 import type { HomeAccount } from './home-controller';
+import { t } from './i18n';
 import { ownerIdentity, type Signing } from './owner';
 import { inWords, localTime } from './time';
 import { ask, button, el, noteDone, status } from './ui';
@@ -13,8 +14,6 @@ import { readUpgrades, type LiveUpgrade, type UpgradeState } from './upgrade-sta
 import type { AccountRecord } from './vault';
 
 type Resume = () => Promise<void>;
-
-const SAME_ACCOUNT = 'Your address, tokens and NFTs stay the same. There is nothing to move.';
 
 /** The upgrade the class table offers to accounts of `classHash`, if this site serves the new class. */
 const offerFor = (classHash: string) =>
@@ -40,14 +39,7 @@ export function upgradeNodes(
   const warning = state.live
     .filter(({ startedHere }) => !startedHere)
     .map((upgrade) => foreignUpgrade(page, upgrade, resume));
-  if (state.unreadable)
-    warning.push(
-      el(
-        'p',
-        'Kamui could not check whether an upgrade of your account is waiting. Reload the page to try again.',
-        'warn',
-      ),
-    );
+  if (state.unreadable) warning.push(el('p', t.upgradeUnchecked, 'warn'));
   return { warning, section };
 }
 
@@ -58,40 +50,23 @@ function offerNodes(
   resume: Resume,
 ): Node[] {
   const { record, actions } = page;
-  const nodes: Node[] = [el('h2', 'A new version of Kamui is available')];
-  if (ended === 'expired')
-    nodes.push(el('p', 'Your last upgrade was not finished in time and has expired. You can start it again.', 'warn'));
-  if (ended === 'owners-changed')
-    nodes.push(
-      el(
-        'p',
-        'Your last upgrade was cancelled because the owners of your account changed. You can start it again.',
-        'warn',
-      ),
-    );
+  const nodes: Node[] = [el('h2', t.upgradeAvailable)];
+  // Written once, in English, in the class table: marked so, whatever the page's language.
+  const changes = el('p', offer.changes);
+  changes.lang = 'en';
+  changes.dir = 'ltr';
+  if (ended === 'expired') nodes.push(el('p', t.upgradeExpired, 'warn'));
+  if (ended === 'owners-changed') nodes.push(el('p', t.upgradeOwnersChanged, 'warn'));
   nodes.push(
-    el('p', offer.changes),
-    el('p', SAME_ACCOUNT),
-    el(
-      'p',
-      'The upgrade takes 48 hours. Until it is finished your account works as before, and any device signed in to it can cancel. Signing in on a new device, or adding or removing an owner, cancels it too.',
-      'note',
-    ),
+    changes,
+    el('p', t.upgradeSameAccount),
+    el('p', t.upgradeTakes, 'note'),
     button(
-      'Start the upgrade',
+      t.startUpgrade,
       async () => {
-        if (
-          !(await ask(
-            'Start the upgrade to the new version? You can finish it in 48 hours, and any of your devices can cancel it until then.',
-            'Yes, start it',
-          ))
-        )
-          return false;
-        status('Starting the upgrade…');
-        await actions.send(
-          [proposeUpgradeCall(record.account, offer.to)],
-          'Upgrade started. Come back in 48 hours to finish it.',
-        );
+        if (!(await ask(t.startUpgradeQuestion, t.yesStartIt))) return false;
+        status(t.startingUpgrade);
+        await actions.send([proposeUpgradeCall(record.account, offer.to)], t.upgradeStarted);
         await resume();
       },
       true,
@@ -102,22 +77,16 @@ function offerNodes(
 
 /** What can be said about when it can be finished, as a sentence. */
 function whenWords({ ready, readyAt, op }: LiveUpgrade): string {
-  if (readyAt === null) return 'Kamui has withdrawn this version, so it cannot be finished now.';
-  return ready
-    ? `It can be finished now, until ${localTime(op.expiresAt)}.`
-    : `It can be finished ${inWords(readyAt)}.`;
+  if (readyAt === null) return t.upgradeWithdrawn;
+  return ready ? t.upgradeFinishNow(localTime(op.expiresAt)) : t.upgradeFinishLater(inWords(readyAt));
 }
 
 function ownUpgrade(page: HomeAccount, upgrade: LiveUpgrade, resume: Resume): Node[] {
   return [
-    el('h2', upgrade.ready ? 'Your upgrade is ready' : 'Your upgrade is waiting'),
-    el('p', `You started an upgrade to the new version of Kamui from this device. ${whenWords(upgrade)}`),
-    el('p', SAME_ACCOUNT),
-    el(
-      'p',
-      'Your account works as before until the upgrade is finished. Any device signed in to it can cancel. Signing in on a new device, or adding or removing an owner, cancels it too.',
-      'note',
-    ),
+    el('h2', upgrade.ready ? t.upgradeReadyHeading : t.upgradeWaitingHeading),
+    el('p', `${t.upgradeStartedHere} ${whenWords(upgrade)}`),
+    el('p', t.upgradeSameAccount),
+    el('p', t.upgradeWaitingNote, 'note'),
     ...finishButton(page, upgrade, resume, true),
     cancelButton(page, upgrade, resume, false),
   ];
@@ -129,9 +98,9 @@ function foreignUpgrade(page: HomeAccount, upgrade: LiveUpgrade, resume: Resume)
   box.append(
     el(
       'p',
-      `An upgrade of your account is waiting, and as far as Kamui can tell this device did not start it. ${whenWords(upgrade)}${isKnownClass(upgrade.newClass) ? '' : ' It is to a version this site does not know.'}`,
+      `${t.upgradeStartedElsewhere} ${whenWords(upgrade)}${isKnownClass(upgrade.newClass) ? '' : ` ${t.upgradeVersionUnknown}`}`,
     ),
-    el('p', 'If you did not start it on another device, cancel it now, then remove every owner you do not recognise.'),
+    el('p', t.upgradeNotYou),
     cancelButton(page, upgrade, resume, true),
     ...finishButton(page, upgrade, resume, false),
   );
@@ -140,15 +109,11 @@ function foreignUpgrade(page: HomeAccount, upgrade: LiveUpgrade, resume: Resume)
 
 const cancelButton = ({ record, actions }: HomeAccount, { opId }: LiveUpgrade, resume: Resume, primary: boolean) =>
   button(
-    'Cancel the upgrade',
+    t.cancelUpgrade,
     async () => {
-      if (!(await ask('Cancel the upgrade? Your account stays on the version it runs now.', 'Yes, cancel it')))
-        return false;
-      status('Cancelling the upgrade…');
-      await actions.send(
-        [cancelUpgradeCall(record.account, opId)],
-        'Upgrade cancelled. Your account stays on the version it runs now.',
-      );
+      if (!(await ask(t.cancelUpgradeQuestion, t.yesCancelIt))) return false;
+      status(t.cancellingUpgrade);
+      await actions.send([cancelUpgradeCall(record.account, opId)], t.upgradeCancelled);
       await resume();
     },
     primary,
@@ -159,13 +124,13 @@ function finishButton({ record }: HomeAccount, upgrade: LiveUpgrade, resume: Res
   if (!upgrade.ready || !isKnownClass(upgrade.newClass)) return [];
   return [
     button(
-      'Finish the upgrade',
+      t.finishUpgrade,
       async () => {
-        status('Finishing the upgrade…');
+        status(t.finishingUpgrade);
         const transaction = await sendExecution(record.account, upgrade);
-        status('Waiting for Starknet…');
+        status(t.waitingForStarknet);
         await provider.waitForTransaction(transaction, { errorStates: ['REVERTED'] });
-        noteDone('Upgrade finished. Your account runs the new version of Kamui.', {
+        noteDone(t.upgradeFinished, {
           hash: transaction,
           chainId: record.chainId,
         });

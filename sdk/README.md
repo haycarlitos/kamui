@@ -10,7 +10,7 @@ Not audited, like the contracts. It builds as the npm package `@starknetfoundati
 
 | Module | What it does |
 |---|---|
-| `keychain` | The keychain protocol and the app side of it: `beginConnect` and `finishConnect` for a session, `beginExtend` to renew one, `beginExecute` and `finishExecute` for one approved transaction, `beginSignMessage` and `finishSignMessage` for one owner-signed message, `sessionCall`, `sponsor`; and for the keychain `parseConnectRequest`, `parseExecuteRequest`, `parseSignMessageRequest`, `sessionProblems`, `executeProblems`, `signMessageProblems`, `describeCall`. |
+| `keychain` | The keychain protocol and the app side of it: `beginConnect` and `finishConnect` for a session, `beginExtend` to renew one, `beginExecute` and `finishExecute` for one approved transaction, `beginSignMessage` and `finishSignMessage` for one owner-signed message, `sessionCall`, `sponsor`; and for the keychain `parseConnectRequest`, `parseExecuteRequest`, `parseSignMessageRequest`, `sessionProblems`, `executeProblems`, `signMessageProblems` (and `executeRequestProblems`, `signMessageRequestProblems`, `describeRequestProblem` for the same reasons as codes), `describeCall`. |
 | `messages` | SNIP-12 typed data signed as the account: `sessionSignTypedData` (a session, `[session_pubkey, r, s, valid_until]`), `ownerSignTypedData` (`[r, s]`), `verifyMessageSignature` (the account's `is_valid_signature`), `verifySessionMessageSignature`, `typedDataHash`, `typedDataFields`. |
 | `popup` | The keychain's requests in a popup, so the app's page is not reloaded: `connectWithPopup`, `extendWithPopup`, `executeWithPopup`, `signMessageWithPopup` (promises, with a fallback to the redirect when the popup is blocked), `relayPopupResult` for the page the popup ends on, and `KeychainPopupError`. |
 | `login` | `beginLogin`, `authUrl`, `parseLoginRedirect`, `fetchPepper`, `pepperFromFile`, `completeLogin`: the login flow, with the pepper service's key proof. |
@@ -178,7 +178,7 @@ bun test                              # everything; no network, the devnet tests
 
 # needs Docker and the built contracts
 docker run --rm -p 127.0.0.1:5050:5050 shardlabs/starknet-devnet-rs:latest --seed 0
-(cd ../contracts && scarb build)
+(cd ../contracts && scarb build && scarb build --test)
 bun test test/devnet.test.ts
 ```
 

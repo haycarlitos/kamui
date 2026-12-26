@@ -23,10 +23,11 @@
 // account and the SNIP-9 nonce, so the same request sent twice inside its window is paid for
 // and broadcast once (the second answer is 409 SPONSOR_NONCE_IN_FLIGHT), as /wallet/sponsor
 // does with its own tag.
-import { RpcError, hash } from 'starknet';
+import { RpcError, constants, hash } from 'starknet';
 import { HttpError } from '../../http';
 import { errorCode, log } from '../../log';
 import { metrics } from '../../metrics';
+import type { NftCollection } from '@kamui/shared/nft-collections';
 import { shortStringFelt } from '../../short-string';
 import { decodeOutsideExecution, parseOutsideExecution, type SponsoredPaymaster } from '../sponsor/paymaster';
 import { isSponsoredCall, type SponsoredPresets } from '../sponsor/presets';
@@ -42,6 +43,8 @@ export type SponsorResult = { transaction_hash: string };
 export type SponsorContext = Pick<RecoverContext, 'provider' | 'relayer' | 'classHash' | 'knownClassHashes'> & Partial<Pick<RecoverContext, 'audiences'>> & {
   /** The tokens `/wallet/sponsor` pays to move to a new account (recovery/sweep.ts). */
   sweepTokens?: readonly string[];
+  /** The collections whose NFTs `/wallet/sponsor` pays to send (recovery/nft-transfer.ts). Unset or empty: none. */
+  nftCollections?: readonly NftCollection[];
   /** The classes the relayer pays to upgrade accounts to (recovery/upgrade.ts). Unset or empty: only cancellations. */
   upgradeTargets?: readonly string[];
   funding: FundingController;
@@ -151,15 +154,15 @@ function sponsorRefusal(e: unknown): RelayerRefusal | null {
   return e instanceof RpcError ? relayerRefusal(e, 'sponsor') : null;
 }
 
-function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null) {
+async function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null, onAccepted?: () => void) {
   try {
-    ctx.funding.authorizeApp(appKey, credential);
+    await ctx.funding.authorizeApp(appKey, credential);
   } catch (e) {
     if (e instanceof HttpError && e.message === 'UNKNOWN_APP_KEY') metrics.sponsor.inc({ budget: 'unknown', decision: 'unknown_app' });
     throw e;
   }
   const execution = ctx.paymaster?.prepare(req.calldata);
-  const rule = ctx.funding.sponsorRule ? ctx.funding.sponsorRule(appKey) : undefined;
+  const rule = ctx.funding.sponsorRule ? await ctx.funding.sponsorRule(appKey) : undefined;
   if (rule === null) {
     metrics.sponsor.inc({ budget: 'unknown', decision: 'unknown_app' });
     throw new HttpError(403, 'UNKNOWN_APP_KEY');
@@ -169,6 +172,13 @@ function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: S
   if (rule && rule.limit.txPerPeriod === 0) {
     decide('disabled');
     throw new HttpError(403, 'SPONSOR_DISABLED');
+  }
+  onAccepted?.();
+  // Without a preset the budget pays for any call to any contract. Nobody vouched for an app that
+  // registered itself, so on mainnet it needs one.
+  if (rule?.selfRegistered && !rule.preset && ctx.chainId === constants.StarknetChainId.SN_MAIN) {
+    decide('refused_not_sponsored');
+    throw new HttpError(403, 'CALL_NOT_SPONSORED');
   }
   if (rule) {
     try {
@@ -181,7 +191,7 @@ function authorizeSponsorship(req: SponsorRequest, appKey: string | null, ctx: S
   return { account: req.account, execution, rule, budgetName, decide };
 }
 
-type Approval = ReturnType<typeof authorizeSponsorship>;
+type Approval = Awaited<ReturnType<typeof authorizeSponsorship>>;
 
 async function checkAccountClass(account: string, ctx: SponsorContext): Promise<void> {
   await readServedClass(ctx.provider, account, ctx);
@@ -223,6 +233,17 @@ async function estimateSponsorship(req: SponsorRequest, ctx: SponsorContext, { r
 
 type Quote = Awaited<ReturnType<typeof estimateSponsorship>>;
 
+/** The metric's word for each refusal of a debit. */
+const DEBIT_DECISIONS: Record<string, string | undefined> = {
+  FUNDING_CAP: 'refused_budget',
+  ACCOUNT_FUNDING_CAP: 'refused_account_budget',
+  FUNDING_FEE_CEILING: 'refused_fee',
+  FUNDING_DISABLED: 'disabled',
+  APP_GRANT_ENDED: 'refused_grant',
+  APP_GRANT_SPENT: 'refused_grant',
+  RELAYER_BUSY: 'refused_app_changed',
+};
+
 async function debitSponsor(funding: FundingController, request: FundingDebit, decide: Approval['decide']): Promise<void> {
   try {
     await funding.debit(request);
@@ -234,10 +255,8 @@ async function debitSponsor(funding: FundingController, request: FundingDebit, d
         decide('refused_nonce_in_flight');
         throw new HttpError(409, 'SPONSOR_NONCE_IN_FLIGHT');
       }
-      if (e.message === 'FUNDING_CAP') decide('refused_budget');
-      else if (e.message === 'ACCOUNT_FUNDING_CAP') decide('refused_account_budget');
-      else if (e.message === 'FUNDING_FEE_CEILING') decide('refused_fee');
-      else if (e.message === 'FUNDING_DISABLED') decide('disabled');
+      const decision = DEBIT_DECISIONS[e.message];
+      if (decision) decide(decision);
     }
     throw e;
   }
@@ -298,7 +317,7 @@ async function submitSponsorship(
 ): Promise<SponsorResult> {
   const send = () => debitAndSend(ctx, approval, quote, {
     kind: 'sponsor', account: approval.account, appKey, credential,
-    maxFee: quote.fee, external: Boolean(ctx.paymaster), id: attempt,
+    maxFee: quote.fee, external: Boolean(ctx.paymaster), id: attempt, preset: approval.rule?.preset ?? null,
   });
   try {
     return ctx.paymaster ? await send() : await withRelayerLock(ctx.relayer, send);
@@ -307,11 +326,12 @@ async function submitSponsorship(
   }
 }
 
-export async function sponsorOutsideExecution(body: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null): Promise<SponsorResult> {
+/** `onAccepted` runs once the credential holds and its app has a budget, whatever becomes of the call. */
+export async function sponsorOutsideExecution(body: SponsorRequest, appKey: string | null, ctx: SponsorContext, credential?: string | null, onAccepted?: () => void): Promise<SponsorResult> {
   const req = parseSponsorRequest(body);
   const nonce = sponsorNonce(req.calldata);
   await ctx.assertPaidAvailable?.();
-  const approval = authorizeSponsorship(req, appKey, ctx, credential);
+  const approval = await authorizeSponsorship(req, appKey, ctx, credential, onAccepted);
   await checkAccountClass(req.account, ctx);
 
   const { decide, budgetName } = approval;

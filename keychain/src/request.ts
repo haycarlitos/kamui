@@ -1,4 +1,8 @@
 // The pending site request (survives the trip to the issuer) and the answer sent back.
+import { ltr, setText } from './bidi';
+import { t } from './i18n';
+import { isLanguageTag } from '../../sdk/src';
+import { fromFragment } from '../../sdk/src/keychain/wire';
 import { POPUP_LEAVING, resultUrl, type ConnectRequest, type ExecuteRequest, type ScopedCall, type SignMessageRequest } from '../../sdk/src';
 
 export const REQUEST = 'kamui.keychain.request';
@@ -11,6 +15,26 @@ export type Pending =
 export function pendingRequest(): Pending | null {
   const text = sessionStorage.getItem(REQUEST);
   return text ? (JSON.parse(text) as Pending) : null;
+}
+
+/** The pages a request arrives on, its fragment still in the address bar. */
+const REQUEST_PAGES = ['/connect', '/execute', '/sign'];
+
+/**
+ * The language the app asked for (`lang`, a BCP 47 tag), read before any page is drawn: from the
+ * request in the address bar on a request page, otherwise from the request kept across the trip to
+ * the issuer. Undefined when there is none, or when it is not a well-formed tag (ignored, not
+ * refused: main.ts still reads and checks the request itself).
+ */
+export function requestedLanguage(): string | undefined {
+  let lang: unknown;
+  try {
+    const arriving = REQUEST_PAGES.includes(location.pathname) ? (fromFragment(location.hash) as { lang?: unknown } | null) : null;
+    lang = arriving ? arriving.lang : pendingRequest()?.request.lang;
+  } catch {
+    return undefined;
+  }
+  return isLanguageTag(lang) ? lang : undefined;
 }
 
 type Answer =
@@ -33,7 +57,7 @@ export function answer(request: { id: string; redirectUri: string }, result: Ans
 export function refusalLink(request: { id: string; redirectUri: string }, error: string): HTMLAnchorElement {
   const link = document.createElement('a');
   link.className = 'back';
-  link.textContent = `Back to ${new URL(request.redirectUri).host}`;
+  setText(link, t.backToSite(ltr(new URL(request.redirectUri).host)));
   link.href = resultUrl(request, { v: 1, id: request.id, ok: false, error });
   link.onclick = () => sessionStorage.removeItem(REQUEST);
   return link;

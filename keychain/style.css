@@ -3,10 +3,23 @@
  * change the look there, not here. This file only maps the page's elements to tokens.
  */
 
+/*
+ * The theme's fonts, then the scripts they do not cover: Arabic, Hebrew and Thai, and the Latin
+ * letters Vietnamese stacks two diacritics on. Noto where the device has it, then the system font.
+ * Kept here rather than in the theme, so a theme that changes its fonts keeps the fallbacks.
+ */
+:root {
+  --k-font-scripts: 'Noto Sans', 'Noto Sans Arabic', 'Noto Sans Hebrew', 'Noto Sans Thai', system-ui, sans-serif;
+  --k-font-body-all: var(--k-font-body), var(--k-font-scripts);
+  --k-font-display-all: var(--k-font-display), var(--k-font-scripts);
+  --k-font-mono-all: var(--k-font-mono), var(--k-font-scripts);
+}
+
 * { box-sizing: border-box; }
 html { background: var(--k-bg); }
 body {
-  font: 15px/1.5 var(--k-font-body);
+  /* 1.5 leaves room above a letter with two stacked diacritics (Vietnamese ế, ộ) and below Thai vowels. */
+  font: 15px/1.5 var(--k-font-body-all);
   color: var(--k-ink);
   background: var(--k-bg);
   margin: 0;
@@ -15,7 +28,8 @@ body {
   /* A stacking context, so body::before (z-index: -1) paints above this background, not under it. */
   isolation: isolate;
 }
-/* The backdrop: fixed, behind everything. */
+/* The backdrop: fixed, behind everything. Centred (left 50%, moved back by half its width), so it
+   is the same in either direction and needs no logical property. */
 body::before {
   content: '';
   position: fixed;
@@ -38,7 +52,7 @@ body::before {
 main { max-width: 620px; margin: 48px auto; padding: 0 20px; }
 
 h1 {
-  font: var(--k-weight-display) 22px/1 var(--k-font-display);
+  font: var(--k-weight-display) 22px/1 var(--k-font-display-all);
   letter-spacing: var(--k-tracking-display);
   display: flex;
   align-items: center;
@@ -55,7 +69,7 @@ h1::before {
   mask: radial-gradient(circle, transparent 42%, #000 46%, #000 70%, transparent 74%);
 }
 h2 {
-  font: var(--k-weight-display) 24px/1.15 var(--k-font-display);
+  font: var(--k-weight-display) 24px/1.3 var(--k-font-display-all);
   letter-spacing: var(--k-tracking-display);
   margin: 28px 0 10px;
 }
@@ -64,10 +78,12 @@ p { margin: 8px 0; }
 a { color: var(--k-accent); }
 
 button {
-  font: 600 15px/1 var(--k-font-body);
+  /* A line tall enough for stacked diacritics; the padding keeps the button its former height. */
+  font: 600 15px/1.3 var(--k-font-body-all);
   color: var(--k-ink);
-  padding: 13px 18px;
-  margin: 8px 8px 0 0;
+  padding: 10.75px 18px;
+  margin: 8px 0 0;
+  margin-inline-end: 8px;
   border-radius: var(--k-radius-m);
   border: 1px solid var(--k-line-strong);
   background: var(--k-surface);
@@ -85,23 +101,35 @@ button.primary {
   box-shadow: var(--k-glow);
 }
 button.primary:hover { box-shadow: var(--k-glow), 0 0 0 1px rgba(255, 255, 255, 0.18) inset; }
+/* Apple's Human Interface Guidelines: black on a light page, white on a dark one, no other colour. */
+button.primary.via-apple:not(:disabled) { background: #fff; color: #000; border-color: #000; box-shadow: none; }
+@supports (color: light-dark(#000, #fff)) {
+  button.primary.via-apple:not(:disabled) { background: light-dark(#000, #fff); color: light-dark(#fff, #000); }
+}
 button:disabled { color: var(--k-mute); background: var(--k-surface-2); border-color: var(--k-line); cursor: default; transform: none; box-shadow: none; }
 
 table { border-collapse: collapse; width: 100%; margin: 8px 0; }
-td, th { text-align: left; padding: 9px 12px 9px 0; vertical-align: top; border-bottom: 1px solid var(--k-line); }
+td, th { text-align: start; padding-block: 9px; padding-inline: 0 12px; vertical-align: top; border-bottom: 1px solid var(--k-line); }
 tr:last-child td { border-bottom: 0; }
 th { font-weight: 600; color: var(--k-mute); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; }
+/* A machine value (src/ui.ts code): left to right and isolated, even inside a right-to-left sentence. */
 code {
-  font: 500 12.5px/1.5 var(--k-font-mono);
+  unicode-bidi: isolate;
+  direction: ltr;
+  font: 500 12.5px/1.5 var(--k-font-mono-all);
   word-break: break-all;
   background: var(--k-surface-2);
   border: 1px solid var(--k-line);
   padding: 1px 6px;
   border-radius: 6px;
 }
-pre { font: 12px/1.5 var(--k-font-mono); white-space: pre-wrap; word-break: break-all; margin: 8px 0; color: var(--k-mute); }
+/* A shortened value (addressCode) stays on one line; only full values break anywhere. */
+code.short { white-space: nowrap; word-break: normal; }
+/* A machine value inside a sentence (bidi.ts) breaks rather than widening the page. */
+bdi { overflow-wrap: anywhere; }
+pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); white-space: pre-wrap; word-break: break-all; margin: 8px 0; color: var(--k-mute); }
 
-.origin { font: var(--k-weight-display) 20px/1.2 var(--k-font-display); letter-spacing: var(--k-tracking-display); word-break: break-all; }
+.origin { font: var(--k-weight-display) 20px/1.35 var(--k-font-display-all); letter-spacing: var(--k-tracking-display); overflow-wrap: anywhere; }
 .note { color: var(--k-mute); font-size: 14px; }
 .warn, .error, .recovery, .reviewed, .done, .confirm { padding: 12px 14px; border-radius: var(--k-radius-m); margin: 12px 0; border: 1px solid; }
 .warn { background: var(--k-warn-bg); border-color: var(--k-warn-line); }
@@ -121,6 +149,7 @@ pre { font: 12px/1.5 var(--k-font-mono); white-space: pre-wrap; word-break: brea
 .recovery-notice div.warn > p:first-child { margin-top: 0; }
 .contract { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
 .contract-name { margin: 0 0 4px; font-weight: 600; }
+#status:empty { background: transparent; }
 #status {
   color: var(--k-mute);
   min-height: 1.5em;
@@ -131,8 +160,9 @@ pre { font: 12px/1.5 var(--k-font-mono); white-space: pre-wrap; word-break: brea
   padding: 6px 0;
   margin: 0;
 }
-ul { padding-left: 20px; }
+ul { padding-inline-start: 20px; }
 label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
+input[type='text'] { font: 14px/1.4 var(--k-font-mono); box-sizing: border-box; width: 100%; padding: 10px 12px; color: var(--k-ink); background: var(--k-surface); border: 1px solid var(--k-line-strong); border-radius: var(--k-radius-m); }
 input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 
 /* A session: a card whose border carries a slow travelling light. */
@@ -179,18 +209,19 @@ input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 
 /* The account page's "Protect this account" list. */
 .checklist { list-style: none; padding: 0; margin: 8px 0 4px; }
-.checklist li { position: relative; padding: 7px 0 7px 28px; border-bottom: 1px solid var(--k-line); }
-.checklist li::before { content: ''; position: absolute; left: 0; top: 11px; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--k-line-strong); box-sizing: border-box; }
+.checklist li { position: relative; padding-block: 7px; padding-inline: 28px 0; border-bottom: 1px solid var(--k-line); }
+.checklist li::before { content: ''; position: absolute; inset-inline-start: 0; top: 11px; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--k-line-strong); box-sizing: border-box; }
 .checklist li.checked::before { background: var(--k-ok); border-color: var(--k-ok); }
-.checklist li.checked::after { content: ''; position: absolute; left: 5.5px; top: 13px; width: 4px; height: 8px; border: solid var(--k-bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+/* The tick is a glyph, drawn the same way in either direction: only its place follows the text. */
+.checklist li.checked::after { content: ''; position: absolute; inset-inline-start: 5.5px; top: 13px; width: 4px; height: 8px; border: solid var(--k-bg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .checklist li.checked { color: var(--k-mute); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* A link drawn as a secondary button: "Back to the account", "Open the app". */
-a.back { display: inline-block; padding: 9px 16px; margin: 8px 8px 0 0; border-radius: var(--k-radius-m); border: 1px solid var(--k-line-strong); background: var(--k-surface); color: inherit; text-decoration: none; transition: border-color var(--k-dur-fast) var(--k-ease); }
+a.back { display: inline-block; padding: 9px 16px; margin: 8px 0 0; margin-inline-end: 8px; border-radius: var(--k-radius-m); border: 1px solid var(--k-line-strong); background: var(--k-surface); color: inherit; text-decoration: none; transition: border-color var(--k-dur-fast) var(--k-ease); }
 a.back:hover { border-color: var(--k-accent); }
 .done p { margin: 0 0 4px; }
-ol.steps { padding-left: 24px; margin: 8px 0; }
+ol.steps { padding-inline-start: 24px; margin: 8px 0; }
 ol.steps li { margin: 4px 0; color: var(--k-mute); }
 ol.steps li[aria-current="step"] { color: var(--k-ink); font-weight: 600; }
 

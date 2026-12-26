@@ -1,16 +1,21 @@
 // Show and cancel a pending recovery, as the pages do it: the boxes above the account page and
 // above the approval windows, the one click that cancels, and what is said afterwards. The rules
 // are in recovery-controller.ts, the read in sdk/src/pending-recovery.ts.
+import { DISCORD_ISS } from '@kamui/shared/discord';
+import { FACEBOOK_ISS } from '@kamui/shared/facebook';
+import { TWITCH_ISS } from '@kamui/shared/twitch';
 import { hash } from 'starknet';
-import { cancelGuardianRecoveryCall, KamuiReader, ownerKindName, sponsor } from '../../sdk/src';
+import { cancelGuardianRecoveryCall, KamuiReader, MAX_LOGIN_DELAY_SECONDS, sponsor } from '../../sdk/src';
 import {
   cancelOverrideRecoveryCall,
   readPendingRecoveries,
   type PendingRecoveries,
 } from '../../sdk/src/pending-recovery';
 import { toHex } from '../../sdk/src/utils';
+import { ltr } from './bidi';
 import { batchProvider, config, provider } from './context';
 import { mayHaveBeenSent, short } from './explain';
+import { t } from './i18n';
 import type { Signing } from './owner';
 import {
   afterShown,
@@ -29,7 +34,7 @@ import {
 } from './recovery-controller';
 import { accepted, acceptedReceipt } from './submissions';
 import { localDay, localDayAndTime, localTime, timeLeft } from './time';
-import { button, code, el, sameFelt, status, table, transactionLink } from './ui';
+import { button, code, el, ownerKindWords, sameFelt, status, table, transactionLink } from './ui';
 import { loadCancelledRecovery, saveCancelledRecovery, type AccountRecord, type CancelledRecovery } from './vault';
 
 /** What was read for one account: its pending recoveries, and what this browser remembers of a cancel. */
@@ -50,10 +55,9 @@ export async function checkRecovery(record: AccountRecord): Promise<RecoveryChec
 /** The first sentence about owners changed from elsewhere, also for the sign-in page. Null when there is nothing to say. */
 export function ownersChangedSentence({ state, cancelled }: RecoveryCheck): string | null {
   if (!cancelled || !ownersChangedSince(state, cancelled)) return null;
-  if (cancelled.outcome === 'completed')
-    return 'The recovery finished before it could be cancelled, and an owner was added.';
-  const since = cancelled.outcome === 'cancelled' ? 'Since you cancelled a recovery on' : 'Since';
-  return `${since} ${localDay(cancelled.at)}, an owner was added or removed.`;
+  if (cancelled.outcome === 'completed') return t.recoveryFinishedFirst;
+  const day = localDay(cancelled.at);
+  return cancelled.outcome === 'cancelled' ? t.ownersChangedSinceCancel(day) : t.ownersChangedSince(day);
 }
 
 /** The account page showed this check: a change of the owners is said once. */
@@ -173,18 +177,26 @@ function wasCompleted(account: string, kind: RecoveryKind, seen: KnownRecoveries
 function signInName(record: AccountRecord): string {
   const issuer = record.pepperFile?.iss;
   if (issuer === 'https://accounts.google.com') return 'Google';
-  return issuer === 'https://appleid.apple.com' ? 'Apple' : 'Google or Apple';
+  if (issuer === DISCORD_ISS) return 'Discord';
+  if (issuer === FACEBOOK_ISS) return 'Facebook';
+  if (issuer === TWITCH_ISS) return 'Twitch';
+  return issuer === 'https://appleid.apple.com' ? 'Apple' : t.googleOrApple;
 }
 
 /** Under the button of a recovery that waits after an earlier one was cancelled here. */
-function againSentence(record: AccountRecord): string {
-  const service = signInName(record);
-  return `You cancelled one before. If you did not start this one either, stop using any app where you recently signed in with ${service}, and check your ${service} account for sign-ins you do not know.`;
-}
+const againSentence = (record: AccountRecord, words: Words) =>
+  words === 'login' ? t.loginNoticeAgain(signInName(record)) : t.recoveryStartedAgain(signInName(record));
 
-const HEADINGS: Record<RecoveryKind, string> = {
-  override: 'Someone is trying to recover this account',
-  guardians: 'Your guardians are recovering this account',
+/** What the page calls it. A login that waits is kept and cancelled as an override recovery is. */
+type Words = RecoveryKind | 'login';
+const wordsFor = (kind: RecoveryKind, state: KnownRecoveries): Words =>
+  kind === 'override' && state.overrideIsLogin ? 'login' : kind;
+
+/** Read when drawing: the words follow the language. */
+const HEADINGS: Record<Words, () => string> = {
+  override: () => t.overrideRecoveryHeading,
+  guardians: () => t.guardianRecoveryHeading,
+  login: () => t.loginNoticeHeading,
 };
 
 const EVENTS: Record<RecoveryKind, string> = {
@@ -196,8 +208,10 @@ const EVENT_PAGES = 40;
 
 /** The event that started a recovery: its transaction and its data. Null when the node does not have it. */
 async function startEvent(record: AccountRecord, { kind, phase }: LiveRecovery, block: KnownRecoveries['block']) {
-  // Starknet makes less than one block a second, so this is before the start.
-  const from = Math.max(0, block.number - (block.timestamp - phase.startedAt) - 100);
+  // Starknet makes less than one block a second, so this is before the start. A login does not say
+  // when it started: at most its longest waiting period before it is ready.
+  const startedAt = phase.startedAt ?? phase.readyAt - MAX_LOGIN_DELAY_SECONDS;
+  const from = Math.max(0, block.number - (block.timestamp - startedAt) - 100);
   let token: string | undefined;
   for (let page = 0; page < EVENT_PAGES; page++) {
     const answer = await provider.getEvents({
@@ -219,32 +233,32 @@ async function startEvent(record: AccountRecord, { kind, phase }: LiveRecovery, 
 /** "Details": the new key, both times and the transaction. The event is looked up only when it is opened. */
 function details(record: AccountRecord, live: LiveRecovery, state: KnownRecoveries): HTMLElement {
   const node = el('details');
-  const newKey = el('span', 'Looking it up…');
-  const transaction = el('span', 'Looking it up…');
+  const newKey = el('span', t.lookingItUp);
+  const transaction = el('span', t.lookingItUp);
   node.append(
-    el('summary', 'Details'),
+    el('summary', t.details),
     table(
       [],
       [
-        [live.kind === 'override' ? 'New key' : 'New owner', newKey],
-        ['Started', localTime(live.phase.startedAt)],
-        ['Gets control', localTime(live.phase.readyAt)],
-        ['Transaction', transaction],
+        [live.kind === 'override' ? t.rowNewKey : t.rowNewOwner, newKey],
+        ...(live.phase.startedAt === null ? [] : [[t.rowStarted, localTime(live.phase.startedAt)]]),
+        [t.rowGetsControl, localTime(live.phase.readyAt)],
+        [t.transactionWord, transaction],
       ],
     ),
   );
   // The guardians' approval is for a kind of owner and a commitment to its key, not the key.
-  if (live.kind === 'guardians') newKey.textContent = ownerKindName(state.guardiansNewKind);
+  if (live.kind === 'guardians') newKey.textContent = ownerKindWords(state.guardiansNewKind);
   let asked = false;
   node.addEventListener('toggle', async () => {
     if (!node.open || asked) return;
     asked = true;
     const event = await startEvent(record, live, state.block).catch(() => null);
     if (event) transaction.replaceChildren(transactionLink(record.chainId, event.transaction_hash));
-    else transaction.textContent = 'Kamui could not find it. Close and open Details to try again.';
+    else transaction.textContent = t.transactionNotFound;
     if (live.kind === 'override') {
       if (event) newKey.replaceChildren(code(event.data[0]!));
-      else newKey.textContent = 'Kamui could not find it.';
+      else newKey.textContent = t.newKeyNotFound;
     }
     asked = event !== null;
   });
@@ -263,7 +277,7 @@ export type NoticeOptions = {
 
 /** The account page in a new tab, so the request in this window stays as it is. */
 function seeDetails(): HTMLAnchorElement {
-  const link = el('a', 'See details', 'back');
+  const link = el('a', t.seeDetails, 'back');
   link.href = '/';
   link.target = '_blank';
   link.rel = 'noopener';
@@ -284,7 +298,7 @@ function box(heading: string, sentences: string[], className = 'recovery'): HTML
  */
 export function recoveryNotice({ signing, record, check, place, resume }: NoticeOptions): HTMLElement {
   const container = el('div', '', 'recovery-notice');
-  const which = place === 'previous' ? [`This is your previous account, ${short(record.account)}.`] : [];
+  const which = place === 'previous' ? [t.isPreviousAccount(ltr(short(record.account)))] : [];
 
   const cancel = recoveryCanceller({
     read: () => readPendingRecoveries(batchProvider, record.account, record.classHash),
@@ -295,7 +309,7 @@ export function recoveryNotice({ signing, record, check, place, resume }: Notice
       ),
     send: (call) => sponsor(`${config.apiUrl}/wallet/sponsor`, call),
     async settledIn(transaction) {
-      status('Waiting for Starknet…');
+      status(t.waitingForStarknet);
       const receipt = await acceptedReceipt(transaction);
       if (!accepted(receipt) || !('block_number' in receipt))
         throw new Error('The receipt does not yet show an accepted transaction.');
@@ -310,15 +324,19 @@ export function recoveryNotice({ signing, record, check, place, resume }: Notice
 
   function liveBox(live: LiveRecovery, state: KnownRecoveries, cancelled: CancelledRecovery | null): HTMLElement {
     const { kind, phase } = live;
+    const words = wordsFor(kind, state);
     const cancelButton = button(
-      'Cancel this recovery',
+      words === 'login' ? t.cancelLogin : t.cancelRecovery,
       async (): Promise<false | void> => {
-        status('Cancelling the recovery…');
+        status(words === 'login' ? t.cancellingLogin : t.cancellingRecovery);
         const outcome = await cancel(kind, state);
         // The owners changed: what this page lists is out of date.
         if (!sameFelt(outcome.state.anchor, state.anchor)) return resume();
         status('');
-        draw({ state: outcome.state, cancelled: await loadCancelledRecovery(record) }, outcome.cancelled ? kind : null);
+        draw(
+          { state: outcome.state, cancelled: await loadCancelledRecovery(record) },
+          outcome.cancelled ? words : null,
+        );
         (container.querySelector<HTMLElement>('.done') ?? container.querySelector<HTMLElement>('.recovery'))?.focus();
         return false;
       },
@@ -326,63 +344,56 @@ export function recoveryNotice({ signing, record, check, place, resume }: Notice
     );
     const left = timeLeft(phase.readyAt, state.block.timestamp);
     if (place === 'window') {
-      const node = box(HEADINGS[kind], [
-        phase.state === 'ready' ? 'It can get control at any moment.' : `It gets control in ${left}.`,
+      const node = box(HEADINGS[words](), [
+        phase.state === 'ready' ? t.recoveryControlAnyMoment : t.recoveryControlIn(left),
       ]);
       node.append(cancelButton, seeDetails());
       return node;
     }
     const control =
       phase.state === 'ready'
-        ? `It can get control at any moment, until ${localTime(phase.endsAt)}.`
-        : `It gets control in ${left} (${localTime(phase.readyAt)}) unless you cancel.`;
-    const started = localDayAndTime(phase.startedAt);
-    const sentences =
-      kind === 'override'
-        ? [
-            `On ${started}, a sign-in with your ${signInName(record)} account in another app was used to add a new device to this account. ${control}`,
-            'If this is not you, cancel it now. If you started one yourself, check that this time matches.',
-          ]
-        : [`On ${started} they approved a new owner. ${control}`, 'If you did not ask for this, cancel it now.'];
-    const node = box(HEADINGS[kind], [...which, ...sentences]);
+        ? t.recoveryControlUntil(localTime(phase.endsAt))
+        : t.recoveryControlUnless(left, localTime(phase.readyAt));
+    const node = box(HEADINGS[words](), [...which, ...sentences(words, phase.startedAt, control)]);
     node.append(cancelButton);
     if (kind === 'override' && cancelled?.override && wasCancelled(state, cancelled))
-      node.append(el('p', againSentence(record)));
+      node.append(el('p', againSentence(record, words)));
     node.append(details(record, live, state));
     return node;
   }
 
-  function cancelledBox(kind: RecoveryKind): HTMLElement {
+  function sentences(words: Words, startedAt: number | null, control: string): string[] {
+    if (words === 'login') return [`${t.loginNoticeStarted(signInName(record))} ${control}`, t.loginNoticeNotYou];
+    const started = localDayAndTime(startedAt!);
+    return words === 'override'
+      ? [`${t.overrideRecoveryStarted(started, signInName(record))} ${control}`, t.overrideRecoveryNotYou]
+      : [`${t.guardianRecoveryStarted(started)} ${control}`, t.guardianRecoveryNotAsked];
+  }
+
+  function cancelledBox(words: Words): HTMLElement {
     const node = el('div', '', 'done');
     node.setAttribute('role', 'status');
     const first = el('p');
-    first.append(el('strong', 'Recovery cancelled.'), ' The new device was not added. Your apps stay connected.');
+    first.append(el('strong', words === 'login' ? t.loginCancelled : t.recoveryCancelled), ` ${t.newDeviceNotAdded}`);
     node.append(first);
-    const service = signInName(record);
     const next =
-      kind === 'guardians'
-        ? [
-            'They may be able to start another one right away. Remove a guardian you no longer trust: it takes 24 hours.',
-          ]
-        : [
-            'Open this page again within seven days. It may be started again, and a new one also waits seven days.',
-            `If you did not start it, stop using any app where you recently signed in with ${service}, and check your ${service} account for sign-ins you do not know.`,
-          ];
+      words === 'guardians'
+        ? [t.guardiansMayStartAnother]
+        : words === 'login'
+          ? [t.loginMayStartAgain, t.loginNotStartedByYou(signInName(record))]
+          : [t.recoveryMayStartAgain, t.recoveryNotStartedByYou(signInName(record))];
     node.append(...next.map((sentence) => el('p', sentence)));
     return node;
   }
 
   function unknownBox(): HTMLElement {
-    const text =
-      place === 'previous'
-        ? `Kamui could not check whether someone is recovering your previous account, ${short(record.account)}.`
-        : 'Kamui could not check whether someone is recovering this account.';
+    const text = place === 'previous' ? t.previousRecoveryUnchecked(ltr(short(record.account))) : t.recoveryUnchecked;
     if (place === 'window') return el('p', text, 'warn');
     const node = el('div', '', 'warn');
     node.append(
       el('p', text),
-      button('Check again', async (): Promise<false | void> => {
-        status('Checking…');
+      button(t.checkAgain, async (): Promise<false | void> => {
+        status(t.checkingAgain);
         const next = await checkRecovery(record);
         // The owners listed on this page are then out of date too.
         if (ownersChangedSentence(next)) return resume();
@@ -394,15 +405,15 @@ export function recoveryNotice({ signing, record, check, place, resume }: Notice
     return node;
   }
 
-  function draw(next: RecoveryCheck, justCancelled: RecoveryKind | null = null) {
+  function draw(next: RecoveryCheck, justCancelled: Words | null = null) {
     const { state, cancelled } = next;
     const nodes: HTMLElement[] = [];
     if (state.state === 'unknown') nodes.push(unknownBox());
     else nodes.push(...liveRecoveries(state).map((live) => liveBox(live, state, cancelled)));
     const changed = ownersChangedSentence(next);
     if (changed) {
-      const list = place === 'account' ? ' Check the list below and remove any you do not know.' : '';
-      const node = box('The owners of this account changed', [...which, changed + list]);
+      const list = place === 'account' ? ` ${t.checkOwnersBelow}` : '';
+      const node = box(t.ownersChangedHeading, [...which, changed + list]);
       if (place === 'window') node.append(seeDetails());
       nodes.push(node);
     }

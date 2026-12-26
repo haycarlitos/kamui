@@ -15,7 +15,7 @@ import { MAX_EXECUTE_CALLDATA, MAX_EXECUTE_CALLS, type ExecuteRequest, type Sign
  * backend's `/sponsor`, which the hosted backend refuses without an app credential.
  */
 export function beginExecute(
-  options: { keychainUrl: string; redirectUri: string; appName?: string; calls: Call[]; send?: 'app' },
+  options: { keychainUrl: string; redirectUri: string; appName?: string; lang?: string; calls: Call[]; send?: 'app' },
   store: KeyValueStore,
 ): string {
   const request: ExecuteRequest = {
@@ -24,6 +24,7 @@ export function beginExecute(
     id: randomFelt(),
     redirectUri: options.redirectUri,
     appName: options.appName,
+    ...(options.lang !== undefined ? { lang: options.lang } : {}),
     calls: options.calls.map((call) => ({
       to: call.contractAddress,
       entrypoint: call.entrypoint,
@@ -106,7 +107,7 @@ export function finishExecute(fragment: string, store: KeyValueStore): ExecuteAp
  * Inside a session, `sessionSignTypedData` signs without leaving the app.
  */
 export function beginSignMessage(
-  options: { keychainUrl: string; redirectUri: string; appName?: string; typedData: TypedData },
+  options: { keychainUrl: string; redirectUri: string; appName?: string; lang?: string; typedData: TypedData },
   store: KeyValueStore,
 ): string {
   const request: SignMessageRequest = {
@@ -115,6 +116,7 @@ export function beginSignMessage(
     id: randomFelt(),
     redirectUri: options.redirectUri,
     appName: options.appName,
+    ...(options.lang !== undefined ? { lang: options.lang } : {}),
     typedData: options.typedData,
   };
   rememberRequest(store, 'signMessage', { id: request.id });

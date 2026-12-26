@@ -20,7 +20,7 @@ COPY keychain/server-config.ts ./keychain/server-config.ts
 COPY keychain/scripts ./keychain/scripts
 COPY keychain/prover ./keychain/prover
 WORKDIR /workspace/keychain
-RUN bun scripts/prover-assets.ts --check && bun scripts/build-production.ts
+RUN bun scripts/prover-assets.ts --check && bun scripts/compress-assets.ts && bun scripts/build-production.ts
 
 FROM ${BUN_IMAGE}
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=5173
@@ -30,6 +30,8 @@ COPY --from=build /workspace/keychain/prover ./prover
 COPY packages/shared ./node_modules/@kamui/shared
 COPY keychain/server.ts keychain/server-config.ts keychain/theme-config.ts keychain/index.html keychain/style.css ./
 COPY keychain/theme ./theme
+# server-config.ts reads the list of languages from here.
+COPY keychain/src/i18n ./src/i18n
 COPY presets ./presets
 COPY LICENSE ./LICENSE
 # This image contains public code/assets only; private runtime files are separate mounts.

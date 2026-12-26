@@ -6,10 +6,13 @@ import { sameFelt } from '../utils.js';
 import {
   KEYCHAIN_PROTOCOL_VERSION, MAX_EXECUTE_CALLDATA, MAX_EXECUTE_CALLS, MAX_SIGN_MESSAGE_BYTES, MAX_SIGN_MESSAGE_FIELDS,
   type ConnectRequest, type ExecuteRequest, type SignMessageRequest, type WireCall, type WireSession,
-  fromFragment, isHex, isLoopbackHost,
+  fromFragment, isHex, isLanguageTag, isLoopbackHost,
 } from './wire.js';
 
 const isPositiveInt = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;
+
+/** The request's language, when it names a well-formed one; anything else is dropped, not refused. */
+const langOf = (data: any): { lang?: string } => (isLanguageTag(data.lang) ? { lang: data.lang } : {});
 
 /**
  * What every request must get right before the keychain looks at what it asks for: the version,
@@ -101,6 +104,7 @@ export function parseConnectRequest(fragment: string, referrer: string): Connect
     id: data.id,
     redirectUri: redirect.toString(),
     appName: data.appName,
+    ...langOf(data),
     ...(data.preset !== undefined ? { preset: data.preset } : {}),
     ...(data.override !== undefined ? { override: data.override } : {}),
     session: {
@@ -159,7 +163,28 @@ export function parseExecuteRequest(fragment: string, referrer: string): Execute
     calls.push({ to: call.to, entrypoint: call.entrypoint, calldata: [...call.calldata] });
   }
   if (data.send !== undefined && data.send !== 'app') throw new Error('keychain: bad send');
-  return { v: 1, kind: 'execute', id: data.id, redirectUri: redirect.toString(), appName: data.appName, calls, ...(data.send === 'app' ? { send: 'app' as const } : {}) };
+  return { v: 1, kind: 'execute', id: data.id, redirectUri: redirect.toString(), appName: data.appName, ...langOf(data), calls, ...(data.send === 'app' ? { send: 'app' as const } : {}) };
+}
+
+/**
+ * Why the keychain refuses an execute or sign-message request, whatever the user clicks: a code,
+ * and the values the reason names. The keychain shows each one in the page's language;
+ * `describeRequestProblem` gives the English sentence.
+ */
+export type RequestProblem =
+  | { code: 'TARGETS_ACCOUNT'; entrypoint: string }
+  | { code: 'OUTSIDE_EXECUTION_AS_MESSAGE' }
+  | { code: 'NO_NETWORK' }
+  | { code: 'OTHER_NETWORK' };
+
+/** The English sentence for a refused request's problem, as `executeProblems` and `signMessageProblems` return it. */
+export function describeRequestProblem(problem: RequestProblem): string {
+  switch (problem.code) {
+    case 'TARGETS_ACCOUNT': return `'${problem.entrypoint}' targets your account itself`;
+    case 'OUTSIDE_EXECUTION_AS_MESSAGE': return 'it is a transaction written as a message (an outside execution)';
+    case 'NO_NETWORK': return 'it does not name a network';
+    case 'OTHER_NETWORK': return "it is for another network than your account's";
+  }
 }
 
 /**
@@ -167,12 +192,17 @@ export function parseExecuteRequest(fragment: string, referrer: string): Execute
  * An app may never ask for a call to the account itself: adding or removing device keys,
  * sessions and spending limits are only ever changed from the keychain's own pages.
  */
-export function executeProblems(account: string, calls: WireCall[]): string[] {
-  const problems: string[] = [];
+export function executeRequestProblems(account: string, calls: WireCall[]): RequestProblem[] {
+  const problems: RequestProblem[] = [];
   for (const call of calls) {
-    if (sameFelt(call.to, account)) problems.push(`'${call.entrypoint}' targets your account itself`);
+    if (sameFelt(call.to, account)) problems.push({ code: 'TARGETS_ACCOUNT', entrypoint: call.entrypoint });
   }
   return problems;
+}
+
+/** `executeRequestProblems`, as English sentences. */
+export function executeProblems(account: string, calls: WireCall[]): string[] {
+  return executeRequestProblems(account, calls).map(describeRequestProblem);
 }
 
 export type CallDescription =
@@ -241,7 +271,7 @@ export function parseSignMessageRequest(fragment: string, referrer: string): Sig
   } catch (error) {
     throw new Error(`keychain: the message cannot be signed as written (${(error as Error).message})`);
   }
-  return { v: 1, kind: 'signMessage', id: data.id, redirectUri: redirect.toString(), appName: data.appName, typedData };
+  return { v: 1, kind: 'signMessage', id: data.id, redirectUri: redirect.toString(), appName: data.appName, ...langOf(data), typedData };
 }
 
 /** The SNIP-12 domain name of SNIP-9 outside execution: a signature over it runs calls. */
@@ -255,15 +285,20 @@ const OUTSIDE_EXECUTION_DOMAIN = 'Account.execute_from_outside';
  * calls are shown and checked. And a message must name the account's own network, so that a
  * signature given on a test network is worth nothing elsewhere.
  */
-export function signMessageProblems(chainId: string, data: TypedData): string[] {
-  const problems: string[] = [];
+export function signMessageRequestProblems(chainId: string, data: TypedData): RequestProblem[] {
+  const problems: RequestProblem[] = [];
   const domain = data.domain as Record<string, unknown>;
   const name = typedDataFelt(domain.name);
   if (name !== null && name === typedDataFelt(OUTSIDE_EXECUTION_DOMAIN)) {
-    problems.push('it is a transaction written as a message (an outside execution)');
+    problems.push({ code: 'OUTSIDE_EXECUTION_AS_MESSAGE' });
   }
   const chain = typedDataFelt(domain.chainId);
-  if (chain === null) problems.push('it does not name a network');
-  else if (chain !== BigInt(chainId)) problems.push("it is for another network than your account's");
+  if (chain === null) problems.push({ code: 'NO_NETWORK' });
+  else if (chain !== BigInt(chainId)) problems.push({ code: 'OTHER_NETWORK' });
   return problems;
+}
+
+/** `signMessageRequestProblems`, as English sentences. */
+export function signMessageProblems(chainId: string, data: TypedData): string[] {
+  return signMessageRequestProblems(chainId, data).map(describeRequestProblem);
 }

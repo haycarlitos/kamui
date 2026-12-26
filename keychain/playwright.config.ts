@@ -4,7 +4,8 @@
 //
 //   playwright test                     all three browsers
 //   playwright test --project=chrome    one of them
-//   KAMUI_TEST_DISCORD=1 playwright test   tests/discord.spec.ts, on a server that offers Discord
+//   KAMUI_TEST_DISCORD=1 playwright test   tests/discord.spec.ts, tests/facebook.spec.ts and
+//                                          tests/twitch.spec.ts, on a server that offers all three
 //
 // Chrome is the installed one. Firefox and WebKit are Playwright's own builds:
 //   playwright install firefox webkit
@@ -15,9 +16,11 @@ import { fileURLToPath } from 'node:url';
 const BUN = process.env.BUN ?? 'bun';
 const discord = process.env.KAMUI_TEST_DISCORD === '1';
 
+const ONLY_OFFERED = ['**/discord.spec.ts', '**/facebook.spec.ts', '**/twitch.spec.ts'];
+
 export default defineConfig({
   testDir: './tests',
-  ...(discord ? { testMatch: '**/discord.spec.ts' } : { testIgnore: '**/discord.spec.ts' }),
+  ...(discord ? { testMatch: ONLY_OFFERED } : { testIgnore: ONLY_OFFERED }),
   fullyParallel: false,
   workers: 1,
   timeout: 30_000,
@@ -52,15 +55,23 @@ export default defineConfig({
       GOOGLE_CLIENT_ID: 'test-client',
       APPLE_CLIENT_ID: 'test-apple-client',
       DISCORD_CLIENT_ID: discord ? 'test-discord-client' : '',
+      FACEBOOK_CLIENT_ID: discord ? '1111111111111111' : '',
+      TWITCH_CLIENT_ID: discord ? 'test-twitch-client' : '',
       RPC_URL: 'http://localhost:5184',
       PEPPER_URL: 'http://localhost:5185',
       POLL_MS: '100',
-      // Both classes are ones sdk/src/pending-recovery.ts knows, so a pending recovery can be read.
+      // All three classes are ones sdk/src/pending-recovery.ts knows, so a pending recovery can be read.
       KAMUI_ACCOUNT_CLASS_HASH: '0x617c76d33e18b19a99a49333a9af850dddd6e790cddaf83ec20d11840b3a2a8',
-      // A class still served but no longer created, for tests/migration.spec.ts (LEGACY_CLASS_HASH in tests/fakes.ts).
-      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0',
+      // A class still served but no longer created, for tests/migration.spec.ts (LEGACY_CLASS_HASH in tests/fakes.ts),
+      // and version 2 of the class, for tests/waiting-period.spec.ts (CLASS_V2 there).
+      KAMUI_LEGACY_ACCOUNT_CLASS_HASHES: '0x10af11fa59a86e922eb295d89e70b49f98ef23a5afdab11ba0fa25b0e6152d0,0x6976c1714a94a14c464dfc28f6e954391e127761ecf9145ccfb6073c1c671c7',
+      // tests/nfts.spec.ts. Generic, so that no other setting can win over it.
+      NFT_COLLECTIONS: 'erc721:0x721a,erc1155:0x1155a',
       // /api is answered by the tests before it reaches this address.
       API_URL: 'http://localhost:5186',
+      // The Arabic table awaits its native review and is off by default; the tests exercise it
+      // as the right-to-left case (tests/locale.spec.ts).
+      KAMUI_UNREVIEWED_LOCALES: 'ar',
     },
   },
 });

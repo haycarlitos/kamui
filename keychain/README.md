@@ -68,13 +68,22 @@ Two kinds of recovery wait seven days before they give the account a new owner: 
 - **What is remembered.** The owners anchor of the page the user saw, with its block, from just before the cancel is sent, so closing the tab loses nothing; it is taken back when the cancel is refused. Whether the user cancelled is kept apart, and is only said once the account has shown it.
 - **Afterwards.** A later anchor, at the same block or a later one, that is not the result of a change made in this browser shows "The owners of this account changed", once, on the account page, and until then in short above a request; if this device is no longer an owner, the sign-in page says it. It says "The recovery finished before it could be cancelled" only when the key that recovery was for is an owner now and adding it is all that changed. A change made here is recognized from the events of its transaction: they must account for the whole step from the anchor before its block to the one after, so another change in the same block is announced. A sign-in that finished while no page was open is recognized by the key it added. The new login is stored first, and the page waits at most ten seconds for this.
 
+## The waiting period for new devices
+
+Only for an account that runs version 2 of the class, which no network serves yet; the page asks the account (`get_login_delay`) and shows nothing when it has no such entry point.
+
+- **The setting** (`src/login-delay.ts`), under the guardians: off, 24 hours, 3 days or 7 days. A change takes 48 hours, or the period in force if that is longer; until then it can be dropped, and any change of the owners drops it, which the questions about owners say.
+- **The device that waits** (`src/login-waiting.ts`). After the proof is sent, the page says when the device can join. The key and the account stay in the vault as a pending sign-in, so the page comes back on every visit, also when Starknet cannot be read, and also on a device whose earlier key was removed. Once the period is over, "Finish signing in" sends the key's signature to `/recovery/login`. Signing in again on the same device uses the same key: nothing is proved twice and the wait does not start again. A sign-in that was cancelled or ran out is said to be over. During a move to a new account there is no such page: the user signs in to it again when the wait is over.
+- **The devices that can cancel it** see it as a pending recovery (`src/recovery-notice.ts`), in other words and without a start time, which the account does not store.
+- **Keeping the sessions.** Adding a passkey or a wallet asks whether the sessions end or stay; ending them comes first. Replacing this device's key with a passkey removes an owner, so it always ends them.
+
 ## Signing in
 
-With Google, or with Apple when the server has an Apple client id (`APPLE_CLIENT_ID`, or `AUTHORIZED_APPLE_RECOVERY_CLIENT_ID` in the backend's local file). Without one the Apple button is not shown. With Discord when the server has `DISCORD_CLIENT_ID`; that needs an account class and a registry that know Discord's 4096-bit keys. Discord answers with a code, which the page trades for the token directly with Discord (PKCE, no client secret), and the page reads Discord's public key from Discord and checks it against the hash in the registry before proving. Sign-ins with two services are two different users with two different accounts.
+With Google, or with Apple when the server has an Apple client id (`APPLE_CLIENT_ID`, or `AUTHORIZED_APPLE_RECOVERY_CLIENT_ID` in the backend's local file). Without one the Apple button is not shown. It is black on a light page and white on a dark one, as Apple's design rules ask; they also ask for the Apple logo from Apple's own artwork, which is still to be added before Apple sign-in is offered to the public. With Discord when the server has `DISCORD_CLIENT_ID`; that needs an account class and a registry that know Discord's 4096-bit keys. Discord answers with a code, which the page trades for the token directly with Discord (PKCE, no client secret), and the page reads Discord's public key from Discord and checks it against the hash in the registry before proving. With Facebook when the server has `FACEBOOK_CLIENT_ID` (the Meta app's id); that needs version 2 of the account class, which reads Facebook's token, and a registry that holds Facebook's keys. The token comes back in the fragment like Google's, and a cancelled sign-in in the query. Facebook gives a person a different id in each app, so an account made with one Meta app can never sign in through another. With Twitch when the server has `TWITCH_CLIENT_ID`; that needs a registry that knows the issuer and holds its key. It answers like Facebook. Sign-ins with two services are two different users with two different accounts.
 
 **On an account that already has five owners** a Google or Apple sign-in adds this device's key by replacing the oldest owner, whatever its kind (`add_recovered_owner` in `contracts/src/owners.cairo`). Before the recovery that adds the device is submitted, the keychain reads the owners, names the one that would go (a passkey, a wallet or another device's key) and asks; declining leaves the account as it was. If the owners cannot be read it does not guess: it says so and offers to try again, and gives up with nothing changed. The same holds for the check that a returning sign-in is about to create a second account (`returning.ts`): a node that does not answer is "could not check", never "no account".
 
-**Apple has not been tried against Apple.** The browser tests use a fake issuer that answers the way Apple documents for `response_mode=fragment` (a token and a code in the fragment, no scope). Apple does not accept `http://localhost` as a redirect address, so it cannot be tried with this dev server at all; it needs an https domain registered with Apple. Whether the backend and the contracts accept an Apple token is theirs to show.
+**Neither Apple, Facebook nor Twitch has been tried against the real service from this page.** The tests of Facebook and Twitch use a fake issuer too. The browser tests use a fake issuer that answers the way Apple documents for `response_mode=fragment` (a token and a code in the fragment, no scope). Apple does not accept `http://localhost` as a redirect address, so it cannot be tried with this dev server at all; it needs an https domain registered with Apple. Whether the backend and the contracts accept an Apple token is theirs to show.
 
 **With a recovery file.** The sign-in page takes a recovery file. When one is chosen, the account's pepper comes from the file and the pepper service is not contacted, including when the file turns out to be wrong: there is no fallback. The file is checked in three steps:
 
@@ -84,11 +93,11 @@ With Google, or with Apple when the server has an Apple client id (`APPLE_CLIENT
 
 During the trip to the issuer the file is kept in the vault, encrypted like the device key, not in web storage. The tab only remembers that this sign-in uses a file. The file is taken out of the vault as soon as the user is back, before anything is checked, and is also removed by the next sign-in that starts and by "forget this device". If it is gone when the user comes back (another tab started a sign-in meanwhile), the sign-in stops and asks to start again.
 
-A new-device sign-in executes and proves locally in dedicated Workers using a pinned `snip-36-prover-wasm` V2 runtime: v1.1.2, or v2.0.0 or v2.0.1 for a network on the newer circuit (`KEYCHAIN_PROVER`). It requires a recent memory64-capable desktop Chromium and sufficient memory; there is no server fallback. Existing owners skip proving. The sign-in page checks the browser before it offers Google or Apple (`provingSupported` in `src/proving.ts`: a Worker, the memory64 feature test, and not Chromium's `mobile` client hint). A browser that fails it, such as Safari or Chrome on a phone, sees no sign-in button and no recovery-file input, but a note that it needs a computer, "Use a passkey" and guardian recovery; nothing is sent to the issuer. A passkey the user added on a computer, synced to the phone by their password manager, signs them in there without a proof. The prover still refuses to start in such a browser if a sign-in reaches it. See [CLIENT_PROVING.md](CLIENT_PROVING.md) for asset installation, browser limits, privacy boundaries and live run 11 validation. First deployment sends the token to `/deploy/authenticated` for identity/pepper verification; existing-account recovery sends only the finished proof and authorization to `/relay`.
+A new-device sign-in executes and proves locally in dedicated Workers using a pinned `snip-36-prover-wasm` V2 runtime: v1.1.2, or v2.0.0, v2.0.1, v2.1.0, v2.2.0 or v2.3.0 for a network on the newer circuit (`KEYCHAIN_PROVER`). It requires a recent browser with memory64 on a computer and sufficient memory. From v2.1.0 on, threads do instead of memory64, and Chrome on an Android phone with 8 GB is enough ([threads and phones](CLIENT_PROVING.md#threads-and-phones)); there is no server fallback. Existing owners skip proving. The sign-in page checks the browser before it offers Google or Apple (`provingSupported` in `src/proving.ts`: a Worker, the memory64 feature test, and not a phone or tablet; from v2.1.0 on, threads instead of memory64, and a phone must report 8 GB, which only Chrome does). A browser that fails it, such as any browser on an iPhone, or Chrome on a phone on every other release, sees no sign-in button and no recovery-file input, but a note that it needs a computer, "Use a passkey" and guardian recovery; nothing is sent to the issuer. A passkey the user added on a computer, synced to the phone by their password manager, signs them in there without a proof. The prover still refuses to start in such a browser if a sign-in reaches it. See [CLIENT_PROVING.md](CLIENT_PROVING.md) for asset installation, browser limits, privacy boundaries and live run 11 validation. First deployment sends the token to `/deploy/authenticated` for identity/pepper verification; existing-account recovery sends only the finished proof and authorization to `/relay`.
 
 The SDK submits deployment/recovery transactions as jobs and polls their status, so a submitted transaction can outlive an HTTP connection. The client job ID stays in memory and polling retries transient connection failures. The backend persists results and transaction intents across restart. Closing the page during local proving requires a fresh sign-in; no witness or PIE is stored. Reloading the page does not resume polling. A timed-out sign-in may still complete on chain.
 
-**Measuring the proof (Sepolia only, issue #44).** With `KAMUI_MEASURE_PROOF=1` on a Sepolia keychain with browser proving, the sign-in page also offers "Measure with Google", on a phone too when its browser has memory64. It signs in, makes the login proof for an account that already exists, shows how long it took and the prover's memory figures (numbers only, `#proof-measurement`), and stops where the proof would be sent: nothing is deployed, nothing goes to `/relay`, and no login is stored. An account that does not exist yet is refused, since proving for it would first deploy it. The server refuses the setting on mainnet. With `KAMUI_EXPORT_PIE=1` as well (step 3 of the issue: the same login proved by a native prover on a phone), the measuring sign-in also downloads the execution the proof is made from, a Cairo PIE zip, and the proof itself, named `kamui-login-<time>.pie.zip` and `.proof.bin`; the page says so and shows their sizes. Both files hold the sign-in token and the pepper, so they are for the measuring person's own computer; nothing is stored in the browser or sent anywhere, and the setting is refused without `KAMUI_MEASURE_PROOF=1`. `tests/measure.spec.ts` covers both; `tests/android-prover.spec.ts` is the opt-in run of the prover on a USB-connected Android phone with a public input.
+**Measuring the proof (Sepolia only, issue #44).** With `KAMUI_MEASURE_PROOF=1` on a Sepolia keychain with browser proving, the sign-in page also offers "Measure with Google", on a phone too when its browser has memory64, or threads from v2.1.0 on. It signs in, makes the login proof for an account that already exists, shows how long it took and the prover's memory figures (numbers only, `#proof-measurement`), and stops where the proof would be sent: nothing is deployed, nothing goes to `/relay`, and no login is stored. An account that does not exist yet is refused, since proving for it would first deploy it. The server refuses the setting on mainnet. With `KAMUI_EXPORT_PIE=1` as well (step 3 of the issue: the same login proved by a native prover on a phone), the measuring part of the sign-in page has a box, off by default, and says what ticking it does. A measuring sign-in started with the box ticked keeps the execution the proof is made from, a Cairo PIE zip, and the proof in the page's memory, and its result offers each as a file behind its own button, named `kamui-login-<time>.pie.zip` and `.proof.bin`. The PIE holds the sign-in token and the pepper, so it is for the measuring person's own device; the proof is what any sign-in sends to the API. Nothing is stored in the browser or sent anywhere, a proof that fails offers no file, leaving the page discards both, and the setting is refused without `KAMUI_MEASURE_PROOF=1` ([the exception and its limits](CLIENT_PROVING.md#the-one-exception-a-measuring-sign-in-on-sepolia)). `tests/measure.spec.ts` covers both; `tests/android-prover.spec.ts` is the opt-in run of the prover on a USB-connected Android phone with a public input.
 
 ## Sessions
 
@@ -111,6 +120,21 @@ The same holds when the registry answers but refuses the record. A full registry
 
 **"Revoke"** sends one sponsored call from the account, `revoke_session_key`, signed by this device's key, and then removes the record. **"Revoke all sessions"** sends `revoke_all_sessions` after a confirmation. It needs nothing from the registry, so it works when the registry is empty, wrong or down, and it is the way to end a session that is not listed.
 
+## NFTs
+
+`src/nfts.ts` (the pages) and `src/nft-reads.ts` (the reads and checks). The account page shows and sends NFTs (ERC-721 and ERC-1155) from the collections the operator lists, and has no NFT part when the list is empty, which is the default:
+
+```sh
+NFT_COLLECTIONS=erc721:0x…,erc1155:0x…   # or <CHAIN>_NFT_COLLECTIONS; the same value on the API
+```
+
+- **Only listed collections.** An NFT from any other contract is not shown, so one sent unasked to lead someone to a site never appears here. The API pays to send from its own list ([FUNDING.md](../services/backend/FUNDING.md), "Owner-authorized wallet maintenance").
+- **No pictures or descriptions.** The page does not read `token_uri` and loads nothing it points to: whoever hosts it would learn the visitor's address and what they hold. The collection's `name()` is the one text shown. It is cleaned of control, invisible and direction-changing characters, cut at 40, written as text, and shown with the contract's address.
+- **What is read, and when.** Nothing until "Show my NFTs" is clicked; then the page's RPC node sees the account and the collections. For ERC-721: the balance, then the ids from `token_of_owner_by_index`, or else from the transfer events to the account. For ERC-1155: the ids from the transfer events. Each id is then confirmed with the collection. The events are read newest first, in pieces of 81,920 blocks (public nodes stop there), back to the collection's first block or for about 25 million blocks. The page lists at most 50 NFTs of a collection. When it may have missed some it says so, and takes an id typed by the user. It always takes one for an ERC-1155 collection: such a contract has no count to compare with, and an older one may announce transfers in a form the page does not know.
+- **Who receives it.** Refused: a value that is not an address, a mixed-case address whose checksum is wrong, the account itself, the collection, and an address with nothing deployed. A contract that does not declare the account interface (SNIP-6) gets a warning on the approval screen, and the user decides.
+- **The approval screen** shows the collection, the id, the amount for ERC-1155, the network, who pays, and the collection's and the recipient's addresses in full. Approving signs one transaction, kept like a site's approval (`src/submissions.ts`), so approving again after a lost answer does not send twice.
+- **Afterwards** the page asks an ERC-721 collection who owns the NFT, and does not say "sent" when it still names this account.
+
 ## Pages
 
 | Page | What it does |
@@ -119,7 +143,79 @@ The same holds when the registry answers but refuses the record. A full registry
 | `/execute` | Receives an app's request for one transaction, then sign-in if needed, then the approval screen. |
 | `/sign` | Receives an app's request to sign one message, then sign-in if needed, then the approval screen. |
 | `/callback` | Where the issuer returns after a sign-in. |
-| `/` | Sign-in, with Google or Apple and optionally a recovery file. Then the account: device keys with removal, sessions with revocation, the recovery file, and "forget this device". |
+| `/` | Sign-in, with Google or Apple and optionally a recovery file. Then the account: device keys with removal, NFTs from the listed collections, sessions with revocation, the recovery file, and "forget this device". |
+
+## Languages
+
+The keychain speaks English and Spanish, and has an Arabic table that awaits its native
+reviewer. Every sentence a page shows comes from a string table in [`src/i18n/`](src/i18n/):
+`en.ts`, `es.ts` and `ar.ts`, all typed by `strings.ts`, so a table with a missing key, an extra
+key or the wrong parameters does not compile. The Spanish was reviewed by a native speaker on the
+team and is served everywhere. The six sentences added with prover v2.1.0 (running out of
+memory, and proving on a phone) and `provingSignInStale` still await that review in Spanish. The Arabic (Modern Standard Arabic) is the first right-to-left
+table: with it the page is `lang="ar"` and `dir="rtl"`, the layout mirrors, and addresses, hashes
+and origins stay left to right in their `<bdi dir="ltr">`. Until a native speaker has reviewed
+it, it is in `UNREVIEWED` in `src/i18n/index.ts` and served only where the operator sets
+`KAMUI_UNREVIEWED_LOCALES=ar` (comma separated for several; a name with no unreviewed table
+refuses to start): a review deployment, or the tests, which exercise it as the right-to-left
+case. The hosted keychains do not set it. The server writes the languages it serves on
+`<html data-locales>` and in `/config.json` (`locales`); the page chooses among those before
+it fetches anything. The code never writes a sentence inline; it reads `t`, the active table
+(`src/i18n/index.ts`).
+
+**How the language is chosen.** Before the first page is drawn (`src/context.ts`), the keychain
+takes the app's `lang` from the request (BCP 47, at most 35 characters, ignored when not well
+formed; see [the protocol](../docs/reference/protocol.md#connect)), but only when the browser's
+`navigator.languages` lists that language too, in any region; then the browser's languages in
+order. Each is matched by its exact tag, then by its base language (`es-MX` finds `es`); when
+none matches, English. The app's choice counts only among the languages the player reads, so a
+site cannot put the approval screen and its warnings in a language the player does not
+understand; it still lets a Spanish app win over a browser that lists English first and Spanish
+second. The account page, with no request, follows the browser. The request's language survives the trip to the issuer with the pending request. The
+page sets `<html lang>` to the table it uses and `<html dir>` to that table's direction (`rtl`
+for Arabic, Hebrew, Persian and Urdu), so the direction always agrees with the words: an Arabic
+browser gets the Arabic table right to left, and an app in Hebrew gets English left to right
+until there is a Hebrew table. There is no language switcher: the app or the browser decides.
+`/config.json` lists the available tables in `locales`.
+
+**Adding a language.** Copy `src/i18n/es.ts` to `src/i18n/<tag>.ts`, translate every value and
+keep every parameter, then add the table to `UNREVIEWED` in `src/i18n/index.ts`, and move it to
+`REVIEWED` once a native speaker has read it. That is all: the typecheck finds anything missing,
+`/config.json` lists it where it is served, and `i18n.test.ts` checks it like the others. Follow [the vocabulary](../skills/build-on-kamui/references/vocabulary.md): translate the
+idea, not the word, say what happened and then what to do, no exclamation marks, no blame, and
+no em dash or en dash. A function value takes already formatted values; a counted one
+(`(count: number, n: string)`) gets the count for agreement and `n`, its digits in the page's
+language (`ar.ts` picks Arabic's plural forms with `Intl.PluralRules`). For a right-to-left
+language, `directionFor` in `src/i18n/index.ts` must list its base tag.
+
+**Bidi rules for values.** A machine value (an address, a felt, a hash, an amount with its token,
+an origin, a chain id, calldata) is always drawn left to right and isolated from the sentence
+around it, so a right-to-left sentence never reorders its characters:
+
+- In an element, use `code()`, `addressCode()`, `copyable()` or `transactionLink()` from
+  `src/ui.ts`; a `code` element is `dir="ltr"` with `unicode-bidi: isolate`.
+- Inside a sentence, pass it through `ltr()` from `src/bidi.ts` before it goes into the table's
+  function, and a name a site or a wallet chose through `isolate()` (its own direction).
+  `el()`, `status()`, `table()` and `setText()` draw those marks as `<bdi>` elements; the marks
+  never reach the text a reader or a test sees, and a value loses any mark it carries before it
+  is wrapped, so a name a site chose cannot end its own isolation.
+- Numbers go through `formatNumber()` and token amounts through `formatAmount()` (`src/time.ts`),
+  which use the page's language for digits and separators and keep the SDK's rounding. Counts
+  and dates in Arabic use the digits `Intl` writes for the browser's Arabic (Chrome writes `ar`
+  with Western digits, some regional variants with Arabic-Indic ones); an amount keeps the SDK's
+  ASCII digits, so where the page's digits are not ASCII it keeps ASCII separators too rather
+  than mixing the two. Dates
+  use `Intl` with the page's language, in the browser's regional variant when it has one
+  (`es-MX` dates for a Mexican browser reading Spanish).
+- The stylesheet uses logical properties only (`padding-inline-start`, `inset-inline-start`,
+  `text-align: start`), so the layout mirrors with `dir="rtl"`. Fonts fall back to Noto Sans
+  (Arabic, Hebrew, Thai) and the system font after the theme's, and lines are tall enough for
+  Vietnamese stacked diacritics.
+
+Two kinds of English stay in the code on purpose: the protocol reasons a site receives (`denied by
+the user`, `refused by the keychain: ...`), which apps switch on, and a few English messages that
+`src/explain.ts` matches as codes (the prover's `Browser proving ...` errors), which it turns into
+a sentence from the table.
 
 ## Theme
 
@@ -143,7 +239,7 @@ bun run server.ts      # http://localhost:5173
 ## Tested
 
 - **The protocol,** its refusals and the app-side helpers: `../sdk/test/keychain.test.ts`.
-- **The pages and key storage, in three browsers:** UI tests in `tests/`, with a Playwright project each for Chrome (the installed one), Firefox and WebKit (Playwright's builds), plus an opt-in real Worker runtime test. CI runs the Chrome project only. They run the real keychain server, page, storage and content security policy, and replace everything outside the keychain (the chain, the backend, the session registry, the pepper service and the issuers) with fakes at the network level. They cover:
+- **The pages and key storage, in three browsers:** UI tests in `tests/`, with a Playwright project each for Chrome (the installed one), Firefox and WebKit (Playwright's builds), plus an opt-in real Worker runtime test. CI runs Chrome's engine on every change, and Firefox and WebKit on pull requests, where they do not block yet. They run the real keychain server, page, storage and content security policy, and replace everything outside the keychain (the chain, the backend, the session registry, the pepper service and the issuers) with fakes at the network level. They cover:
   - sign-in with Google and with Apple, polling a slow recovery through a dropped connection, a remembered device, a stale sign-in page, a key removed elsewhere, an error from the issuer, and no Apple button without an Apple client id; a full account naming the owner a sign-in would replace, refused and accepted, and a node that cannot read the owners or the returning-sign-in check answered with a retry, never with a guess;
   - sign-in with a recovery file: the pepper service never contacted, the file a device downloads signing another device in, how the file is stored during the trip, and files refused for another user, network, class, application or issuer, or for not being a recovery file;
   - how the key is stored, and forgetting the device;
@@ -152,8 +248,10 @@ bun run server.ts      # http://localhost:5173
   - the session list: a session recorded at approval with an owner signature the fake registry verifies, revocation sending exactly `revoke_session_key` for that key, "Revoke all sessions" with a registry that is down or empty, a registry that is down or full at approval, keys formatted differently from the account's, a record whose session does not exist or has expired, markup in a recorded origin or name, malformed records, and a record that disagrees with the account;
   - removing a device, the recovery file download, and the content security policy;
   - guardians (`tests/guardians.spec.ts`, `tests/guardian-recovery.spec.ts`): a faked Starknet wallet is proposed and, after the timelock, added as a guardian; the threshold is shown; a recovery in flight is cancelled; a removal is proposed. On a fresh device the same wallet, as the only guardian, approves a recovery onto a key made there, the faked backend route relays it, and after the delay the device completes it and is signed in; an account without guardians, or with guardians elsewhere, is told so.
+  - the waiting period and keeping the sessions (`tests/waiting-period.spec.ts`): the setting and its request, a sign-in that waits, finishes, is cancelled or is finished by somebody else, the notice on another device, and a passkey added with and without the sessions
   - pending recoveries (`tests/pending-recovery.spec.ts`, `recovery-controller.test.ts`, `../sdk/test/pending-recovery.test.ts`): each box with its exact text, both kinds at once, the exact bounds of the waiting and completion windows, a recovery that can no longer be completed, an unknown class, a failed and a slow read; a cancel with a device key and with a passkey, a dismissed prompt, a refused payment, a lost answer, a send still on its way, two clicks and two tabs, a recovery completed just before the cancel, another one started after a lost answer, a node that is behind; each request unchanged after a cancel, and approved without one; owners changed from elsewhere and from this browser, both in one block, a login stored before the change is followed, a device that is no longer an owner, and a stored record that cannot be read;
   - wallets as owners (`tests/wallets.spec.ts`): a faked Starknet wallet announced the way extensions do adds itself as a co-owner and is refused when already an owner or on another network; a faked `window.ethereum` enables the EIP-191 kind through the registry, executes it after the timelock and is added, with the public key the signature recovers to.
+  - NFTs (`tests/nfts.spec.ts`, `nft-reads.test.ts`): the send and approval screens in Spanish and in Arabic, right to left; an ERC-721 and an amount of an ERC-1155 listed, reviewed and sent with the exact call; a lost answer approved again and sent once; each refused recipient and the warning for a contract that is no account; a name with markup and hidden characters, and no request to any other host; an NFT with no standard event, a collection that cannot be read and one that ignores the transfer; and no way to send when Kamui pays no fees;
   - reviewed presets (`tests/presets.spec.ts`, with a test registry in `tests/presets/`): a request naming its preset shown by the preset's names with the addresses still visible, the session covering the preset's scope and the account page using the same names; a preset with a spending limit; a preset from an origin it does not list, and one the keychain does not have, refused; a preset with no scope for this network and a site overriding its preset, both shown as unverified; and a request naming no preset unchanged.
   - the state a login proof is expected to read (`known-state.test.ts`, `tests/execution-worker.spec.ts`): fetched before the first execution, with each pinned release's own pipeline and a made-up node; a read nobody expected, a wrong expectation, a refused request and a false value all end in the same result as without it;
   - token calls no spending limit covers (`token-calls.test.ts`, `tests/keychain.spec.ts`, `tests/presets.spec.ts`): each listed entry point, a limit set on an NFT contract, a contract that cannot be read, a renewal and an overridden preset, all refused; a reviewed preset that lists one, approved with a warning; and a live session that holds one, flagged on the account page;
@@ -173,7 +271,7 @@ The browser tests found three things, all fixed: a refused request stayed in the
 
 ### Browsers
 
-Before the client-proving migration, every case passed in Chrome, Firefox and WebKit; since then CI has covered Chrome only. The client-proving UI tests use a prover test double; they do not demonstrate that Firefox or WebKit can generate real memory64 proofs. The pre-migration run had one installed-Chrome context close during the slow-recovery test. Client-proving validation and reruns are recorded in [CLIENT_PROVING_VALIDATION.md](CLIENT_PROVING_VALIDATION.md). The points that could have differed did not: a `CryptoKey` that cannot be exported is stored in and read back from IndexedDB in all three, the app's origin arrives in `document.referrer` in all three with default settings, and the recovery file downloads in all three. The one change was in the fakes: WebKit cannot be handed a 302 as a faked answer, so the fake issuers answer with a page that navigates.
+Before the client-proving migration, every case passed in Chrome, Firefox and WebKit; CI then covered Chrome only until 25 December 2026, when Firefox and WebKit were added on pull requests. The client-proving UI tests use a prover test double; they do not demonstrate that Firefox or WebKit can generate real memory64 proofs. Firefox 162 did make one outside the suite, on 24 December 2026. The pre-migration run had one installed-Chrome context close during the slow-recovery test. Client-proving validation and reruns are recorded in [CLIENT_PROVING_VALIDATION.md](CLIENT_PROVING_VALIDATION.md). The points that could have differed did not: a `CryptoKey` that cannot be exported is stored in and read back from IndexedDB in all three, the app's origin arrives in `document.referrer` in all three with default settings, and the recovery file downloads in all three. The one change was in the fakes: WebKit cannot be handed a 302 as a faked answer, so the fake issuers answer with a page that navigates.
 
 What this does not show:
 
@@ -185,14 +283,14 @@ What this does not show:
 ## Not done
 
 - **Google-only live checks passed** on Sepolia: revoke-all, stale-device removal, and recovery-file sign-in with pepper stopped ([`spikes/s1/results/run-10-device-session-recovery.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/run-10-device-session-recovery.md) (archived)).
-- **A new account on a phone.** A phone, Safari, and any browser without memory64 is not offered the login proof, so a new user cannot create an account there; an existing user signs in there with a synced passkey. One 8 GB Android phone did make the proof in a [measurement run](CLIENT_PROVING_VALIDATION.md), with about 100 MB of memory to spare, so phones stay excluded. Neither an ordinary sign-in on a real phone nor a passkey synced through iCloud Keychain or Google Password Manager has been tested: the browser tests fake the phone with the client hint and use one authenticator. Firefox is offered the sign-in when it passes the memory64 test; proving in Firefox has not been tested.
+- **A new account on a phone.** iPhones, iPads and, on every prover release before v2.1.0, all phones and any browser without memory64 are not offered the login proof, so a new user cannot create an account there; an existing user signs in there with a synced passkey. One 8 GB Android phone did make the proof in a [measurement run](CLIENT_PROVING_VALIDATION.md), with about 100 MB of memory to spare, so phones stay excluded on those releases. v2.1.0 and later (off by default) offer it in Chrome on an Android phone with 8 GB; a sign-in with a test key worked on one such phone with v2.1.0. Neither a Google or Apple sign-in on a real phone nor a passkey synced through iCloud Keychain or Google Password Manager has been tested: the browser tests fake the phone with the client hint and use one authenticator. On a computer, Firefox and Safari are offered the sign-in when they have memory64, or threads from v2.1.0 on. Firefox 162 made one proof with the standard module.
 - **Naturally elapsed Safari storage expiry**, private windows and mobile browsers (see Browsers above). Native Safari mechanics alone are not a production browser-support sign-off.
 - **Starting an override recovery.** The keychain shows and cancels one that is pending on the account; it cannot start or complete one, and none has been cancelled from it on a live network. Apple is outside the current Google-only scope; its existing implementation remains unchanged.
 - **No token list, by design.** Kamui does not vouch for tokens: every token is shown by the symbol and decimals its own contract gives, with its address, and only STRK is built in. Two contracts can give the same name, so the address is what tells them apart.
 - **A single transaction never pays its own fee.** The keychain has it sponsored, or with `send: 'app'` hands the signed call to the app's server to send. There is no path for the account to pay its own fee from the keychain.
 - **Sessions the registry does not know.** A session approved while the registry was down shows only on the device that approved it until the record gets through, and a session whose record is lost shows nowhere. "Revoke all sessions" still ends them.
 - **The registry trusts the keychain's clock** to within five minutes. A device whose clock is further off cannot list or record sessions; the page then says the list could not be loaded.
-- **Popup mode outside Chrome.** CI runs popup mode in Chrome against the fake issuer, and the same tests passed in Playwright's WebKit on 22 December 2026. It is not verified in Firefox, on a phone, or against Google's real sign-in page.
+- **Popup mode outside Chrome.** CI runs popup mode in Chrome, and on pull requests in Playwright's Firefox and WebKit, against the fake issuer. It is not verified in Safari itself, on a phone, or against Google's real sign-in page.
 - **Moving the origin.** `KEYCHAIN_PUBLIC_ORIGIN` pins the hosted origin and the callback under it (`<origin>/callback`). It must be a bare HTTPS DNS origin, with no credentials, path, query or fragment; without it, local development uses `http://localhost:${PORT}/callback`. Request `Host` and forwarding headers never select the callback. Stored device keys are scoped to the origin, so moving it requires a new-device sign-in for every user. Keep the same Google OAuth client when you move: a different client, pepper or account class derives a different account. The deployed values are in [infra/gcp](../infra/gcp/README.md).
 - **Sponsorship** can use the Kamui relayer or the optional separate AVNU transport. AVNU was tested on Sepolia; external fee/spending controls still need operator review (`../services/backend/PAYMASTER.md`).
 

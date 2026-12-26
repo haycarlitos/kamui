@@ -13,7 +13,6 @@ import {
   guardianRecoveryExpired,
   newKeyPair,
   ownerKey,
-  ownerKindName,
   readStarkPublicKey,
   signGuardianApprovalWith,
   walletOwnerSigner,
@@ -25,11 +24,13 @@ import {
 import { hash, num, type TypedData } from 'starknet';
 import { config, provider, signInServices } from './context';
 import { storedStarkOwner } from './owner';
-import { ask, button, code, el, errorNode, guardLeaving, noteDone, sameFelt, short, show, status } from './ui';
+import { ask, button, clearErrors, code, el, errorNode, guardLeaving, noteDone, ownerKindWords, sameFelt, short, show, status } from './ui';
 import { askToKeepStorage, clearPendingGuardianRecovery, loadPendingGuardianRecovery, observePendingGuardianRecovery, saveLogin, savePendingGuardianRecovery } from './vault';
 import { matchesRecovery, recoveryStatus, type PendingGuardianRecoveryRecord, type RecoveryStatus } from './guardian-recovery-state';
+import { count, formatNumber, relative } from './time';
+import { isolate, ltr } from './bidi';
+import { t } from './i18n';
 import { ownChange } from './recovery-notice';
-import { relative } from './time';
 import { ethereumProvider, inWords, starknetWallets } from './wallets';
 
 type Resume = () => Promise<void>;
@@ -73,7 +74,7 @@ async function presentGuardians(account: string, chainId: string, guardians: Gua
       if (!guardian || present.some((p) => p.guardian.id === guardian.id)) continue;
       present.push({
         guardian,
-        label: `${wallet.name} (Starknet wallet)`,
+        label: t.walletLabel(isolate(wallet.name)),
         signer: walletOwnerSigner({ account, chainId, starkPublicKey, walletAddress: address, signTypedData: (data: TypedData) => wallet.request({ type: 'wallet_signTypedData', params: data }) as Promise<string[]> }),
       });
     } catch { /* this wallet is not usable here */ }
@@ -87,7 +88,7 @@ async function presentGuardians(account: string, chainId: string, guardians: Gua
         // The key is only known from a signature: sign a statement bound to the account once.
         await signer.sign(account);
         const guardian = guardians.find((g) => sameFelt(g.kind, OWNER_KINDS.EIP191_SECP256K1) && sameFelt(ownerKey(g.kind, g.pubkey), ownerKey(signer.kind, signer.pubkey)));
-        if (guardian && !present.some((p) => p.guardian.id === guardian.id)) present.push({ guardian, label: 'Ethereum wallet', signer });
+        if (guardian && !present.some((p) => p.guardian.id === guardian.id)) present.push({ guardian, label: t.kindEthereumWallet, signer });
       }
     } catch { /* no Ethereum guardian here */ }
   }
@@ -101,21 +102,25 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
   const input = el('input');
   input.id = 'recover-account';
   input.placeholder = '0x…';
-  const label = el('label', 'Account address');
+  // An address is read left to right whatever the page's direction; otherwise a right-to-left page
+  // shows the end of a long value and hides its start.
+  input.dir = 'ltr';
+  const label = el('label', t.accountAddress);
   label.htmlFor = input.id;
   const result = el('div');
   show(
-    el('h2', 'Recover with a guardian'),
-    el('p', 'If every owner of your account is gone, its guardians can give you a new one. Name the account; this browser then looks for its guardians here: a Starknet wallet extension or an Ethereum wallet. When enough of them approve, a new key made on this device becomes an owner after seven days, unless a remaining owner cancels.', 'note'),
+    el('h2', t.recoverWithGuardian),
+    el('p', t.recoverIntro, 'note'),
     label,
     input,
-    button('Find the guardians', async (): Promise<false | void> => {
+    button(t.findGuardians, async (): Promise<false | void> => {
       const account = input.value.trim();
-      if (!HEX.test(account) || BigInt(account) === 0n) throw new Error('That is not a Starknet address.');
-      status('Reading the account…');
+      if (!HEX.test(account) || BigInt(account) === 0n) throw new Error(t.notAnAddress);
+      clearErrors();
+      status(t.readingTheAccount);
       let classHash: string;
-      try { classHash = await provider.getClassHashAt(account); } catch { throw new Error('No account is deployed at that address on this network.'); }
-      if (!isKnownClass(classHash)) throw new Error('That account runs another version of Kamui and cannot be recovered here.');
+      try { classHash = await provider.getClassHashAt(account); } catch { throw new Error(t.noAccountAtAddress); }
+      if (!isKnownClass(classHash)) throw new Error(t.accountOtherVersion);
       const chainId = await provider.getChainId();
       const reader = new KamuiReader(provider, account);
       const [guardians, threshold, pending] = await Promise.all([reader.guardians(), reader.guardianThreshold(), reader.pendingGuardianRecovery()]);
@@ -126,57 +131,57 @@ export async function showGuardianRecovery(resume: Resume): Promise<void> {
         result.append(...blockers);
         return false;
       }
-      status('Looking for the guardians in this browser…');
+      status(t.lookingForGuardians);
       const present = await presentGuardians(account, chainId, guardians);
       status('');
       const weight = present.reduce((n, p) => n + p.guardian.weight, 0);
       result.append(
-        el('p', `${guardians.length} guardian${guardians.length === 1 ? '' : 's'}; ${threshold} must approve.`, 'note'),
+        el('p', t.guardiansMustApprove(count(guardians.length, t.guardianCount), formatNumber(threshold)), 'note'),
         ...guardians.map((g) => {
           const here = present.find((p) => p.guardian.id === g.id);
-          return el('p', `Guardian ${g.id + 1}: ${ownerKindName(g.kind)} ${here ? `(${here.label}, in this browser)` : '(not in this browser)'}`);
+          return el('p', here ? t.guardianHere(formatNumber(g.id + 1), ownerKindWords(g.kind), here.label) : t.guardianNotHere(formatNumber(g.id + 1), ownerKindWords(g.kind)));
         }),
       );
       if (weight < threshold) {
-        result.append(el('p', `The guardians in this browser cannot approve on their own: ${threshold - weight} more approval${threshold - weight === 1 ? '' : 's'} would be needed from guardians on other devices, and Kamui does not combine approvals across devices yet. Open this page where the other guardians are.`, 'warn'));
+        result.append(el('p', t.moreApprovalsNeeded(threshold - weight, formatNumber(threshold - weight)), 'warn'));
         return false;
       }
-      result.append(button('Approve and start the recovery', () => startRecovery(account, chainId, classHash, reader, present, resume), true));
+      result.append(button(t.approveAndStart, () => startRecovery(account, chainId, classHash, reader, present, resume), true));
       return false;
     }, true),
     result,
-    button('Back', () => resume()),
+    button(t.back, () => resume()),
   );
 }
 
 async function recoveryBlockers(account: string, pending: PendingGuardianRecovery, guardians: GuardianRecord[], resume: Resume): Promise<Node[]> {
   if (guardianRecoveryExpired(pending)) {
     return [
-      el('p', 'An earlier recovery of this account was never completed and can no longer be. It has to be cleared before a new one can start.', 'warn'),
-      button('Clear it', async () => { await clearExpired(account); await showGuardianRecovery(resume); }, true),
+      el('p', t.earlierRecoveryExpired, 'warn'),
+      button(t.clearIt, async () => { await clearExpired(account); await showGuardianRecovery(resume); }, true),
     ];
   }
   if (pending.active) {
-    const when = pending.readyAt <= Math.floor(Date.now() / 1000) ? 'now' : inWords(pending.readyAt);
-    return [el('p', `A recovery of this account is already in flight; it can be completed ${when}. Only the device that started it holds the new key.`, 'warn')];
+    const when = pending.readyAt <= Math.floor(Date.now() / 1000) ? t.now : inWords(pending.readyAt);
+    return [el('p', t.recoveryInFlight(when), 'warn')];
   }
   if (!guardians.length) {
     const alternative = config.browserProving === false
-      ? 'On this site, only a passkey already added to the account can sign in.'
-      : `Sign in with ${signInServices()} instead if the account was made that way.`;
-    return [el('p', `This account has no guardians, so it cannot be recovered this way. ${alternative}`, 'warn')];
+      ? t.onlyPasskeyHere
+      : t.signInInstead(signInServices());
+    return [el('p', `${t.noGuardiansToRecover} ${alternative}`, 'warn')];
   }
   // An owner cancelling a recovery does not reset the initiation interval.
   const last = await lastInitiatedAt(account).catch(() => 0);
   const again = last + GUARDIAN_MIN_INITIATION_INTERVAL_SECONDS;
   if (last && again > Math.floor(Date.now() / 1000)) {
-    return [el('p', `A recovery of this account was started less than 12 hours ago, and the account refuses another until then. Your guardians can approve one ${inWords(again)}.`, 'warn')];
+    return [el('p', t.recoveryTooSoon(inWords(again)), 'warn')];
   }
   return [];
 }
 
 async function startRecovery(account: string, chainId: string, classHash: string, reader: KamuiReader, present: Present[], resume: Resume): Promise<void> {
-  status('Making a key for this device…');
+  status(t.makingKey);
   const device = newKeyPair();
   const expiresAt = Math.floor(Date.now() / 1000) + 3600;
   const recoveryHash = await reader.guardianRecoveryHash(OWNER_KINDS.STARK, [device.publicKey], expiresAt);
@@ -185,14 +190,14 @@ async function startRecovery(account: string, chainId: string, classHash: string
   const recoveryNonce = await reader.recoveryNonce();
   const approvals: GuardianApproval[] = [];
   for (const p of present) {
-    status(`${p.label} approves…`);
+    status(t.guardianApproves(p.label));
     approvals.push({ guardianId: p.guardian.id, signature: await signGuardianApprovalWith(p.signer, recoveryHash) });
   }
   // The key is kept before the initiation is sent: once it is on chain, this key is the
   // only one that can complete it, whatever happens to this page or the network meanwhile.
   let saved: PendingGuardianRecoveryRecord = { account, chainId, classHash, device, phase: 'initiating', expiresAt, recoveryNonce };
   await savePendingGuardianRecovery(saved);
-  status('Starting the recovery…');
+  status(t.startingRecovery);
   const unguard = guardLeaving();
   try {
     const tx = await relay({ account, action: 'initiate', newKind: OWNER_KINDS.STARK, newPubkey: [device.publicKey], expiresAt, approvals });
@@ -219,7 +224,7 @@ async function startRecovery(account: string, chainId: string, classHash: string
 
 /** Clears a recovery whose finalization window closed (`clear_expired_guardian_recovery`), through the backend. */
 async function clearExpired(account: string): Promise<void> {
-  status('Clearing the expired recovery…');
+  status(t.clearingExpired);
   const tx = await relay({ account, action: 'clear' });
   await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
   status('');
@@ -229,7 +234,7 @@ async function clearExpired(account: string): Promise<void> {
 // incorrectly offer to discard the key for an initiation that just landed.
 async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiReader): Promise<RecoveryStatus> {
   const block = await provider.getBlock('latest');
-  if (!('block_hash' in block) || !block.block_hash) throw new Error('Cannot check the recovery at an accepted block. Try again.');
+  if (!('block_hash' in block) || !block.block_hash) throw new Error(t.recoveryUncheckable);
   const [pending, alreadyOwner] = await Promise.all([
     reader.pendingGuardianRecovery(block.block_hash),
     reader.isOwner(record.device.publicKey, block.block_hash),
@@ -257,8 +262,8 @@ async function readStatus(record: PendingGuardianRecoveryRecord, reader: KamuiRe
 /** Where a recovery this device started stands, and the button that completes it. */
 async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume: Resume): Promise<void> {
   const reader = new KamuiReader(provider, record.account);
-  const nodes: Node[] = [el('h2', 'Recovery in progress'), el('p', `Account ${short(record.account)}, new key for this device ${short(record.device.publicKey)}.`, 'note')];
-  const check = button('Check again', async () => {
+  const nodes: Node[] = [el('h2', t.recoveryInProgress), el('p', t.recoveryAccountAndKey(ltr(short(record.account)), ltr(short(record.device.publicKey))), 'note')];
+  const check = button(t.checkAgain, async () => {
     const current = await loadPendingGuardianRecovery();
     return current ? showRecoveryStatus(current, resume) : resume();
   });
@@ -273,10 +278,10 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
     nodes.push(
       errorNode(error),
       el('p', readyAt === 0
-        ? 'The request that starts this recovery may or may not have landed. This device keeps the new key until Starknet can be read again.'
+        ? t.initiationUnknown
         : readyAt > now
-          ? `The guardians approved. The recovery can be completed ${inWords(readyAt)}, once Starknet can be read again; keep this browser's storage until then, the new key lives only here.`
-          : 'The waiting time has passed. Check again once Starknet can be read; completing the recovery then adds this device\'s key as an owner.', 'note'),
+          ? t.approvedOnceReadable(inWords(readyAt))
+          : t.waitPassedUnreadable, 'note'),
       check,
     );
     check.className = 'primary';
@@ -287,18 +292,18 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
     await saveLogin(storedStarkOwner(record.device), { account: record.account, chainId: record.chainId, classHash: record.classHash, recoveredAt: Math.floor(Date.now() / 1000) });
     await clearPendingGuardianRecovery();
     await ownChange(record, transaction ? { transaction } : { addedKey: record.device.publicKey });
-    noteDone('Recovery complete: this device\'s key is now an owner of your account, and every session on it has ended.', transaction ? { hash: transaction, chainId: record.chainId } : undefined);
-    await askToKeepStorage();
+    noteDone(t.recoveryComplete, transaction ? { hash: transaction, chainId: record.chainId } : undefined);
+    askToKeepStorage();
     await resume();
   };
   switch (state.phase) {
     case 'completed':
-      nodes.push(el('p', 'The recovery is complete: this device\'s key is an owner of the account. The keys of lost devices are still owners too: open the account and remove them.'), button('Open the account', () => finish(), true));
+      nodes.push(el('p', t.recoveryIsComplete), button(t.openAccount, () => finish(), true));
       break;
     case 'ended':
       nodes.push(
-        el('p', 'This recovery is not in flight: it was never started, an owner cancelled it, or it was cleared. The key made here was never added.', 'warn'),
-        button('Start over', async () => { await clearPendingGuardianRecovery(); await showGuardianRecovery(resume); }),
+        el('p', t.recoveryNotInFlight, 'warn'),
+        button(t.startOver, async () => { await clearPendingGuardianRecovery(); await showGuardianRecovery(resume); }),
       );
       break;
     case 'uncertain':
@@ -306,16 +311,16 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
       // the only one that can complete it, so it is kept until the chain settles the question.
       nodes.push(
         el('p', record.phase === 'legacy'
-          ? 'This older recovery record has no approval details. The account does not show the recovery, and this device cannot tell whether it can still start. Keep the key and check again later.'
-          : `The account does not show this recovery yet, but the request that starts it may still be on its way. This device keeps the new key until the recovery shows up or can no longer start${state.expiresAt ? ` (${relative(state.expiresAt)} at the latest)` : ''}.`, 'warn'),
+          ? t.legacyRecordUncertain
+          : t.recoveryNotShownYet(state.expiresAt ? relative(state.expiresAt) : undefined), 'warn'),
         check,
       );
       check.className = 'primary';
       break;
     case 'expired':
       nodes.push(
-        el('p', 'The time to complete this recovery has run out: it can no longer add the key made here. Clear it, then the guardians can approve a new one.', 'warn'),
-        button('Clear it and start over', async () => {
+        el('p', t.recoveryTimeRanOut, 'warn'),
+        button(t.clearAndStartOver, async () => {
           await clearExpired(record.account);
           await clearPendingGuardianRecovery();
           await showGuardianRecovery(resume);
@@ -324,18 +329,18 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
       break;
     case 'waiting':
       nodes.push(
-        el('p', `The guardians approved. The recovery can be completed ${inWords(state.readyAt)}; keep this browser's storage until then, the new key lives only here. A remaining owner of the account can still cancel it.`, 'note'),
+        el('p', t.guardiansApprovedWaiting(inWords(state.readyAt)), 'note'),
         check,
       );
       break;
     case 'finalizable':
       nodes.push(
-        el('p', 'The waiting time has passed. Completing the recovery adds this device\'s key as an owner and ends every session on the account.'),
-        button('Complete the recovery', async () => {
-          status('Completing the recovery…');
+        el('p', t.waitPassed),
+        button(t.completeRecovery, async () => {
+          status(t.completingRecovery);
           const tx = await relay({ account: record.account, action: 'finalize', newKind: OWNER_KINDS.STARK, newPubkey: [record.device.publicKey] });
           await provider.waitForTransaction(tx, { errorStates: ['REVERTED'] });
-          if (!(await reader.isOwner(record.device.publicKey))) throw new Error('The recovery was sent but the account does not list the new key yet. Check again in a moment.');
+          if (!(await reader.isOwner(record.device.publicKey))) throw new Error(t.recoverySentNotListed);
           await finish(tx);
         }, true),
         // A completion whose answer was lost, or that the account does not show yet, is found here.
@@ -349,12 +354,12 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
   // usually the account's only owner. The page then offers only "Open the account", which keeps it
   // as this device's login.
   if (state.phase !== 'completed') {
-    nodes.push(button('Give up this recovery', async () => {
-      if (!(await ask('Give up this recovery? The new key made here is deleted. If the recovery is in flight or still starts, nothing else can complete it, and it blocks another until an owner cancels it or it expires.', 'Yes, give it up'))) return false;
+    nodes.push(button(t.giveUpRecovery, async () => {
+      if (!(await ask(t.giveUpQuestion, t.yesGiveUp))) return false;
       // The recovery may have completed since this page was drawn (from another tab): read again.
       if (await reader.isOwner(record.device.publicKey)) {
         await showRecoveryStatus(record, resume);
-        throw new Error('The recovery is complete: the key made here is now an owner of the account, so it is kept. Open the account to sign in with it.');
+        throw new Error(t.recoveryCompletedKept);
       }
       await clearPendingGuardianRecovery();
       await resume();

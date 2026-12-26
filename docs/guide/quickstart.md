@@ -26,7 +26,7 @@ No alias or bundler setting is needed. The package works with Vite, Next.js, Sve
 
 ## 2. Get sponsorship credentials
 
-Session calls are paid for by Kamui on behalf of **approved apps**. There is no self-serve registration yet: [open an issue in the Kamui repository](https://github.com/starknet-innovation/kamui/issues) with your app's name, the origins it runs on and the network, and the Kamui team registers it (what registration sets and how the budget works: [Getting approved](/guide/sponsorship#getting-approved)). You receive:
+Session calls are paid for by Kamui on behalf of **approved apps**. [Open an issue in the Kamui repository](https://github.com/starknet-innovation/kamui/issues) with your app's name, the origins it runs on and the network, and the Kamui team registers it (what registration sets and how the budget works: [Getting approved](/guide/sponsorship#getting-approved)). On Sepolia you can also [register the app yourself](/guide/sponsorship#registering-your-app-yourself) and ask only for the budget. You receive:
 
 - a public **app key** (`KAMUI_APP_KEY`), and
 - a private **sponsor token** (`KAMUI_SPONSOR_TOKEN`) that only your server may hold.
@@ -55,7 +55,7 @@ const SESSION = {
 location.assign(beginConnect(SESSION, localStorage));
 ```
 
-`beginConnect` creates the session key, stores it under `kamui.*` keys in the store you pass, and returns the keychain URL.
+`beginConnect` creates the session key, stores it under `kamui.*` keys in the store you pass, and returns the keychain URL. If your game is not in English, add `lang` (for example `lang: 'es'`) and the keychain shows its screens in that language when it has it ([Language](/guide/sessions#language)).
 
 ## 4. Read the answer
 

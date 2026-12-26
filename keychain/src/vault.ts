@@ -12,7 +12,8 @@
 // is at the issuer, and sessions the registry has not recorded yet.
 import type { KeyPair, PepperFile, RegistrySession } from '../../sdk/src';
 import type { StoredOwner } from './owner';
-import { noteAlso } from './ui';
+import { noteAlsoLater } from './ui';
+import { t } from './i18n';
 import type { KnownSignIn } from './returning';
 import { restoreRecovery, storedRecovery, type PendingGuardianRecoveryRecord, type StoredGuardianRecovery } from './guardian-recovery-state';
 
@@ -51,6 +52,8 @@ export type AccountRecord = {
   movingFrom?: { account: string; classHash: string; movedAt?: number };
   /** The sign-in's hashed issuer and subject (`returning.ts`), so a login resumed after a reload is remembered too. */
   signInSubject?: string;
+  /** Only on the pending account: this sign-in waits for the period its owners chose (login-waiting.ts), Unix seconds. */
+  loginWait?: { readyAt: number; endsAt: number };
 };
 
 /** The login this device replaced by creating an account on the current class. */
@@ -509,19 +512,23 @@ export async function forget(): Promise<void> {
   await remove('guardian-candidates');
 }
 
-const STORAGE_HINT = 'This browser has not promised to keep Kamui\'s data for this site. A private window drops it when it closes, and clearing site data removes it; either signs this device out until you sign in again.';
 
 /**
  * Asks the browser to keep this site's storage, now that this device holds a key worth keeping.
- * Browsers decide on their own rules (Chrome often says no without asking, Firefox may ask); a
- * browser that says no, or cannot be asked, gets one line under the success line saying what
- * removes the key. Called once per sign-in, after `noteDone`.
+ * Browsers decide on their own rules: Chrome answers without asking, Firefox asks the user and
+ * answers only when they press Allow or Block, which may be never. So nothing waits for the
+ * answer. A browser that says no, or cannot be asked, gets one line under the success line saying
+ * what removes the key. Called once per sign-in, after `noteDone`.
  */
-export async function askToKeepStorage(): Promise<void> {
-  let kept = false;
-  try {
-    const storage = navigator.storage;
-    kept = Boolean(storage && ((await storage.persisted()) || (await storage.persist())));
-  } catch { /* not available here: the hint says so */ }
-  if (!kept) noteAlso(STORAGE_HINT);
+export function askToKeepStorage(): void {
+  const noteAlso = noteAlsoLater();
+  const ask = async () => {
+    let kept = false;
+    try {
+      const storage = navigator.storage;
+      kept = Boolean(storage && ((await storage.persisted()) || (await storage.persist())));
+    } catch { /* not available here: the hint says so */ }
+    if (!kept) noteAlso(t.storageHint);
+  };
+  void ask();
 }

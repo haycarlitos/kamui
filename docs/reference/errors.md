@@ -111,6 +111,14 @@ The budget column says whether your app's sponsorship budget was debited for the
 | `APP_AUTH_REQUIRED` | 403 | Missing or wrong `x-kamui-app-key` / `x-kamui-sponsor-token` (hosted deployments require them; a development backend without a policy file does not) | Check your server's headers and secrets | no |
 | `UNKNOWN_APP_KEY` | 403 | The app key is not in the funding policy | Check `KAMUI_APP_KEY` | no |
 | `SPONSOR_DISABLED` | 403 | Your app's budget is zero | Ask the Kamui team | no |
+| `APP_GRANT_SPENT` | 403 | The total granted to your app is used up, counted at the signed maximum fee. Waiting does not bring it back | Ask the Kamui team for more, or [use your own paymaster](/guide/sponsorship#paying-with-your-own-paymaster) | no |
+| `APP_GRANT_ENDED` | 403 | Your app's grant is past its end date | Ask the Kamui team to extend it | no |
+| `APPS_NOT_AVAILABLE` | 404 | The `/apps` route is not turned on for this deployment | Ask the Kamui team | no |
+| `APP_MANAGED_BY_OPERATOR` | 409 | `/apps/token/rotate`: your app is registered in the operator's file, where a token cannot be replaced by a request | Ask the Kamui team for a new token | no |
+| `BAD_GRACE_SECONDS` | 400 | `/apps/token/rotate`: `graceSeconds` is not a whole number from 0 to 86400 | Fix the field, or leave it out for one hour | no |
+| `APP_LIMIT_REACHED` | 409 | `/apps/signup`: the account has registered five apps already | Use one of them, or ask the Kamui team | no |
+| `APP_OWNER_REQUIRED` | 403 | `/apps/token/reset`: no app with this key was registered by this account | Sign with the account that registered the app | no |
+| `BAD_APP_KEY` | 400 | `/apps/token/reset`: `appKey` is malformed | Send the key that sign-up returned | no |
 | `CALL_NOT_SPONSORED` | 403 | Your app's [preset](/guide/presets) does not mark one of the calls as sponsored on this network | Pay for it yourself, or ask for the method to be marked sponsored | no |
 | `PRESETS_UNAVAILABLE` | 503 | Your app's budget names a preset but the backend has no registry for this network; an operator problem | Retry later | no |
 | `FEE_ABOVE_CEILING`, `FUNDING_FEE_CEILING` | 402 | The most the transaction can cost is above the per-transaction ceiling (your app's, or a global or operation bound) | Split the work into smaller calls, or ask for a higher ceiling | no |
@@ -173,6 +181,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `SWEEP_FROM_CURRENT_CLASS` | 400 | A sweep from an account that already runs the current class | no |
 | `SWEEP_RECIPIENT` | 400 | A sweep's recipient is not this user's own address under the current class, for an audience this backend serves | no |
 | `SWEEP_RECIPIENT_NOT_DEPLOYED` | 400 | The user's new account is not deployed yet: create it first | no |
+| `NFT_COLLECTION` | 400 | An NFT transfer from a contract the operator does not list in `NFT_COLLECTIONS`, or lists under the other token standard | no |
 | `UPGRADES_DISABLED` | 403 | `propose_upgrade` or an execution, and the operator lists no class to upgrade to (`KAMUI_UPGRADE_CLASS_HASHES`). `cancel_upgrade` is paid for all the same | no |
 | `UPGRADE_CLASS_NOT_ALLOWED` | 400 | `propose_upgrade` names a class the operator does not list | no |
 | `UPGRADE_NOT_LISTED` | 400 | The move from the class the account runs now to the new one is not on the network's class list | no |
@@ -189,6 +198,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `WALLET_CHAIN_MISMATCH` | 503 | The node's chain id is not the configured one | no |
 | `RELAYER_BUSY`, `RELAYER_UNFUNDED`, `RELAYER_VALIDATION_FAILED`, `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | As on `/sponsor`, except that only `RELAYER_BUSY` releases the paid nonce reservation | `RELAYER_BUSY` and `SIGNED_FEE_BOUNDS_REQUIRED` no; the other two no at the estimate, yes when the send was refused |
 | `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | as above | The `wallet` operation's bounds | no |
+| `NFT_FUNDING_CAP`, `ACCOUNT_NFT_FUNDING_CAP` | 429 | The NFT transfers paid for in the period are used up, in all or for this account (`operations.nft`, a day by default), with `retry-after`. Other wallet operations are not affected | no |
 | `WALLET_SUBMISSION_UNCERTAIN` | 502 | The relayer or paymaster answered without a valid hash, or the node failed after the debit | yes |
 | `RPC_ERROR` | 502 | A node failure before the debit | no |
 
@@ -202,6 +212,22 @@ The relayer sends `execute_upgrade`, which the account accepts from anyone once 
 | `UPGRADE_NOT_PENDING` | 409 | The account has no upgrade proposal with this id, or it was executed, was cancelled or has expired | no |
 | `UPGRADE_NOT_READY` | 409 | The proposal's 48 hours or the class list's are not over | no |
 | `FUNDING_ALREADY_DEBITED` | 409 | This proposal's execution was already paid for in this clock hour. Read the account; if it did not go through, try again in the next hour | yes |
+
+### `/recovery/login`: finishing a login that waited
+
+For an account whose owners set a waiting period for logins (account class version 2, on no network yet).
+
+| Code | Status | Meaning |
+|---|---|---|
+| `LOGIN_BAD_REQUEST`, `BAD_ACCOUNT` | 400 | A malformed key, signature or account |
+| `ACCOUNT_NOT_DEPLOYED`, `WRONG_CLASS` | 400 | As on `/sponsor` |
+| `LOGIN_NOT_WAITING` | 409 | No login of this key waits on the account: it was cancelled, replaced by another, ran out or is finished, or the class has no waiting period |
+| `LOGIN_NOT_READY` | 409 | The waiting period is not over |
+| `LOGIN_REFUSED` | 400 | The account refused the call, for example because the signature is for earlier owners |
+| `LOGIN_RELAY_PENDING` | 409 | An earlier attempt is still in flight; it must fail on chain before another is paid |
+| `LOGIN_STATE_UNREADABLE` | 503 | The node did not answer the reads the route needs |
+
+The funding and relayer codes are those of `/recovery/guardian`.
 
 ### `/recovery/guardian`: guardian recovery
 

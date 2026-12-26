@@ -3,7 +3,6 @@
 import { shortStringText } from '../../sdk/src/utils';
 import {
   KamuiReader,
-  describeAmount,
   typedDataFields,
   typedDataHash,
   verifyMessageSignature,
@@ -21,9 +20,11 @@ import { answer, refusalLink } from './request';
 import { recordSession, recordedOrigin, recordedSessionsFor, type RecordedLiveSession } from './sessions';
 import { denialFor, reconcileSubmissions, sendOnce, signForSite, type RequestIdentity } from './submissions';
 import { readTokenKind, uncoveredWarning } from './token-calls';
-import { limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
-import { localTime, localTimeWithZone, plural, relative } from './time';
-import { addressCode, button, code, el, networkName, sameFelt, show, status, table } from './ui';
+import { amountText, limitRows, lookUpTokens, spendingLimits, tokenCaution, tokenCell } from './tokens';
+import { isolate, ltr } from './bidi';
+import { count, formatNumber, localTime, localTimeWithZone, relative } from './time';
+import { t } from './i18n';
+import { addressCode, button, code, el, networkName, raw, sameFelt, show, status, table } from './ui';
 import { explainProblem } from './explain';
 
 //
@@ -38,11 +39,11 @@ import { explainProblem } from './explain';
 function requestHead(title: string, origin: string, request: { appName?: string }, record: AccountRecord): Node[] {
   return [
     el('h2', title),
-    el('p', origin, 'origin'),
-    el('p', request.appName ? `It calls itself "${request.appName}". Trust the address above, not the name.` : 'Check that this is the site you came from.', 'note'),
+    el('p', ltr(origin), 'origin'),
+    el('p', request.appName ? t.callsItself(isolate(request.appName)) : t.checkTheSite, 'note'),
     table([], [
-      ['Your account', addressCode(record.account)],
-      ['Network', networkName(record.chainId)],
+      [t.rowYourAccount, addressCode(record.account)],
+      [t.rowNetwork, networkName(record.chainId)],
     ]),
   ];
 }
@@ -64,7 +65,7 @@ function showRefused(notice: Node, nodes: Node[], heading: string, items: string
     ...nodes.slice(0, HEAD),
     box,
     refusalLink(request, `refused by the keychain: ${problems[0]}`),
-    el('p', 'Below is what the site asked for. None of it was approved.', 'note'),
+    el('p', t.belowIsWhatWasAsked, 'note'),
     ...nodes.slice(HEAD),
   );
 }
@@ -72,21 +73,20 @@ function showRefused(notice: Node, nodes: Node[], heading: string, items: string
 /** Show earlier approvals whose site may have missed the answer. */
 async function earlierNotes(record: AccountRecord, reader: KamuiReader, request: RequestIdentity, renewal = false): Promise<{ notes: Node[]; sessionKeys: string[] }> {
   const earlier = await reconcileSubmissions(record, reader, request);
-  const lost = "went through, but the site may never have received Kamui's answer: the window was closed before it could be sent back.";
   const notes = earlier.map((notice) => {
     const { at, session, pendingUntil } = notice;
     if (pendingUntil !== undefined && notice.handedBack) {
-      return el('p', `Your earlier transaction for this site (${localTime(at)}) was signed and given back to the site, which may still send it until ${localTimeWithZone(pendingUntil)}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`, 'warn');
+      return el('p', t.earlierHandedBack(localTime(at), localTimeWithZone(pendingUntil)), 'warn');
     }
     if (pendingUntil !== undefined) {
-      const thing = session ? 'session approval' : 'transaction';
-      return el('p', `Your earlier ${thing} for this site (${localTime(at)}) was sent, but the window was closed before Starknet confirmed it, and it may still go through until ${localTimeWithZone(pendingUntil)}. If this request asks for the same thing, wait until then and reload this page: approving now could do it twice.`, 'warn');
+      const words = session ? t.earlierMayLandSession : t.earlierMayLandTransaction;
+      return el('p', words(localTime(at), localTimeWithZone(pendingUntil)), 'warn');
     }
     const { liveUntil } = notice;
-    if (!session) return el('p', `Your earlier transaction for this site (${localTime(at)}) ${lost} What it did is visible from the site.`, 'warn');
-    const active = liveUntil === undefined ? '' : ` That session is on your account until ${localTimeWithZone(liveUntil)}; it is listed on your account page, where you can revoke it.`;
-    const extra = active && request.kind === 'connect' && !renewal ? ' Approving this request creates a second one.' : '';
-    return el('p', `Your earlier approval for this site (${localTime(at)}) ${lost}${active}${extra}`, 'warn');
+    if (!session) return el('p', t.earlierLostTransaction(localTime(at)), 'warn');
+    const active = liveUntil === undefined ? '' : ` ${t.earlierSessionActive(localTimeWithZone(liveUntil))}`;
+    const extra = active && request.kind === 'connect' && !renewal ? ` ${t.earlierCreatesSecond}` : '';
+    return el('p', `${t.earlierLostApproval(localTime(at))}${active}${extra}`, 'warn');
   });
   return { notes, sessionKeys: earlier.flatMap((notice) => notice.pendingUntil === undefined && notice.session && notice.liveUntil !== undefined ? [notice.session.publicKey] : []) };
 }
@@ -103,17 +103,17 @@ async function earlierNotes(record: AccountRecord, reader: KamuiReader, request:
 async function existingSessionNote(reader: KamuiReader, existing: RecordedLiveSession[], calls: ScopedCall[]): Promise<Node | null> {
   if (existing.length === 0) return null;
   const latest = existing.reduce((a, b) => (b.validUntil > a.validUntil ? b : a));
-  const until = `until ${localTimeWithZone(latest.validUntil)} (${relative(latest.validUntil)})`;
+  const until = t.untilMoment(localTimeWithZone(latest.validUntil), relative(latest.validUntil));
   if (existing.length > 1) {
-    return el('p', `This site already has ${plural(existing.length, 'session')} on your account, the latest ${until}. Approving creates another; they keep working until they expire or you revoke them from your account page.`, 'warn');
+    return el('p', t.existingSessions(count(existing.length, t.sessionCount), until), 'warn');
   }
   const allowed = await Promise.all(calls.map((call) => reader.isSessionCallAllowed(latest.publicKey, call.to, call.entrypoint).catch(() => false)));
-  const covers = allowed.every(Boolean) ? 'and it already allows everything asked for here' : 'which does not allow everything asked for here';
-  return el('p', `This site already has a session on your account ${until}, ${covers}. Approving creates a second one; the first keeps working until it expires or you revoke it from your account page.`, 'warn');
+  const words = allowed.every(Boolean) ? t.existingSessionCovers : t.existingSessionNotCovers;
+  return el('p', words(until), 'warn');
 }
 
 export async function showApproval(request: ConnectRequest, signing: Signing, record: AccountRecord, notice: Promise<Node>) {
-  status('Reading the request…');
+  status(t.readingRequest);
   const reader = new KamuiReader(provider, record.account);
   const submissionRequest = { ...request, kind: 'connect' as const };
   const { origin, resolution, reviewed, session, problems, uncovered, limits, tokenOf, renewal, approvedFor, approve: submit } =
@@ -123,7 +123,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       readSession: (key) => reader.session(key),
       recordedOrigin: (key) => recordedOrigin(signing, record, key),
       recordSession: (session) => recordSession(signing, record, session),
-      submit: (calls, endpoint, recorded) => sendOnce(record, submissionRequest, signing, reader, calls, `${config.apiUrl}${endpoint}`, 'Approving the session…', 'the session', recorded),
+      submit: (calls, endpoint, recorded) => sendOnce(record, submissionRequest, signing, reader, calls, `${config.apiUrl}${endpoint}`, t.approvingSession, 'session', recorded),
     });
   // What was sent for this site earlier and never answered, then (B16) a first connection from a
   // site that already has a session here: the site may have lost its key, or be asking twice.
@@ -137,35 +137,35 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       );
 
   const nodes: Node[] = [
-    ...requestHead(renewal ? 'Session renewal' : 'Connection request', origin, request, record),
+    ...requestHead(renewal ? t.sessionRenewal : t.connectionRequest, origin, request, record),
     el(
       'p',
       renewal
-        ? 'It asks to renew a session your account already has: permission to act for your account without asking you each time. Approving replaces that session with the limits below; its count of transactions and its spending periods start again.'
-        : 'It asks for a session: permission to act for your account without asking you each time, within these limits.',
+        ? t.renewalAsks
+        : t.sessionAsks,
     ),
     ...(renewal && approvedFor === null
-      ? [el('p', 'Kamui could not check which site this session was first approved for. Approve only if you came from the site above.', 'warn')]
+      ? [el('p', t.renewalUnchecked, 'warn')]
       : []),
     ...earlier.notes,
     ...(existing ? [existing] : []),
-    el('h2', 'What it may call'),
+    el('h2', t.whatItMayCall),
     ...(reviewed
-      ? [el('p', `Reviewed by Kamui: its maintainers checked what "${reviewed.preset.name}" may call. The names below come from that review; the addresses are shown with them.`, 'reviewed')]
+      ? [el('p', t.reviewedPreset(isolate(reviewed.preset.name)), 'reviewed')]
       : resolution?.status === 'chain'
-        ? [el('p', `Kamui's review of "${request.preset}" does not cover this Starknet network. What follows is the site's own request.`, 'warn')]
+        ? [el('p', t.presetOtherNetwork(ltr(request.preset!)), 'warn')]
         : resolution?.status === 'ok'
-          ? [el('p', 'This site asked for more than Kamui reviewed for it. What follows is unverified.', 'warn')]
+          ? [el('p', t.presetOverride, 'warn')]
           : []),
     ...scopeNodes(session.calls, reviewed?.chain ?? null),
     ...(reviewed ? uncovered.map((entry) => el('p', uncoveredWarning(entry), 'warn')) : []),
-    el('h2', 'Limits'),
+    el('h2', t.limitsHeading),
     table([], limitRows(session.validUntil, session.maxCalls, BigInt(session.maxFeePerTx))),
   ];
 
   if (limits.length) {
     nodes.push(
-      el('h2', 'Spending limits'),
+      el('h2', t.spendingLimitsHeading),
       ...spendingLimits(
         limits.map((limit) => ({ token: limit.token, maxPerCall: BigInt(limit.maxPerCall), maxPerWindow: BigInt(limit.maxPerWindow), windowSeconds: limit.windowSeconds })),
         tokenOf,
@@ -174,15 +174,15 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   }
 
   nodes.push(
-    el('p', 'While the session lasts, this site can also sign messages as your account. It ends when it expires, when you add or remove a device, or when you revoke it.', 'note'),
+    el('p', t.sessionCanSign, 'note'),
   );
 
-  if (problems.length) return showRefused(await notice, nodes, 'Kamui will not approve this request:', problems.map(explainProblem), request, problems);
+  if (problems.length) return showRefused(await notice, nodes, t.willNotApprove, problems.map(explainProblem), request, problems);
 
-  const approve = button('Approve', async () => {
+  const approve = button(t.approve, async () => {
     answer(request, await submit());
   }, true);
-  nodes.push(approve, button('Deny', async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) })));
+  nodes.push(approve, button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) })));
   show(await notice, ...nodes);
 }
 
@@ -191,58 +191,58 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
 //
 
 export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord, notice: Promise<Node>) {
-  status('Reading the request…');
+  status(t.readingRequest);
   const origin = new URL(request.redirectUri).origin;
   const reader = new KamuiReader(provider, record.account);
-  const send: SendOnce = (calls, endpoint) => sendOnce(record, request, signing, reader, calls, `${config.apiUrl}${endpoint}`, 'Sending the transaction…', 'the transaction');
-  const handBack = (calls: Parameters<typeof signForSite>[4]) => signForSite(record, request, signing, reader, calls, 'Signing the transaction…');
-  const { problems, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send, handBack);
+  const send: SendOnce = (calls, endpoint) => sendOnce(record, request, signing, reader, calls, `${config.apiUrl}${endpoint}`, t.sendingTransaction, 'transaction');
+  const handBack = (calls: Parameters<typeof signForSite>[4]) => signForSite(record, request, signing, reader, calls, t.signingTransaction);
+  const { problems, reasons, described, tokenOf, approve: submit } = await transactionApproval(request, record.account, lookUpTokens, send, handBack);
   const earlier = await earlierNotes(record, reader, request);
 
   const nodes: Node[] = [
-    ...requestHead('Transaction request', origin, request, record),
+    ...requestHead(t.transactionRequest, origin, request, record),
     ...earlier.notes,
-    el('p', 'It asks you to approve one transaction from your account. This uses your full authority: no session limit or spending limit applies to it.', 'warn'),
+    el('p', t.fullAuthority, 'warn'),
   ];
 
   request.calls.forEach((call, index) => {
-    nodes.push(el('h2', request.calls.length > 1 ? `Call ${index + 1} of ${request.calls.length}` : 'What it does'));
+    nodes.push(el('h2', request.calls.length > 1 ? t.callOf(formatNumber(index + 1), formatNumber(request.calls.length)) : t.columnWhatItDoes));
     const what = described[index]!;
     const rows: (string | Node)[][] = [
-      ['Contract', code(call.to)],
-      ['Function', code(call.entrypoint)],
+      [t.columnContract, code(call.to)],
+      [t.columnFunction, code(call.entrypoint)],
     ];
     if (what.kind === 'other') {
-      rows.push(['Arguments', call.calldata.length ? code(call.calldata.join(', ')) : 'none']);
+      rows.push([t.rowArguments, call.calldata.length ? code(call.calldata.join(', ')) : t.none]);
     } else {
       const info = tokenOf(what.token);
-      const amount = describeAmount(what.amount, info);
-      const of = info.status === 'unknown' ? ' of an unidentified token' : '';
+      const amount = amountText(what.amount, info);
+      const unknown = info.status === 'unknown';
       nodes.push(
         el(
           'p',
-          what.kind === 'transfer' ? `Sends ${amount}${of} out of your account.` : `Lets another address spend up to ${amount}${of} from your account.`,
+          what.kind === 'transfer' ? t.sendsAmount(amount, unknown) : t.approvesAmount(amount, unknown),
           'warn',
         ),
       );
       const caution = tokenCaution(info);
       if (caution) nodes.push(caution);
       rows.push(
-        ['Token', tokenCell(info)],
-        [what.kind === 'transfer' ? 'To' : 'Spender', code(what.kind === 'transfer' ? what.recipient : what.spender)],
-        ['Amount', `${amount} (${what.amount} in the smallest unit)`],
+        [t.columnToken, tokenCell(info)],
+        [what.kind === 'transfer' ? t.rowTo : t.rowSpender, code(what.kind === 'transfer' ? what.recipient : what.spender)],
+        [t.rowAmount, t.amountSmallestUnit(amount, ltr(what.amount.toString()))],
       );
     }
     nodes.push(table([], rows));
   });
 
-  if (problems.length) return showRefused(await notice, nodes, 'Kamui will not approve this request. Device keys, sessions and limits can only be changed here in Kamui, never by a site.', problems, request, problems);
+  if (problems.length) return showRefused(await notice, nodes, t.willNotApproveTransaction, reasons, request, problems);
 
   if (request.send === 'app') {
-    nodes.push(el('p', `If you approve, Kamui signs this transaction and gives it back to ${origin}, which sends it and pays the network fee. It can go through once, exactly as shown, within 10 minutes.`, 'note'));
+    nodes.push(el('p', t.handBackNote(ltr(origin)), 'note'));
   }
 
-  const approve = button('Approve', async () => {
+  const approve = button(t.approve, async () => {
     const result = await submit();
     if ('calldata' in result || !result.ok) {
       answer(request, result);
@@ -253,15 +253,15 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
       // It landed on an attempt whose hash the service never handed over, so there is none to give
       // the site. The site is told it was sent; what it did is visible from the site itself.
       show(
-        el('h2', 'Transaction sent'),
-        el('p', `Your transaction went through on Starknet, but Kamui's service never handed over its reference, so Kamui cannot pass it to ${origin}. Go back to the site: what the transaction did is visible there.`),
+        el('h2', t.transactionSent),
+        el('p', t.transactionNoReference(ltr(origin))),
         refusalLink(request, 'the transaction was sent but the keychain could not get its hash'),
       );
       return;
     }
     answer(request, { ok: true, transactionHash });
   }, true);
-  nodes.push(approve, button('Deny', async () => answer(request, { ok: false, error: await denialFor(record, request, reader) })));
+  nodes.push(approve, button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, request, reader) })));
   show(await notice, ...nodes);
 }
 
@@ -283,39 +283,39 @@ function domainText(value: unknown): string {
 }
 
 export async function showMessage(request: SignMessageRequest, signing: Signing, record: AccountRecord, notice: Promise<Node>) {
-  status('Reading the request…');
+  status(t.readingRequest);
   const origin = new URL(request.redirectUri).origin;
   const data = request.typedData;
-  const { problems, approve } = messageApproval(request, record, signing,
+  const { problems, reasons, approve } = messageApproval(request, record, signing,
     (signature) => verifyMessageSignature(provider, record.account, data, signature));
   const domain = data.domain as Record<string, unknown>;
   const earlier = await earlierNotes(record, new KamuiReader(provider, record.account), request);
 
   const nodes: Node[] = [
-    ...requestHead('Signature request', origin, request, record),
+    ...requestHead(t.signatureRequest, origin, request, record),
     ...earlier.notes,
-    el('p', 'It asks you to sign one message as your account. Nothing is sent to Starknet and no fee is paid, but a signature can commit you to what the message says. Sign only what you understand, for a site you trust.', 'warn'),
-    el('h2', 'Who the message is for'),
-    el('p', 'These values are written by the site. Kamui cannot check them.', 'note'),
-    table([], Object.keys(domain).map((key) => [key, code(domainText(domain[key]))])),
-    el('h2', `Message (${data.primaryType})`),
-    table(['Field', 'Type', 'Value'], typedDataFields(data).map((field) => [code(field.path), field.type, code(field.value)])),
-    el('h2', 'Message hash'),
-    el('p', 'What your account signs, for the account and network named above.', 'note'),
-    table([], [['Hash', code(typedDataHash(data, record.account))]]),
+    el('p', t.signMessageWarning, 'warn'),
+    el('h2', t.whoMessageIsFor),
+    el('p', t.siteWrittenValues, 'note'),
+    table([], Object.keys(domain).map((key) => [raw('span', key), code(domainText(domain[key]))])),
+    el('h2', t.messageHeading(ltr(String(data.primaryType)))),
+    table([t.columnField, t.columnType, t.columnValue], typedDataFields(data).map((field) => [code(field.path), raw('span', field.type), code(field.value)])),
+    el('h2', t.messageHash),
+    el('p', t.messageHashNote, 'note'),
+    table([], [[t.rowHash, code(typedDataHash(data, record.account))]]),
   ];
 
   // Everything that goes into the hash, as the site wrote it, for anyone who wants to check.
-  const raw = el('details');
-  raw.append(el('summary', 'Full typed data'), el('pre', JSON.stringify(data, null, 2)));
-  nodes.push(raw);
+  const rawData = el('details');
+  rawData.append(el('summary', t.fullTypedData), raw('pre', JSON.stringify(data, null, 2)));
+  nodes.push(rawData);
 
-  if (problems.length) return showRefused(await notice, nodes, 'Kamui will not sign this message:', problems, request, problems);
+  if (problems.length) return showRefused(await notice, nodes, t.willNotSign, reasons, request, problems);
 
-  const sign = button('Sign', async () => {
-    status('Signing…');
+  const sign = button(t.sign, async () => {
+    status(t.signing);
     answer(request, await approve());
   }, true);
-  nodes.push(sign, button('Deny', () => answer(request, { ok: false, error: 'denied by the user' })));
+  nodes.push(sign, button(t.deny, () => answer(request, { ok: false, error: 'denied by the user' })));
   show(await notice, ...nodes);
 }

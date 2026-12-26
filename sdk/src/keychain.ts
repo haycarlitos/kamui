@@ -26,7 +26,7 @@ export {
   KEYCHAIN_PROTOCOL_VERSION, MAX_EXECUTE_CALLDATA, MAX_EXECUTE_CALLS, MAX_SIGN_MESSAGE_BYTES, MAX_SIGN_MESSAGE_FIELDS,
   type WireSession, type WireCall, type ConnectRequest, type ConnectResult, type ExecuteRequest, type ExecuteResult,
   type SignMessageRequest, type SignMessageResult,
-  isLoopbackHost, toFragment, fragmentId, fragmentFailure, resultUrl,
+  isLoopbackHost, isLanguageTag, MAX_LANGUAGE_TAG_LENGTH, toFragment, fragmentId, fragmentFailure, resultUrl,
 } from './keychain/wire.js';
 export * from './keychain/requests.js';
 export {

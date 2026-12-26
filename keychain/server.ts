@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 // Local server for the keychain. Development only.
 //
 //   bun run server.ts        http://localhost:5173
@@ -8,14 +9,15 @@ import { createHash } from 'node:crypto';
 // headers), passing on the client's address and the page's app key if it sent one. Settings come from the backend's local files:
 //   services/backend/.env.local       RPC_URL, AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID,
 //                                     AUTHORIZED_APPLE_RECOVERY_CLIENT_ID (optional)
-// DISCORD_CLIENT_ID (environment only, optional) offers Discord.
+// DISCORD_CLIENT_ID, FACEBOOK_CLIENT_ID and TWITCH_CLIENT_ID (environment only, optional) offer
+// Discord, Facebook and Twitch.
 //   services/backend/deployments.env  <CHAIN>_KAMUI_ACCOUNT_CLASS_HASH, <CHAIN>_REGISTRY_ADDRESS
 // CHAIN_ID (SN_SEPOLIA by default, or SN_MAIN) picks the chain; see chainProfile in server-config.ts.
 // KEYCHAIN_PROVER picks the pinned prover release (server-config.ts); unset is v1.1.2.
 // KEYCHAIN_HSTS=true adds Strict-Transport-Security to every response (hstsHeader in server-config.ts);
 // set it wherever the public origin is https only. Every response, 404s included, carries the same
 // security headers.
-import { keychainOrigin, apiProxyAllowed, publicHttpsUrl, forwardedFor, hstsHeader, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked } from './server-config';
+import { keychainOrigin, apiProxyAllowed, sponsorTokenPosts, publicHttpsUrl, forwardedFor, hstsHeader, callbackHeaders, isolationHeaders, trustProxySetting, chainProfile, rpcChainCheck, PROVERS, proverSetting, chunked, encoded, type Asset, keychainLocales } from './server-config';
 import { DISCORD_CERTS, DISCORD_ISS } from '@kamui/shared/discord';
 import { classUpgrades, mainnetIssuerRefusal } from '@kamui/shared/class-registry';
 import { loadTheme, pickTheme, TOKENS_PATH } from './theme-config';
@@ -71,22 +73,27 @@ if (!chain.browserProving) console.warn(`${chain.chain}: browser proving is off;
 const measureProof = process.env.KAMUI_MEASURE_PROOF === '1';
 if (measureProof && (chain.chain !== 'SN_SEPOLIA' || !chain.browserProving)) throw new Error('KAMUI_MEASURE_PROOF is for Sepolia with browser proving only');
 if (measureProof) console.warn(`${chain.chain}: measure-only sign-in is offered (KAMUI_MEASURE_PROOF=1)`);
-// Issue #44, step 3: the measuring sign-in also hands the user the execution (the PIE) and the
-// proof as downloads, so a native prover can be run on the very input the browser proved. Both
-// hold the login token and the pepper, so this needs the measuring setting, and so Sepolia.
+// Issue #44, step 3: a measuring sign-in may, when its user ticks a box first, keep the execution
+// (the PIE) and the proof in the page and offer each as a file, so a native prover can be run on
+// the very input the browser proved. The PIE holds the login token and the pepper, so this needs
+// the measuring setting, and so Sepolia.
 const exportPie = process.env.KAMUI_EXPORT_PIE === '1';
 if (exportPie && !measureProof) throw new Error('KAMUI_EXPORT_PIE needs KAMUI_MEASURE_PROOF=1');
-if (exportPie) console.warn(`${chain.chain}: the measuring sign-in also downloads the PIE and the proof (KAMUI_EXPORT_PIE=1)`);
+if (exportPie) console.warn(`${chain.chain}: a measuring sign-in can keep the PIE and the proof for its user to save (KAMUI_EXPORT_PIE=1)`);
 // The circuit whose proofs this network accepts now; see PROVERS in server-config.ts.
 const prover = proverSetting(process.env.KEYCHAIN_PROVER);
 const PROVER_ASSETS = PROVERS[prover].assets;
 const appleClientId = process.env.APPLE_CLIENT_ID ?? secrets.AUTHORIZED_APPLE_RECOVERY_CLIENT_ID ?? '';
 // Off unless set: the class and its registry must know Discord's 4096-bit keys.
 const discordClientId = process.env.DISCORD_CLIENT_ID ?? '';
+// Off unless set: the class must read Facebook's `iss` and the registry must hold its keys.
+const facebookClientId = process.env.FACEBOOK_CLIENT_ID ?? '';
+// Off unless set: the registry must know the issuer and hold its key.
+const twitchClientId = process.env.TWITCH_CLIENT_ID ?? '';
 // On mainnet the class's registry must hold the issuer's keys (class-registry.ts `issuers`): an
 // Apple button on a Google-only class would start sign-ins that can never prove.
 if (chain.chain === 'SN_MAIN' && chain.browserProving) {
-  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId, AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: discordClientId });
+  const setting = mainnetIssuerRefusal(chain.classHash, { AUTHORIZED_APPLE_RECOVERY_CLIENT_ID: appleClientId, AUTHORIZED_DISCORD_RECOVERY_CLIENT_ID: discordClientId, AUTHORIZED_FACEBOOK_RECOVERY_CLIENT_ID: facebookClientId, AUTHORIZED_TWITCH_RECOVERY_CLIENT_ID: twitchClientId });
   if (setting) throw new Error(`CLASS_ISSUER_UNAVAILABLE ${setting}`);
 }
 // Public values only. The environment wins over the backend's files, which is how the browser
@@ -108,8 +115,10 @@ const config = {
     : process.env.GOOGLE_CLIENT_ID ?? secrets.AUTHORIZED_GOOGLE_RECOVERY_CLIENT_ID ?? '',
   // Optional. Without it the page does not offer "Continue with Apple".
   appleClientId,
-  // The same for "Continue with Discord".
+  // The same for "Continue with Discord", "Continue with Facebook" and "Continue with Twitch".
   discordClientId,
+  facebookClientId,
+  twitchClientId,
   // The keychain never reads a credential-bearing backend RPC URL from its secret file.
   rpcUrl: need((production ? publicHttpsUrl(process.env.PUBLIC_RPC_URL, 'PUBLIC_RPC_URL') : process.env.PUBLIC_RPC_URL ?? process.env.RPC_URL) ?? chain.defaultRpcUrl, 'PUBLIC_RPC_URL'),
   // Optional second public node, used only when the first cannot serve a request.
@@ -123,6 +132,11 @@ const config = {
   // to the current class (src/migration.ts); none is created.
   legacyClasses: chain.legacyClasses,
   sweepTokens: chain.sweepTokens,
+  // The languages the page speaks, so an app can tell whether its `lang` will be honoured. The
+  // page reads the same list from <html data-locales> (below) before it fetches this file.
+  locales: keychainLocales(process.env.KAMUI_UNREVIEWED_LOCALES),
+  // The collections src/nfts.ts shows. The API pays to send from the ones in its own list.
+  nftCollections: chain.nftCollections,
   // The upgrades src/upgrades.ts offers, from the class table.
   upgrades: classUpgrades(chain.chain),
   pepperUrl: production ? publicHttpsUrl(process.env.PEPPER_URL, 'PEPPER_URL') : process.env.PEPPER_URL ?? 'http://localhost:8787',
@@ -160,7 +174,15 @@ if (production) void (async () => {
   }
 })();
 
-const proverFiles = new Map<string, Uint8Array>();
+const proverFiles = new Map<string, Asset>();
+/** The compressed copy of a pinned file (scripts/compress-assets.ts), if it unpacks to exactly that file. */
+async function compressedCopy(path: string, raw: Uint8Array): Promise<Uint8Array | undefined> {
+  const br = Bun.file(path);
+  if (!raw.length || !(await br.exists())) return undefined;
+  const bytes = await br.bytes();
+  if (!brotliDecompressSync(bytes, { maxOutputLength: raw.length }).equals(raw)) throw new Error('COMPRESSED_PROVER_ASSET_CHANGED');
+  return bytes;
+}
 // Validate every byte of the complete pinned runtime before exposing it. Missing binaries fail
 // only proving requests, so an existing owner can still use the wallet. Without browser proving
 // the assets are never served, so neither the manifest nor any asset is read (no ~100 MB held,
@@ -173,17 +195,20 @@ if (chain.browserProving) {
     const file = Bun.file(`${proverDir}/${path}`);
     const data = await file.arrayBuffer().catch(() => new ArrayBuffer(0));
     if (data.byteLength !== pin.bytes || createHash('sha256').update(new Uint8Array(data)).digest('hex') !== pin.sha256) proverReady = false;
-    proverFiles.set(`${PROVER_ASSETS}${path}`, new Uint8Array(data));
+    const raw = new Uint8Array(data);
+    proverFiles.set(`${PROVER_ASSETS}${path}`, { raw, br: await compressedCopy(`${proverDir}/${path}.br`, raw) });
   }
 }
 config.proverReady = proverReady;
 if (production && chain.browserProving && !proverReady) throw new Error('PINNED_PROVER_ASSETS_REQUIRED');
+/** A public file and its compressed copy, made once at start. */
+const compressed = (raw: Uint8Array): Asset => ({ raw, br: brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }) });
 /** A browser script of this keychain: built with the image in production, on startup otherwise. */
-async function browserScript(name: string): Promise<string> {
-  if (production) return Bun.file(`${import.meta.dir}/dist/${name}.js`).text();
+async function browserScript(name: string): Promise<Asset> {
+  if (production) return compressed(await Bun.file(`${import.meta.dir}/dist/${name}.js`).bytes());
   const build = await Bun.build({ entrypoints: [`${import.meta.dir}/src/${name}.ts`], target: 'browser' });
   if (!build.success) throw new Error('KEYCHAIN_BUILD_FAILED');
-  return build.outputs[0]!.text();
+  return compressed(new Uint8Array(await build.outputs[0]!.arrayBuffer()));
 }
 // The page's script, and the Worker for the execution step of the login proof.
 const scripts = new Map([['/main.js', await browserScript('main')], ['/execution-worker.js', await browserScript('execution-worker')]]);
@@ -195,7 +220,9 @@ const themeDir = process.env.KAMUI_THEME_DIR ?? `${import.meta.dir}/theme`;
 const { tokens, themes: themeChoices, fonts } = await loadTheme(themeDir);
 const theme = pickTheme(process.env.KAMUI_THEME, themeChoices);
 if (process.env.KAMUI_THEME && theme !== process.env.KAMUI_THEME) console.warn(`KAMUI_THEME=${process.env.KAMUI_THEME} is not a theme in ${themeDir}/tokens.css (${themeChoices.join(', ')}); using auto`);
-const page = (await Bun.file(`${import.meta.dir}/index.html`).text()).replace('data-theme="auto"', `data-theme="${theme}"`);
+const page = (await Bun.file(`${import.meta.dir}/index.html`).text())
+  .replace('data-theme="auto"', `data-theme="${theme}"`)
+  .replace('<html lang="en"', `<html lang="en" data-locales="${config.locales.join(' ')}"`);
 const style = await Bun.file(`${import.meta.dir}/style.css`).text();
 
 // Only this origin's own script and style run. The page may talk to itself, the RPC and the
@@ -217,8 +244,9 @@ const security: Record<string, string> = {
   'referrer-policy': 'no-referrer',
   'cache-control': 'no-store',
   ...(hsts ? { 'strict-transport-security': hsts } : {}),
+  ...isolationHeaders(prover),
 };
-const respond = (body: string, type: string) => new Response(body, { headers: { 'content-type': type, ...security } });
+const respond = (body: string | Uint8Array<ArrayBuffer>, type: string, more: Record<string, string> = {}) => new Response(body, { headers: { 'content-type': type, ...security, ...more } });
 /** Every answer carries the security headers, an unknown path included: a 404 is a page of this origin too. */
 const notFound = () => new Response('not found', { status: 404, headers: security });
 
@@ -233,9 +261,9 @@ function proxyHeaders(request: Request, clientAddress: string | undefined): Reco
   if (forwarded) headers['x-forwarded-for'] = forwarded;
   const appKey = request.headers.get('x-kamui-app-key');
   if (appKey) headers['x-kamui-app-key'] = appKey;
-  // Approved app servers may pass their own credential through this one route.
+  // Approved app servers may pass their own credential through their own routes.
   // Never load/inject a wallet credential or forward it to unrelated API routes.
-  if (request.method === 'POST' && new URL(request.url).pathname === '/api/sponsor') {
+  if (request.method === 'POST' && sponsorTokenPosts.has(new URL(request.url).pathname.slice('/api'.length))) {
     const sponsorToken = request.headers.get('x-kamui-sponsor-token');
     if (sponsorToken) headers['x-kamui-sponsor-token'] = sponsorToken;
   }
@@ -258,10 +286,14 @@ Bun.serve({
       // Streamed in 1 MiB chunks without a Content-Length: Cloud Run refuses a fixed-length
       // response over 32 MiB, and the sequencer prover is ~77 MB. The bytes are the hash-checked
       // ones loaded above.
-      return new Response(chunked(file), { headers: { ...security, 'content-type': url.pathname.endsWith('.wasm') ? 'application/wasm' : /\.(mjs|js)$/.test(url.pathname) ? 'text/javascript' : 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' } });
+      const { bytes, headers } = encoded(file, request.headers);
+      return new Response(chunked(bytes), { headers: { ...security, ...headers, 'content-type': url.pathname.endsWith('.wasm') ? 'application/wasm' : /\.(mjs|js)$/.test(url.pathname) ? 'text/javascript' : 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' } });
     }
     const script = scripts.get(url.pathname);
-    if (script) return respond(script, 'text/javascript');
+    if (script) {
+      const { bytes, headers } = encoded(script, request.headers);
+      return respond(bytes as Uint8Array<ArrayBuffer>, 'text/javascript', headers);
+    }
     if (url.pathname === '/style.css') return respond(style, 'text/css');
     if (url.pathname === TOKENS_PATH) return respond(tokens, 'text/css');
     // Theme deployments can replace a font at the same URL, so keep the default no-store.
@@ -283,7 +315,7 @@ Bun.serve({
       } catch { return new Response('{"error":"API_UNAVAILABLE"}', { status: 502, headers: { ...security, 'content-type': 'application/json' } }); }
     }
     if (url.pathname === '/' || url.pathname === '/connect' || url.pathname === '/execute' || url.pathname === '/sign' || url.pathname === '/callback') {
-      return respond(page, 'text/html; charset=utf-8');
+      return respond(page, 'text/html; charset=utf-8', callbackHeaders(prover, url.pathname, request.headers));
     }
     return notFound();
   },
