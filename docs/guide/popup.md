@@ -44,5 +44,13 @@ While the popup is open, the keychain (and an issuer that does not isolate its p
 - **An app inside someone else's iframe** has its `BroadcastChannel` partitioned away from the popup's. The relay also posts to `window.opener`, which covers the case where no sign-in was needed; after a sign-in at an issuer that isolates its pages, the answer cannot reach a framed app, and the promise settles on the timeout.
 - **A keychain older than this feature** does not announce the trip to the issuer, so a sign-in there can be mistaken for a closed popup.
 - **Mobile browsers** open a "popup" as a new tab. The flow is the same, but in-app browsers (webviews) often block new windows altogether, and you get the redirect.
-- **Tested in Chrome, and in Playwright's Firefox and WebKit**, against a fake issuer, including one that isolates its pages. Safari itself, phones and the real Google sign-in are not verified in popup mode.
+- **Tested in Chrome, and in Playwright's Firefox and WebKit**, against a fake issuer, including one that isolates its pages. On 27 December 2026 a test page on the `game-starter` preset's origin connected with a popup against the mainnet keychain, with the account already signed in on each browser, so no Google sign-in happened inside the popup:
+
+  | Browser | Click to answer | Popup |
+  |---|---|---|
+  | Safari 26.6 on a Mac | 15 s | opened on the approval screen, closed itself |
+  | Firefox 162 on a Mac | 16 s | same |
+  | Chrome 159 on an Android phone | 20 s | opened as a new tab on the approval screen, closed itself and returned to the page |
+
+  Each approval put one session grant on chain, paid by Kamui. A popup that has to run the Google sign-in inside it is still not verified.
 - **The wallet interface uses it only when asked.** `KamuiWallet` redirects by default; `mode: 'popup'` makes `connect`, `renew` and `approveInKeychain` settle through a popup. The Starknet Start wallet (`KamuiStandardWallet`) follows the `KamuiWallet` it wraps.

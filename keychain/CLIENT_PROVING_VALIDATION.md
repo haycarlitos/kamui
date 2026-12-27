@@ -40,7 +40,7 @@ The keychain's own prover code made Kamui's `prove_jwt` proof with v2.0.1 in the
 - Seven proofs finished, in 142 to 161 s, with 3,368,288,256 bytes of Wasm linear memory. In one more run Firefox closed after 134 s of proving, with no crash report and other tests running on the same computer; the cause was not found.
 - For one of them, a simulated `recover` on Sepolia was accepted with its proof facts, and reverted without them and with a changed message. A simulation does not verify the proof itself, and nothing was sent.
 
-Not tested: a real Google sign-in in Firefox, a Firefox proof sent to a network, and a computer with less memory.
+Not tested here: a computer with less memory. A real Google sign-in in Firefox 162, with its proof accepted on mainnet, is in the mainnet section below.
 
 ## Real Worker proof
 
@@ -89,6 +89,28 @@ The hosted Sepolia keychain (image `69a2c6310cbe`, `KAMUI_MEASURE_PROOF=1` for t
 | Proof | 234,033 bytes | 231,440 bytes | 231,792 bytes |
 
 Reading: an 8 GB Android phone can make the login proof in the browser, with no app and no server, but with about 100 MB to spare; with another app in memory Android would likely have stopped the tab. 8 GB is not a safe minimum. A phone with more memory, heat and battery, and repeat runs are not measured. The peak allocation of 3.69 GB leaves little room under the 4 GB limit of 32-bit WebAssembly, which matters for a build without memory64 (#44 step 2).
+
+## Mainnet sign-ins on real devices, 27 December 2026
+
+One test Google account, the hosted mainnet keychain (`https://keychain.kamui.page`, prover v2.3.1, Spanish UI, `measureProof` off), real sign-ins: the relayer paid every transaction and nothing was simulated. The keychain uses the release's threaded module when the page that proves is cross-origin isolated, with `min(8, hardwareConcurrency)` threads: `crossOriginIsolated` read true on the Galaxy's and the Mac Safari's pages, and Firefox's callback page is isolated by the server; all three report 8 or more cores, so 8 threads everywhere here (from the code, not read from the module). Account `0x64980279f0ef079c43b5acaa49e7040aaaa19d8dc2e4308dcfa3329226ca078`, class `0x706fed1f6ab5400d24a70c76d6f0123a457109fd9a5fb31a896f0c0416067e7`.
+
+| Step | Device | Proof | Browser memory at the peak | Transaction |
+|---|---|---|---|---|
+| New account and first device, Google | Galaxy S24 Ultra (12 GB, Android 17), Chrome 159.0.8154.112, `deviceMemory` 8 | 149 s | 2,604 MB (all Chrome processes, PSS), largest process 2,038 MB | deploy `0x2b9b6ef2b8a1454afa8a483e04b5804420aed1f2f42797c6d3d1dc4a2581d2f` (block 20134757, 0.3284 STRK, 22,806,121 L2 gas); login `0x297a934549518ebb79537b8f3b03276a66266d1e3a452ca85406a53ac89f0ac` (block 20134854, 1.4355 STRK, 99,562,328 L2 gas) |
+| Second device, Google | MacBook Pro M3 Pro (18 GB, macOS 26.7.5), Safari 26.6.2 | about 50 to 55 s | 2,825 MB (Safari and every WebKit process, RSS), largest 2,272 MB | `0x7301a1fab19b1cdf8f40a99e30e26c40caad950e0bb5bc553cd91207c010d49` (block 20135173, 1.4100 STRK, 97,617,528 L2 gas) |
+| Passkey added, kept the device key | the same Mac, Safari, iCloud Keychain, Touch ID | none | | `0x34841cb1eba5dcdb6e0ebfd8b11f9a73c0676a125061c8fc60eea987cd820d0` (block 20137137, 1.0297 STRK, 71,488,630 L2 gas) |
+| Sign-in with the synced passkey | iPad Air 5 (8 GB, iPadOS 26.5), Safari | none | | none |
+| Third device, Google | the same Mac, Firefox 162.0.2, a new profile | about 30 to 35 s | 3,210 MB (every Firefox process, RSS, 12 processes), largest 1,807 MB | `0x7ddc984fec277a8b2fa1653b57892b85eef7b23de1794ca5863213c50f06c0` (block 20137914, 1.4214 STRK, 97,748,628 L2 gas) |
+| Sign-in with the synced passkey | iPhone 12 (4 GB, iOS 27.3.1), Safari | none | | none |
+
+Kamui paid 5.63 STRK for the transactions above. `get_owners` on the account returned the four keys afterwards: the Galaxy's, the Mac's Safari key, the passkey and the Mac's Firefox key.
+
+- **Galaxy.** Timed from the page, sampled every 3 s over Chrome's DevTools socket: back from Google at 00:31:57 UTC, account created 00:32:13 to 00:32:25, proof 00:32:25 to 00:34:54 (module start included), proof sent and the device added by 00:35:07; 3 min 10 s in all. Memory from `dumpsys meminfo` every 3 s: 565 MB before the proof, 2,604 MB at the peak, the system never below 2,675 MB available. Chrome was not killed or reclaimed; `lmkd` dropped seven cached apps (83 to 157 MB each) at 00:33:05. The page offered the proof because Chrome reported `deviceMemory` 8 (the cap, on a 12 GB phone) and was cross-origin isolated. This is the first whole Google sign-in with the threaded prover on a phone that a network accepted, and a `prove_jwt` proof of v2.3.1 accepted on chain, which #234 left to be done.
+- **Safari.** No page reading (Apple Events were off during the run), so the proof time is the span from the rise of WebKit's memory (00:42:50) to the transaction's block (00:43:46), minus the time the relayer takes. This Safari reports `WebAssembly.validate` false for memory64, `crossOriginIsolated` true and `SharedArrayBuffer`; the threaded module is what made Safari possible. WebKit kept the memory for two minutes after the Worker ended.
+- **Firefox.** Same method: memory rose at 01:59:32 and the transaction's block is 02:00:03. Firefox was installed for this run and had one tab.
+- **Passkey.** The iPad and the iPhone were offered no Google sign-in (a tablet, and a phone whose Safari reports no memory) and signed in with "Usar una llave de acceso" at once, with no transaction and no new owner. While the passkey transaction was pending on the Mac, the page also showed the `ACCOUNT_FUNDING_CAP` sentence ("Kamui ya pagó todas las transacciones de tu cuenta que permite por ahora. Vuelve a intentarlo en una hora."): most likely a second click while the first add was in flight, refused by the per-account bound of the wallet operation. The first add confirmed. Not re-tested.
+
+Not measured: the thread count the modules actually ran with (taken from the code), Chrome's own memory split between the prover Worker and the page, battery and temperature on the Galaxy, and an Android phone with 8 GB on this release. Popup mode was exercised later the same day from a test page on the `game-starter` preset's origin; the table is in [docs/guide/popup.md](../docs/guide/popup.md#limits).
 
 ## Still required
 
