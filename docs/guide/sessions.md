@@ -330,7 +330,8 @@ import { beginSignMessage, finishSignMessage, pendingRequestKind } from '@starkn
 
 location.assign(beginSignMessage({ keychainUrl, redirectUri: `${location.origin}/`, appName: 'My game', typedData }, localStorage));
 
-// after the redirect back (SDK 0.5.0 and earlier: pendingRequestKind takes the store only):
+// after the redirect back. This needs an SDK later than 0.5.0: up to 0.5.0, pendingRequestKind ignores
+// the fragment, and this code could throw away the answer to a connection approved after an unanswered signature.
 if (pendingRequestKind(localStorage, location.hash) === 'signMessage') {
   try {
     const signed = finishSignMessage(location.hash, localStorage); // { account, chainId, signature } or throws if denied
