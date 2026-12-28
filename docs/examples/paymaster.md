@@ -77,7 +77,7 @@ A paymaster that has run out of credit also shows up as `PAYMASTER_SUBMISSION_UN
 - **Set a spending limit with your paymaster.** A sponsored SNIP-29 request carries no fee limit, so nothing in this code caps what one call costs you.
 - **Several servers need a shared record.** `limits.ts` keeps its two lists in memory. With more than one process, move both to a shared store and make each check and write one atomic step.
 - **Change the network in three places:** `keychainUrl`, `chainId` and the two endpoints. A chain id from another network makes every signature wrong.
-- **Try a call approved with a passkey**, if you use one-off approvals. It costs far more to verify. AVNU's software paid for it in our run; another service [refused it](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).
+- **Try a call approved with a passkey**, if you use one-off approvals. It costs far more to verify. AVNU's software paid for it in our run on Sepolia, and Chipi Pay's service [paid for one on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md#passkey-approvals-through-chipi-pay-28-december-2026) after a fix: it used to ask for more gas than the network allows.
 
 ## What is tested
 
