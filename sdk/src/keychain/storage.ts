@@ -90,8 +90,13 @@ export function saveConnection(connection: Connection, store: KeyValueStore): bo
   return true;
 }
 
-export function forgetConnection(store: KeyValueStore): void {
+/** Removes the connection only: the answers the app still waits for can be read. */
+export function removeConnection(store: KeyValueStore): void {
   store.removeItem(CONNECTION);
+}
+
+export function forgetConnection(store: KeyValueStore): void {
+  removeConnection(store);
   for (const key of Object.values(pendingKeys)) store.removeItem(key);
 }
 

@@ -30,6 +30,7 @@ import {
   type ExecuteApproval,
   type KeyValueStore,
 } from './keychain.js';
+import { removeConnection } from './keychain/storage.js';
 import { sessionSends } from './keychain/sends.js';
 import { sessionSignTypedData, typedDataFelt } from './messages.js';
 import type { SessionWindowOptions } from './outside.js';
@@ -321,7 +322,8 @@ export class KamuiWallet {
     try {
       // A session ends when it expires, when it is revoked, and when the user adds or removes a device.
       if (await isConnectionAlive(connection, this.options.provider)) return connection;
-      if (generation === this.generation) forgetConnection(store);
+      // The session is over; the signature the user just gave is not.
+      if (generation === this.generation) (forApp ? removeConnection : forgetConnection)(store);
       return null;
     } catch (error) {
       // The node could not be asked. Keep the stored session: it may well be alive.

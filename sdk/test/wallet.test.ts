@@ -407,15 +407,17 @@ describe('one-off approvals', () => {
     expect(w.store.getItem('kamui.pending')).toBeNull();
   });
 
-  test('resume leaves the answer to a message the app asked for itself, for finishSignMessage', async () => {
+  test.each([true, false])('resume leaves the answer to a message the app asked for itself, for finishSignMessage (session alive: %p)', async (alive) => {
     const w = await connected();
+    w.node.state.alive = alive;
     const url = beginSignMessage({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/play`, typedData: signInMessage() }, w.store);
     const { id } = JSON.parse(w.store.getItem('kamui.pending.sign')!) as { id: string };
     expect(url).toStartWith(`${KEYCHAIN}/sign#kamui=`);
     const answer = toFragment({ v: 1, id, ok: true, account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1', '0x2'] });
     w.tab.fragment = answer;
     const back = new KamuiWallet(w.options);
-    expect((await back.resume())?.account).toBe(ACCOUNT);
+    expect((await back.resume())?.account).toBe(alive ? ACCOUNT : undefined);
+    expect(loadConnection(w.store) !== null).toBe(alive);
     expect(back.error).toBeNull();
     expect(w.tab.fragment).toBe(answer);
     expect(finishSignMessage(w.tab.fragment, w.store)).toEqual({ account: ACCOUNT, chainId: SEPOLIA, signature: ['0x1', '0x2'] });

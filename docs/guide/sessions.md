@@ -330,12 +330,14 @@ import { beginSignMessage, finishSignMessage, pendingRequestKind } from '@starkn
 
 location.assign(beginSignMessage({ keychainUrl, redirectUri: `${location.origin}/`, appName: 'My game', typedData }, localStorage));
 
-// after the redirect back:
-if (pendingRequestKind(localStorage) === 'signMessage') {
-  const signed = finishSignMessage(location.hash, localStorage); // { account, chainId, signature } or throws if denied
-  history.replaceState(null, '', location.pathname); // a reload must not read it again
+// after the redirect back (SDK 0.5.0 and earlier: pendingRequestKind takes the store only):
+if (pendingRequestKind(localStorage, location.hash) === 'signMessage') {
+  try {
+    const signed = finishSignMessage(location.hash, localStorage); // { account, chainId, signature } or throws if denied
+  } finally {
+    history.replaceState(null, '', location.pathname); // a reload must not read it again
+  }
 }
-
 ```
 
 With `KamuiWallet` or Starknet Start on SDK 0.5.0 or earlier, read the answer before the wallet's `resume()` or `useKamuiReconnect` runs, or it is lost. Later versions leave it in the address for you.
