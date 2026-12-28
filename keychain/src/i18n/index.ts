@@ -12,7 +12,7 @@ import type { Strings } from './strings';
 
 export type { Strings };
 
-/** The tables a native speaker has reviewed, by BCP 47 tag. Adding a language is one file and one line here, once it is reviewed. */
+/** The tables a native speaker has reviewed, by BCP 47 tag. A new language starts in UNREVIEWED: see docs/guide/languages.md. */
 const REVIEWED: Record<string, Strings> = { en, es };
 
 /**
@@ -22,7 +22,8 @@ const REVIEWED: Record<string, Strings> = { en, es };
  */
 const UNREVIEWED: Record<string, Strings> = { ar };
 
-const TABLES: Record<string, Strings> = { ...REVIEWED, ...UNREVIEWED };
+/** Every table, reviewed or not. i18n.test.ts checks each one, so a new language is checked as soon as it is here. */
+export const TABLES: Readonly<Record<string, Strings>> = { ...REVIEWED, ...UNREVIEWED };
 
 export const REVIEWED_LOCALES: readonly string[] = Object.keys(REVIEWED);
 export const UNREVIEWED_LOCALES: readonly string[] = Object.keys(UNREVIEWED);

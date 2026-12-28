@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { describeRequestProblem, type RequestProblem } from '../sdk/src';
 import { explainRequestProblem } from './src/approval-controller';
 import { ltr, plainText } from './src/bidi';
-import { applyLocale, availableLocales, directionFor, pickLocale, setLocale } from './src/i18n';
+import { applyLocale, availableLocales, directionFor, pickLocale, setLocale, TABLES } from './src/i18n';
 import { ar } from './src/i18n/ar';
 import { en } from './src/i18n/en';
 import { es } from './src/i18n/es';
@@ -26,8 +26,10 @@ test('every English value is a non-empty string, or a function that makes one', 
   }
 });
 
-test('no English sentence uses an em dash or an en dash', () => {
-  for (const [key, text] of rendered(en)) expect(/[\u2013\u2014]/.test(text as string), key).toBe(false);
+test('no sentence uses an em dash or an en dash, in any language', () => {
+  for (const [locale, table] of Object.entries(TABLES))
+    for (const [key, text] of rendered(table))
+      expect(/[\u2013\u2014]/.test(text as string), `${locale}.${key}`).toBe(false);
 });
 
 test('the language is the app one when the browser lists it, then the browser ones, each by exact tag then base language, then English', () => {
@@ -60,14 +62,8 @@ test('Arabic, Hebrew, Persian and Urdu are written right to left, in any region'
   for (const tag of ['en', 'es-MX', 'th', 'vi', 'xx', '', 'arn', 'heb']) expect(directionFor(tag)).toBe('ltr');
 });
 
-const TABLES: [string, Strings][] = [
-  ['en', en],
-  ['es', es],
-  ['ar', ar],
-];
-
 test('every table is complete: a non-empty string or a function for every key of en', () => {
-  for (const [locale, table] of TABLES) {
+  for (const [locale, table] of Object.entries(TABLES)) {
     expect(Object.keys(table).sort(), locale).toEqual(Object.keys(en).sort());
     for (const [key, text] of rendered(table)) {
       expect(typeof text, `${locale}.${key}`).toBe('string');
@@ -85,7 +81,7 @@ const parameters = (value: (...args: unknown[]) => unknown) =>
     .filter(Boolean);
 
 test('every translation keeps every value it is given', () => {
-  for (const [locale, table] of TABLES) {
+  for (const [locale, table] of Object.entries(TABLES)) {
     for (const [key, value] of Object.entries(table)) {
       if (typeof value !== 'function') continue;
       const names = parameters(value);
@@ -124,7 +120,7 @@ test("a refused request's problems read in English exactly as the SDK describes 
       setLocale('en');
       const english = explainRequestProblem(problem);
       expect(plainText(english), problem.code).toBe(describeRequestProblem(problem));
-      for (const [locale] of TABLES.filter(([locale]) => locale !== 'en')) {
+      for (const locale of Object.keys(TABLES).filter((tag) => tag !== 'en')) {
         setLocale(locale);
         expect(explainRequestProblem(problem), `${locale} ${problem.code}`).not.toBe(english);
       }

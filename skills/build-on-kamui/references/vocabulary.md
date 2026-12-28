@@ -29,8 +29,8 @@ Rules for a sentence a user reads:
 - Amounts with the token's symbol and decimals from its contract, next to the address when the
   token is not STRK; a token can call itself anything.
 - No exclamation marks, no "oops", no blame on the user.
-- The keychain speaks English, Spanish and Arabic. It uses the language your app passes as `lang`
-  (a BCP 47 tag such as `es` or `es-MX`) and otherwise the browser's, then English. If your app is
+- The hosted keychain speaks English and Spanish (`locales` in its `/config.json`). It uses the
+  language your app passes as `lang` (a BCP 47 tag such as `es` or `es-MX`) when the browser lists
+  it too, and otherwise the browser's, then English. If your app is
   in another language, translate the idea, not the word: "this device's key" is "la clave de este
-  dispositivo", not "device key". Adding a language to the keychain is one file in
-  `keychain/src/i18n/` and one line in its registry (`keychain/README.md`, "Languages").
+  dispositivo", not "device key". To add a language to the keychain, see `docs/guide/languages.md`.

@@ -59,6 +59,7 @@ export default defineConfig({
           { text: 'Presets', link: '/guide/presets' },
           { text: 'Build a game', link: '/guide/games' },
           { text: 'Popup mode', link: '/guide/popup' },
+          { text: 'Languages', link: '/guide/languages' },
           { text: 'Coding agents', link: '/guide/agents' },
           { text: 'Status and limitations', link: '/guide/limitations' },
         ],
