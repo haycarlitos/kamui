@@ -178,15 +178,9 @@ browser gets the Arabic table right to left, and an app in Hebrew gets English l
 until there is a Hebrew table. There is no language switcher: the app or the browser decides.
 `/config.json` lists the available tables in `locales`.
 
-**Adding a language.** Copy `src/i18n/es.ts` to `src/i18n/<tag>.ts`, translate every value and
-keep every parameter, then add the table to `UNREVIEWED` in `src/i18n/index.ts`, and move it to
-`REVIEWED` once a native speaker has read it. That is all: the typecheck finds anything missing,
-`/config.json` lists it where it is served, and `i18n.test.ts` checks it like the others. Follow [the vocabulary](../skills/build-on-kamui/references/vocabulary.md): translate the
-idea, not the word, say what happened and then what to do, no exclamation marks, no blame, and
-no em dash or en dash. A function value takes already formatted values; a counted one
-(`(count: number, n: string)`) gets the count for agreement and `n`, its digits in the page's
-language (`ar.ts` picks Arabic's plural forms with `Intl.PluralRules`). For a right-to-left
-language, `directionFor` in `src/i18n/index.ts` must list its base tag.
+**Adding a language.** Follow [Languages](../docs/guide/languages.md#add-a-language): one table in
+`src/i18n/`, one line in `UNREVIEWED` in `src/i18n/index.ts`, and a review by a native speaker
+before it moves to `REVIEWED`. `i18n.test.ts` checks every registered table.
 
 **Bidi rules for values.** A machine value (an address, a felt, a hash, an amount with its token,
 an origin, a chain id, calldata) is always drawn left to right and isolated from the sentence

@@ -8,6 +8,7 @@ Found a vulnerability? Do not open an issue or a pull request: follow [SECURITY.
 
 - **A bug or a small fix:** open a pull request, or an [issue](https://github.com/starknet-innovation/kamui/issues) if you do not have a fix.
 - **A larger change**, or one to the contracts, the [keychain protocol](docs/reference/protocol.md) or what a user approves: open an issue first, so the approach is agreed before you write it.
+- **A language for the keychain:** follow [Languages](docs/guide/languages.md#add-a-language).
 - **A preset for your app:** follow [presets/README.md](presets/README.md).
 - **Building an app on Kamui** needs no change here: start with the [developer docs](https://starknet-innovation.github.io/kamui/).
 
