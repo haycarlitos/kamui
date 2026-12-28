@@ -60,13 +60,15 @@ class Kamui {
     }
 
     const current = fresh ?? loadConnection(localStorage);
-    if (current && (await isConnectionAlive(current, provider))) {
-      this.connection = current;
-      this.status = 'connected';
-    } else {
-      forgetConnection(localStorage);
-      this.status = 'disconnected';
+    try {
+      const alive = current !== null && (await isConnectionAlive(current, provider));
+      if (current && !alive) forgetConnection(localStorage);
+      this.connection = alive ? current : null;
+    } catch (error) {
+      // The node did not answer, which says nothing about the session: keep it for the next load.
+      this.error = `could not check the session: ${(error as Error).message}`;
     }
+    this.status = this.connection ? 'connected' : 'disconnected';
   }
 
   connect() {

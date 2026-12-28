@@ -24,7 +24,10 @@ export async function POST(request: Request): Promise<Response> {
   if (!body || typeof body.account !== 'string' || !Array.isArray(body.calldata) || body.calldata.length > 600) {
     return Response.json({ error: 'BAD_REQUEST' }, { status: 400 });
   }
+  return forward(body.account, body.calldata);
+}
 
+export async function forward(account: string, calldata: unknown[]): Promise<Response> {
   const upstream = await fetch(KAMUI_SPONSOR_URL, {
     method: 'POST',
     headers: {
@@ -32,9 +35,13 @@ export async function POST(request: Request): Promise<Response> {
       'x-kamui-app-key': APP_KEY,
       'x-kamui-sponsor-token': SPONSOR_TOKEN,
     },
-    body: JSON.stringify({ account: body.account, calldata: body.calldata }),
+    body: JSON.stringify({ account, calldata }),
     signal: AbortSignal.timeout(40_000),
   });
-  // { transaction_hash } on success, { error: CODE } otherwise.
-  return new Response(upstream.body, { status: upstream.status, headers: { 'content-type': 'application/json' } });
+  // { transaction_hash } on success, { error: CODE } otherwise. `retry-after` says how long a spent
+  // budget lasts: the SDK reads it into the error's `retryAfterMs`.
+  const headers = new Headers({ 'content-type': 'application/json' });
+  const retryAfter = upstream.headers.get('retry-after');
+  if (retryAfter) headers.set('retry-after', retryAfter);
+  return new Response(upstream.body, { status: upstream.status, headers });
 }

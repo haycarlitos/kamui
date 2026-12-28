@@ -77,18 +77,26 @@ export function KamuiProvider({ children }: { children: ReactNode }) {
     const current = fresh ?? loadConnection(store());
     if (!current) return setStatus('disconnected');
     // A session ends when it expires, when it is revoked, and when the user adds or removes a device.
-    isConnectionAlive(current, provider).then((alive) => {
-      if (!alive) forgetConnection(store());
-      setConnection(alive ? current : null);
-      setStatus(alive ? 'connected' : 'disconnected');
-    });
+    isConnectionAlive(current, provider).then(
+      (alive) => {
+        if (!alive) forgetConnection(store());
+        setConnection(alive ? current : null);
+        setStatus(alive ? 'connected' : 'disconnected');
+      },
+      (failed: Error) => {
+        // The node did not answer, which says nothing about the session: keep it for the next load.
+        setError(`could not check the session: ${failed.message}`);
+        setStatus('disconnected');
+      },
+    );
   }, []);
 
   // Told once when the session ends later on, without asking the account before every call.
   useEffect(() => {
     if (!connection) return;
-    return watchSession(connection, provider, () => {
-      forgetConnection(store());
+    return watchSession(connection, provider, (end) => {
+      // Replaced: renewed elsewhere, perhaps in another tab that still needs what is in the store.
+      if (end.reason !== 'replaced') forgetConnection(store());
       setConnection(null);
       setStatus('disconnected');
     });
