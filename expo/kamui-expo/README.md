@@ -14,7 +14,7 @@
 | Create an account | **On most phones, no.** The first sign-in makes a proof that needs a computer, or Chrome on an Android phone that reports 8 GB of memory. Not tried from inside an app |
 | Add this phone to an account with Google | **On most phones, no**, for the same reason |
 
-So most new users start on a computer: they create the account at the keychain and add a passkey there. The passkey reaches the phone if their password manager syncs it (iCloud Keychain, Google Password Manager). An account that has no passkey, and no key in that phone's browser, cannot connect from the phone. Say this in your app before the user taps Connect. Creating accounts on phones waits for a prover that phones can run.
+So most new users start on a computer: they create the account at the keychain and add a passkey there. The passkey reaches the phone if their password manager syncs it (iCloud Keychain, Google Password Manager). An account that has no passkey, and no key in that phone's browser, cannot connect from the phone. Say this in your app before the user taps Connect. On other phones, creating an account waits for a prover they can run.
 
 ## Requirements
 

@@ -62,6 +62,6 @@ These are the steps for a new current class. Offering an upgrade in place also n
 3. Restart the backend and the keychain. The backend's recovery database is bound to `chainId:classHash`; a binding to a legacy class opens as it is, and is logged as `recovery_db_legacy_binding` with both values. It is not rewritten, so the previous image still opens the database if the deployment is rolled back; keep that class in the legacy list for as long as the database is bound to it. A binding to a class that is neither is still refused (`RECOVERY_DB_NETWORK_MISMATCH`).
 4. Keep the old class in the legacy list for as long as you want its users to be able to sign in and move. Removing it leaves their accounts on the chain, reachable through any SDK, but the keychain and the backend stop serving them.
 
-## What this does not do
+## What a move does not do
 
 Owners, guardians and sessions are not copied: each is bound to the account address and the owner anchor, and copying them would need a contract change. Tokens outside the list, and anything that is not an ERC20 balance, stay where they are; a user moves those with any wallet that can sign for the old account. The user pays nothing; the move is sponsored only toward the user's own new account.
