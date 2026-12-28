@@ -1,6 +1,6 @@
 # Your own paymaster
 
-This example pays for your players' calls with a [SNIP-29](https://github.com/starknet-io/SNIPs/blob/master/SNIPS/snip-29.md) paymaster account of your own, instead of Kamui's `/sponsor`. You need no app key, no approval and no budget from Kamui. [Sponsorship](/guide/sponsorship#paying-with-your-own-paymaster) explains when to choose this and what stays with Kamui.
+This example pays for your players' calls with a [SNIP-29](https://github.com/starknet-io/SNIPs/blob/master/SNIPS/snip-29.md) paymaster account of your own, instead of Kamui's `/sponsor`. **On mainnet this is how an app pays.** You need no app key, no approval and no budget from Kamui. [Sponsorship](/guide/sponsorship#paying-with-your-own-paymaster) explains when to choose this and what stays with Kamui.
 
 ```
 browser ── signed call ──▶ your route: who, what, how often ── + your key ──▶ your paymaster ──▶ Starknet
@@ -17,8 +17,8 @@ The full files are in [`docs/snippets/paymaster`](https://github.com/starknet-in
 
 ## Before you start
 
-- Install `@starknetfoundation/kamui-sdk` 0.4.0 or later and `starknet@11.12.0`, as in the [Quickstart](/guide/quickstart#_1-add-the-sdk).
-- Get an API key from a paymaster that sponsors calls. With AVNU, [make one in its portal](https://docs.avnu.fi/docs/paymaster/gasfree); its Sepolia endpoint is `https://sepolia.paymaster.avnu.fi`.
+- Install a version of `@starknetfoundation/kamui-sdk` later than 0.4.0 and `starknet@11.12.0`, as in the [Quickstart](/guide/quickstart#_1-add-the-sdk). With 0.4.0, AVNU's service refuses every call that has arguments.
+- Get an API key from a paymaster that sponsors calls. With AVNU, [make one in its portal](https://docs.avnu.fi/docs/paymaster/gasfree); its endpoints are `https://sepolia.paymaster.avnu.fi` and, for mainnet, `https://starknet.paymaster.avnu.fi`.
 - Have a login of your own. The route needs to know which player is asking.
 
 ## The browser
@@ -77,10 +77,25 @@ A paymaster that has run out of credit also shows up as `PAYMASTER_SUBMISSION_UN
 - **Set a spending limit with your paymaster.** A sponsored SNIP-29 request carries no fee limit, so nothing in this code caps what one call costs you.
 - **Several servers need a shared record.** `limits.ts` keeps its two lists in memory. With more than one process, move both to a shared store and make each check and write one atomic step.
 - **Change the network in three places:** `keychainUrl`, `chainId` and the two endpoints. A chain id from another network makes every signature wrong.
-- **Try a call approved with a passkey**, if you use one-off approvals. It costs far more to verify, and one service [refused it](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).
+- **Try a call approved with a passkey**, if you use one-off approvals. It costs far more to verify. AVNU's software paid for it in our run; another service [refused it](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).
 
 ## What is tested
 
 On 24 December 2026 the server files ran end to end on a local devnet, with `KamuiWallet`, the real account contract and a stand-in paymaster that submits what it is given: calls landed, a call posted twice was paid for once, a visitor who was not signed in was refused, and of eight calls started together the six within the limit landed and two got `RATE_LIMITED`. The test is [`docs/tests/paymaster-devnet.test.ts`](https://github.com/starknet-innovation/kamui/blob/main/docs/tests/paymaster-devnet.test.ts).
 
-**Not tested:** these files against a real paymaster service, and `play.ts` in a browser (its handling of results was checked with fakes). Kamui's own backend has sent the same kind of request through [AVNU on Sepolia and another service on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).
+On 28 December 2026 they ran against AVNU's own open source paymaster, version 1.6.0, which we hosted ourselves: first beside a local fork of Sepolia, with an account of the class that Kamui's site uses, then on the public Sepolia network, with an account of a newer class that the site does not use yet. It paid for session calls (one, then five started together), one-off calls approved with a device key, with and without arguments, and a one-off call approved with a passkey. It refused a wrong key. The script is [`docs/tests/paymaster-service.ts`](https://github.com/starknet-innovation/kamui/blob/main/docs/tests/paymaster-service.ts). These are from the public network:
+
+| Call | L2 gas | Fee paid, STRK |
+|---|---:|---:|
+| [Session call](https://sepolia.voyager.online/tx/0x49161f6020b5fdbb7e7d37dc8db8257ed5e43c3c256b6c112434928a215ea6) | 2.5 million | 0.040 |
+| [One-off call, device key](https://sepolia.voyager.online/tx/0x730cd4bec2f8a251ffd9df0c4dbe4e8d79ee8afbe671ad73d54ef05aafff3cd) | 2.3 million | 0.037 |
+| [One-off call, passkey](https://sepolia.voyager.online/tx/0x6fc1d04ec0bba5d29b38b7defc8a1f0ca6952373b2ec427840ef48eeb9dbb6f) | 90 million | 1.417 |
+
+**The first run on the public network failed one check.** With AVNU's default settings, four of the five calls started together landed. The fifth was refused with error 156, `lock is unavailable`, which the player's app sees as `PAYMASTER_SUBMISSION_UNCERTAIN`: the setup makes two relayers, and a call waits one second for a free one. With `relayers.lock.retry_timeout` at 10, every check passed. If you host it yourself:
+
+- Raise `relayers.lock.retry_timeout`, and add relayers for a busy game.
+- Raise `starknet.timeout`, one second by default, when your node is slow.
+
+The run on the fork found that SDK 0.4.0 wrote arguments in decimal. AVNU's hosted service on Sepolia refuses that form with the same error, and reads the corrected one.
+
+**Not tested:** a call paid for by AVNU's hosted service, which needs an API key and may have other limits on calls sent together, anything on mainnet with these files, and `play.ts` in a browser (its handling of results was checked with fakes). Kamui's own backend has sent the same kind of request through [AVNU on Sepolia and another service on mainnet](https://github.com/starknet-innovation/kamui/blob/main/services/backend/PAYMASTER.md).
