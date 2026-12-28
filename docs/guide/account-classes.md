@@ -45,7 +45,7 @@ When one is offered, nothing happens to an account by itself:
 
 1. The Foundation announces the move from one class to another in a list on the chain. It can be used 48 hours later, and withdrawn at any time.
 2. An owner of the account approves it in the keychain. Another 48 hours start.
-3. Until it is carried out, any owner can cancel it. Any change of the owners ends it, and so do 14 days. Guardians cannot cancel it.
+3. Until it is carried out, any owner can cancel it. Any change of the owners ends it. It also expires 14 days after that second wait, so 16 days after the owner approved it. Guardians cannot cancel it.
 4. After both waits, anyone can carry it out. The new class must be a Kamui account of a higher version, and the account compares its identity, login state, owners and guardians before and after: a difference undoes everything.
 
 The comparison finds mistakes, not bad intent. An owner who approves an upgrade trusts the new class with the account. [contracts/README.md](https://github.com/starknet-innovation/kamui/blob/main/contracts/README.md#upgrades) says what the comparison covers.

@@ -77,7 +77,7 @@ An account moves to a later class in place: same address, same storage.
 
 1. The admin of the version list announces the move `(from, to)`. It can be used 48 hours later, and withdrawn at any time.
 2. Any owner calls `propose_upgrade`. The move must be on the list. The new class is not asked anything yet. Another 48 hours start. `UpgradeProposed` names the class.
-3. Any owner can cancel. Any change of owners ends the proposal, and it expires after 14 days. Guardians cannot cancel it.
+3. Any owner can cancel. Any change of owners ends the proposal, and it expires 14 days after its 48 hours have passed, so 16 days after it was made. Guardians cannot cancel it.
 4. After both delays anyone can call `execute_upgrade`. The new class must be a Kamui account with a higher version, or the call reverts. The class is replaced, the new class runs its migration once, and the account compares identity, login state, owners and guardians before and after. A difference undoes everything.
 
 Login proofs based at or before the block of the upgrade are refused afterwards (`UPGRADED_SINCE_PROOF`). An account with no owner cannot approve an upgrade. The comparison calls the views of the new class, so it finds mistakes in an honest class; it is no protection against a dishonest one. It covers a waiting recovery of either kind, and that ended sessions stay ended. It does not cover session records, spending policies, used nonces, the owner counter, the last guardian recovery time or waiting proposals: compare the storage names of both classes for those.
