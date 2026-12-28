@@ -2,7 +2,7 @@
 
 Cairo contracts for the Kamui account. Not audited: keep only what you can afford to lose on an account.
 
-This source is the next account class, which is not deployed. The class live on Starknet mainnet and Sepolia is an earlier one: see the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
+This source is version 2 of the account class, which the hosted keychains do not serve. They create accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`), and still serve the class before it, which cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
 
 ## What is here
 
@@ -184,7 +184,7 @@ Declaring version 2 takes a request of about 2.1 MB. One public Sepolia node ref
 
 ## First Sepolia runs (November 2026, earlier classes)
 
-The class before this one has run on mainnet since 15 December 2026: see the [runbook](docs/mainnet-foundation-registry.md#go-live-15-december-2026). The runs below used earlier classes.
+The class before version 1 has run on mainnet since 15 December 2026: see the [runbook](docs/mainnet-foundation-registry.md#go-live-15-december-2026). The runs below used earlier classes.
 
 On 2026-11-12 the class at commit `ac8e8a8` was declared on Sepolia (`0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc`) and run end to end with a real proof: a login, an owner adding and removing a key, an owner-approved session with a spending policy, and sponsored and self-paid session transactions, with the refusals checked. An earlier class (commit `f067f32`, before the spending policy) was run the same way with two logins. Results are in [`spikes/s1/results/RESULTS.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/RESULTS.md) (archived) (runs 3 and 4).
 

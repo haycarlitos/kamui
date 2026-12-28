@@ -215,7 +215,7 @@ The relayer sends `execute_upgrade`, which the account accepts from anyone once 
 
 ### `/recovery/login`: finishing a login that waited
 
-For an account whose owners set a waiting period for logins (account class version 2, on no network yet).
+For an account whose owners set a waiting period for logins (account class version 2, which the hosted keychains do not serve yet).
 
 | Code | Status | Meaning |
 |---|---|---|
