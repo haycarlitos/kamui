@@ -39,6 +39,18 @@ const KamuiContext = createContext<KamuiState | null>(null);
 const store = () => window.localStorage;
 const here = () => `${window.location.origin}${window.location.pathname}`;
 
+/** The one-off approval in `fragment`, or null when it answers something else. Throws if the user refused it. */
+function readApproval(fragment: string) {
+  if (pendingRequestKind(store()) !== 'execute') return null;
+  try {
+    return finishExecute(fragment, store());
+  } catch (error) {
+    // Still pending: the user left that approval unanswered, and this answers a later request.
+    if (pendingRequestKind(store()) === 'execute') return null;
+    throw error;
+  }
+}
+
 /**
  * Reads the keychain's answer from the URL fragment, once per page load, and removes it from the
  * address bar. Kept outside React so StrictMode's double effects cannot read it twice, nor send an
@@ -50,13 +62,10 @@ function readAnswer() {
   answer = { connection: null, executed: Promise.resolve(null), error: null };
   const fragment = window.location.hash;
   try {
-    if (pendingRequestKind(store()) === 'execute') {
-      const approved = finishExecute(fragment, store());
-      // The keychain signed it and sent nothing: your sponsor route sends it, like a session call.
-      answer.executed = approved?.call ? sponsor(SPONSOR_URL, approved.call) : Promise.resolve(approved?.transactionHash ?? null);
-    } else {
-      answer.connection = finishConnect(fragment, store());
-    }
+    const approved = readApproval(fragment);
+    // The keychain signed it and sent nothing: your sponsor route sends it, like a session call.
+    if (approved) answer.executed = approved.call ? sponsor(SPONSOR_URL, approved.call) : Promise.resolve(approved.transactionHash);
+    else answer.connection = finishConnect(fragment, store());
   } catch (error) {
     answer.error = (error as Error).message;
   }
@@ -85,7 +94,8 @@ export function KamuiProvider({ children }: { children: ReactNode }) {
       },
       (failed: Error) => {
         // The node did not answer, which says nothing about the session: keep it for the next load.
-        setError(`could not check the session: ${failed.message}`);
+        // A failed send is the more important message.
+        setError((earlier) => earlier ?? `could not check the session: ${failed.message}`);
         setStatus('disconnected');
       },
     );

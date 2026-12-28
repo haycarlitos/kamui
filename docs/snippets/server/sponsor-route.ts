@@ -24,10 +24,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!body || typeof body.account !== 'string' || !Array.isArray(body.calldata) || body.calldata.length > 600) {
     return Response.json({ error: 'BAD_REQUEST' }, { status: 400 });
   }
-  return forward(body.account, body.calldata);
-}
 
-export async function forward(account: string, calldata: unknown[]): Promise<Response> {
   const upstream = await fetch(KAMUI_SPONSOR_URL, {
     method: 'POST',
     headers: {
@@ -35,7 +32,7 @@ export async function forward(account: string, calldata: unknown[]): Promise<Res
       'x-kamui-app-key': APP_KEY,
       'x-kamui-sponsor-token': SPONSOR_TOKEN,
     },
-    body: JSON.stringify({ account, calldata }),
+    body: JSON.stringify({ account: body.account, calldata: body.calldata }),
     signal: AbortSignal.timeout(40_000),
   });
   // { transaction_hash } on success, { error: CODE } otherwise. `retry-after` says how long a spent

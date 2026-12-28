@@ -58,6 +58,43 @@ test('an approved transaction is sent, once, and leaves the address', async () =
   expect(fetched).toHaveBeenCalledTimes(1);
 });
 
+test('an approval the user left unanswered does not lose a later connection, or its refusal', async () => {
+  const later = {
+    ...request,
+    validUntil: Math.floor(Date.now() / 1000) + 3600,
+    maxCalls: 1,
+    calls: [{ to: '0x4', entrypoint: 'move' }],
+  };
+  beginExecute({ ...request, calls: [call], send: 'app' }, localStorage);
+  beginConnect(later, localStorage);
+  location.hash = toFragment({
+    v: 1,
+    id: pendingId('kamui.pending'),
+    ok: true,
+    account: '0x1',
+    chainId: '0x2',
+    classHash: '0x3',
+  });
+  const page = await start();
+  expect(page?.error).toBeNull();
+  expect(page?.connection?.account).toBe('0x1');
+
+  beginConnect(later, localStorage);
+  location.hash = toFragment({ v: 1, id: pendingId('kamui.pending'), ok: false, error: 'denied by the user' });
+  expect((await start())?.error).toBe('keychain: denied by the user');
+});
+
+test('a refused approval is reported', async () => {
+  beginExecute({ ...request, calls: [call], send: 'app' }, localStorage);
+  location.hash = toFragment({
+    v: 1,
+    id: pendingId('kamui.pending.execute'),
+    ok: false,
+    error: 'cancelled by the user',
+  });
+  expect((await start())?.error).toBe('keychain: cancelled by the user');
+});
+
 test('a refusal is reported and leaves the address', async () => {
   beginConnect(
     {

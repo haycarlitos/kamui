@@ -19,11 +19,26 @@ const redirectUri = `${location.origin}/`;
 
 export type Start = {
   connection: Connection | null;
-  /** The hash of a transaction approved before the page came back, once it is sent. Null when there was none. */
+  /**
+   * The hash of a transaction approved before the page came back, once it is sent. Null when there
+   * was none. Rejects if it could not be sent: `error` does not say so.
+   */
   sent: Promise<string | null>;
   /** Why the keychain said no, or null. */
   error: string | null;
 };
+
+/** The one-off approval in `answer`, or null when it answers something else. Throws if the user refused it. */
+function readApproval(answer: string) {
+  if (pendingRequestKind(localStorage) !== 'execute') return null;
+  try {
+    return finishExecute(answer, localStorage);
+  } catch (error) {
+    // Still pending: the user left that approval unanswered, and this answers a later request.
+    if (pendingRequestKind(localStorage) === 'execute') return null;
+    throw error;
+  }
+}
 
 /** Call this first, once per load, on the page `redirectUri` names. Null means this window is the popup: draw nothing else. */
 export function start(): Start | null {
@@ -37,12 +52,9 @@ export function start(): Start | null {
   // Out of the address bar first: a reload must not read it again.
   if (answer.includes('kamui=')) history.replaceState(null, '', location.pathname + location.search);
   try {
-    if (pendingRequestKind(localStorage) === 'execute') {
-      const approved = finishExecute(answer, localStorage);
-      if (approved) page.sent = approved.call ? sponsor(SPONSOR_URL, approved.call) : Promise.resolve(approved.transactionHash);
-    } else {
-      page.connection = finishConnect(answer, localStorage);
-    }
+    const approved = readApproval(answer);
+    if (approved) page.sent = approved.call ? sponsor(SPONSOR_URL, approved.call) : Promise.resolve(approved.transactionHash);
+    else page.connection = finishConnect(answer, localStorage);
   } catch (error) {
     page.error = (error as Error).message;
   }
