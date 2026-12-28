@@ -333,8 +333,12 @@ location.assign(beginSignMessage({ keychainUrl, redirectUri: `${location.origin}
 // after the redirect back:
 if (pendingRequestKind(localStorage) === 'signMessage') {
   const signed = finishSignMessage(location.hash, localStorage); // { account, chainId, signature } or throws if denied
+  history.replaceState(null, '', location.pathname); // a reload must not read it again
 }
+
 ```
+
+With `KamuiWallet` or Starknet Start on SDK 0.5.0 or earlier, read the answer before the wallet's `resume()` or `useKamuiReconnect` runs, or it is lost. Later versions leave it in the address for you.
 
 The typed data must be SNIP-12 revision 1 with the account's `chainId` in its domain. The keychain never signs an outside execution as a message. Verify the answer with `verifyMessageSignature` before relying on it.
 

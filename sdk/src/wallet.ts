@@ -273,7 +273,8 @@ export class KamuiWallet {
    * result): reads the keychain's answer from the URL fragment if the user just came back, removes
    * it from the address bar, loads the stored connection and checks on chain that the session is
    * still alive. A transaction the user approved and the keychain handed back is sent here
-   * through `sponsor`. Never redirects and never throws: a refusal, or a failed send, is in
+   * through `sponsor`. The answer to a `beginSignMessage` of the app's own is left where it is,
+   * for `finishSignMessage`. Never redirects and never throws: a refusal, or a failed send, is in
    * `error`.
    */
   resume(): Promise<Connection | null> {
@@ -295,17 +296,18 @@ export class KamuiWallet {
     const fragment = page.fragment();
     let fresh: Connection | null = null;
     let approval: ExecuteApproval | null = null;
+    // The answer to a message the app asked for with `beginSignMessage` is the app's to read.
+    let forApp = false;
     try {
-      if (pendingRequestKind(store) === 'execute') {
-        approval = finishExecute(fragment, store);
-      } else {
-        fresh = finishConnect(fragment, store);
-      }
+      const kind = pendingRequestKind(store, fragment);
+      if (kind === 'signMessage') forApp = true;
+      else if (kind === 'execute') approval = finishExecute(fragment, store);
+      else fresh = finishConnect(fragment, store);
     } catch (error) {
       this.resumeError = (error as Error).message;
     }
     // Out of the address bar before sending: a reload must not read the answer again.
-    if (fragment.includes('kamui=')) page.clearFragment();
+    if (!forApp && fragment.includes('kamui=')) page.clearFragment();
     if (approval) {
       try {
         await this.deliver(approval);
