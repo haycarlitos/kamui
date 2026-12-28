@@ -23,7 +23,7 @@ file is taken from the docs' type-checked snippets; prefer those files over memo
   (Sepolia). No app has a sponsor budget on mainnet yet, so `/sponsor` refuses every call there.
 - **Redirects by default.** The app navigates to the keychain and the answer comes back in the
   URL fragment of `redirectUri`. The page reloads. Popup mode is opt-in (`connectWithPopup`), is
-  tested in Chrome and WebKit but not verified in Firefox, and the redirect flow must still work as the fallback.
+  verified in Chrome, Safari, Firefox and Chrome on Android with an account already signed in, and the redirect flow must still work as the fallback.
 - **The session key lives in your app's store** (`localStorage` in a browser, a file for a bot),
   under `kamui.*` keys. It never goes to the keychain or to your server.
 - **The account enforces the session on chain.** Scope, expiry, call count and spending limits

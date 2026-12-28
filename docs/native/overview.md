@@ -3,7 +3,7 @@
 Kamui is built for the web first. This page sets out how native apps (iOS, Android, React Native, Capacitor, game engines) will connect, and **what is missing today**. For Expo and React Native there is a [package and a complete example](/examples/expo). The other flows are not supported yet.
 
 ::: danger New users still need a computer
-The blocker is sign-in on phones: a user's first sign-in on a device makes a zero-knowledge proof in the browser, and that prover needs a recent browser **on a computer** with memory64 and several GB of memory. Mobile browsers are not offered it today (one Android phone made the proof in a measurement run, with almost no memory to spare), and there is no server fallback. A user who has never signed in on that phone cannot complete the flow, unless they added a passkey on a computer and their password manager syncs it to the phone: "Use a passkey" then signs them in without a proof. That has not been tested on a real phone, nor inside `ASWebAuthenticationSession` or a Custom Tab, and a new user still cannot create an account on a phone.
+The blocker is sign-in on phones: a user's first sign-in on a device makes a zero-knowledge proof in the browser, and that prover needs several GB of memory and either memory64 or the threaded module on a cross-origin isolated page. On a phone it is offered only in Chrome on Android when the browser reports 8 GB: one 12 GB phone created an account on mainnet that way in about three minutes, with Chrome at 2.6 GB. iPhones, iPads and smaller phones are not offered it, and there is no server fallback. A user who has never signed in on such a phone cannot complete the flow, unless they added a passkey on a computer and their password manager syncs it to the phone: "Use a passkey" then signs them in without a proof. That was tested on an iPad and an iPhone against mainnet with a passkey added in Safari on a Mac, but not inside `ASWebAuthenticationSession` or a Custom Tab, and a new user still cannot create an account on an iPhone or iPad.
 :::
 
 ## Connection flows
@@ -22,7 +22,7 @@ Status and gaps:
 
 | Need | Today |
 |---|---|
-| Sign-in on a phone the user has not used before | **New account: blocked**, the browser prover needs a computer. **Existing account**: a passkey added on a computer and synced to the phone signs in without a proof (untested on a real phone) |
+| Sign-in on a phone the user has not used before | **New account: only an Android phone whose Chrome reports 8 GB** is offered the proof (one 12 GB phone created an account on mainnet in about three minutes); iPhones, iPads and smaller phones are blocked. **Existing account**: a passkey added on a computer and synced to the phone signs in without a proof (tested on an iPad Air and an iPhone 12 against mainnet) |
 | Custom URL schemes (`mygame://kamui`) as `redirectUri` | **Refused**. Only `https:` (or `http:` on a loopback host) |
 | Opening the keychain URL directly from the app | **Refused**: no referrer. Needs a bounce page on your domain |
 | Native session signing (Swift, Kotlin, Rust, C#) | **No SDK**. You implement Stark ECDSA, the SNIP-12 outside-execution hash and Kamui's session signature yourself (see [Protocol](/reference/protocol#signing-session-calls)) |

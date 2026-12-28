@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainLocales, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, proverSetting, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting, encoded } from './server-config';
+import { budgetWait, chunked, chainIdFelt, chainProfile, forwardedFor, hstsHeader, rpcChainCheck, keychainLocales, keychainOrigin, MAINNET_PROVER_RPC, MAINNET_PROVER_RPC_FALLBACK, PROVERS, proverSetting, SEPOLIA_PROVER_RPC, SEPOLIA_PROVER_RPC_FALLBACK, trustProxySetting, encoded } from './server-config';
 import { ETH_TOKEN, STRK_TOKEN } from '@kamui/shared/account-classes';
 
 test('local dev uses its listening port and public mode uses only the explicit HTTPS origin', () => {
@@ -115,7 +115,7 @@ test('KEYCHAIN_HSTS=true puts Strict-Transport-Security on every response, 404s 
 // The page, its Workers and everything a Worker loads: one response without the headers and threads fail.
 // Cross-Origin-Opener-Policy cuts the opener of popup mode, so only the page that proves has it, and
 // only in a browser without Document-Isolation-Policy.
-test.each([['v2.3.0', 'isolate-and-require-corp'], ['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: isolation headers on every response are %s', async (prover, policy) => {
+test.each([['v2.3.1', 'isolate-and-require-corp'], ['v2.3.0', 'isolate-and-require-corp'], ['v2.2.0', 'isolate-and-require-corp'], ['v2.1.0', 'isolate-and-require-corp'], ['v2.0.1', null], ['', null]])('KEYCHAIN_PROVER=%s: isolation headers on every response are %s', async (prover, policy) => {
   const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('reserved') });
   const port = reservation.port!;
   reservation.stop(true);
@@ -133,7 +133,7 @@ test.each([['v2.3.0', 'isolate-and-require-corp'], ['v2.2.0', 'isolate-and-requi
     }
     if (!ready) throw new Error('Test keychain server did not become ready');
     const assets = PROVERS[proverSetting(prover)].assets;
-    for (const path of ['/', '/connect', '/callback', '/config.json', '/main.js', '/execution-worker.js', '/style.css', '/live', '/nope', '/api/metrics', '/api/live', `${assets}public-prover-worker.mjs`, `${assets}prover-thread-worker.mjs`, `${assets}sequencer-prover.wasm`, `${assets}nope.wasm`]) {
+    for (const path of ['/', '/connect', '/callback', '/config.json', '/main.js', '/execution-worker.js', '/prover-worker.js', '/style.css', '/live', '/nope', '/api/metrics', '/api/live', `${assets}public-prover-worker.mjs`, `${assets}prover-thread-worker.mjs`, `${assets}sequencer-prover.wasm`, `${assets}nope.wasm`]) {
       const response = await fetch(`http://127.0.0.1:${port}${path}`);
       await response.body?.cancel();
       expect(response.headers.get('document-isolation-policy')).toBe(policy);
@@ -201,6 +201,7 @@ test('public proxy admits only reviewed API methods and exact paths', async () =
 test('proxy forwards a caller sponsor credential only to the routes of the app itself and strips upstream secret headers', async () => {
   const seen: (string | null)[] = [];
   const backend = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    if (request.url.endsWith('/relay')) return Response.json({ error: 'ACCOUNT_FUNDING_CAP' }, { status: 429, headers: { 'retry-after': '68400', 'set-cookie': 'must-not-forward' } });
     seen.push(request.headers.get('x-kamui-sponsor-token'));
     return Response.json({ ok: true }, { headers: { 'x-kamui-sponsor-token': 'must-not-reflect', 'set-cookie': 'must-not-forward' } });
   } });
@@ -224,9 +225,20 @@ test('proxy forwards a caller sponsor credential only to the routes of the app i
       expect(await response.json()).toEqual({ok:true});
     }
     expect(seen).toEqual(['fixture-server-token','fixture-server-token','fixture-server-token',null,null]);
+    // How long a spent budget lasts is the one upstream header that passes.
+    const spent=await fetch(`http://127.0.0.1:${port}/api/relay`, { method:'POST', body:'{}' });
+    expect(spent.status).toBe(429);
+    expect(spent.headers.get('retry-after')).toBe('68400');
+    expect(spent.headers.get('set-cookie')).toBeNull();
     expect((await fetch(`http://127.0.0.1:${port}/api/metrics`)).status).toBe(404);
   } finally { child.kill(); await child.exited; backend.stop(true); }
 },10_000);
+
+test('the wait of a 429 passes the proxy as digits only, and that of any other answer does not', () => {
+  const wait = (status: number, value?: string) => budgetWait(new Response(null, { status, headers: value === undefined ? {} : { 'retry-after': value } }));
+  expect(wait(429, '68400')).toEqual({ 'retry-after': '68400' });
+  for (const [status, value] of [[429, undefined], [429, 'Mon, 28 Dec 2026 01:38:00 GMT'], [429, '-1'], [503, '60'], [200, '60']] as const) expect(wait(status, value)).toEqual({});
+});
 
 test('KEYCHAIN_TRUST_PROXY: production ignores X-Forwarded-For unless told, true appends, a number picks one hop', () => {
   expect(trustProxySetting(undefined, true)).toEqual({ mode: 'none' });

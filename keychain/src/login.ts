@@ -1,5 +1,6 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
-import { browserProver, assertBrowserProvingSupported, onPhone, proverBuild, provingRuntimeAvailable, provingSupported, type ProofArtifact, type ProofMetrics } from './proving';
+import { browserProver, assertBrowserProvingSupported, canRunProver, onPhone, proverBuild, provingRuntimeAvailable, provingSupported, startProving, type ProofArtifact, type ProofMetrics } from './proving';
+import type { EarlyWorkers } from './early-workers';
 import { beginProving, diedWhileProving } from './proving-session';
 import { chainIdFelt, hasThreads } from '../server-config';
 import {
@@ -715,6 +716,9 @@ export async function finishLogin(): Promise<'measured' | void> {
   return finishLoginHeld();
 }
 
+const startProvingEarly = () =>
+  config.proverReady && canRunProver(config.prover) ? startProving(config.prover) : undefined;
+
 async function finishLoginHeld(): Promise<'measured' | void> {
   const taken = await takeStoredAttempt();
   const { fromFile, movingFrom, asPrevious, response, device, measure } = taken;
@@ -730,8 +734,11 @@ async function finishLoginHeld(): Promise<'measured' | void> {
   };
   let login: Awaited<ReturnType<typeof completeLogin>>;
   let record: AccountRecord;
-  const chainId = await provider.getChainId();
+  let chainId: string;
+  // The proof comes in a few seconds. Its files are megabytes, and nothing below changes them.
+  const workers = startProvingEarly();
   try {
+    chainId = await provider.getChainId();
     tell(t.statusLookingUp);
     // `classHash` is the class at birth, which gives the address; the account proves against the
     // registry and executor of the class it runs now.
@@ -743,7 +750,7 @@ async function finishLoginHeld(): Promise<'measured' | void> {
       throw new Error(t.accountOlderVersion(signInServices()));
     }
     if (measure) {
-      await measureProof(served, classHash, taken, pepper, tell);
+      await measureProof(served, classHash, taken, pepper, tell, workers);
       return 'measured';
     }
     // Everything the login will store is known now. It waits with the key, so that a visit after
@@ -769,10 +776,11 @@ async function finishLoginHeld(): Promise<'measured' | void> {
     // Whichever way the account was named: when it is full, the login replaces its oldest owner. Ask first.
     await confirmEviction(record.account, device.publicKey);
     await savePendingAccount(record);
-    login = await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell);
+    login = await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell, workers);
     // The key and the account wait in the vault. The page is showSignInThatWaits, from main.ts.
     if (login.waiting && !(await finishedWaiting(login, record, device, Boolean(movingFrom || asPrevious)))) return;
   } finally {
+    workers?.close();
     progress.stop();
   }
 
@@ -918,6 +926,7 @@ async function measureProof(
   taken: TakenAttempt,
   pepper: Pepper,
   tell: (text: string) => void,
+  workers?: EarlyWorkers,
 ) {
   const account = accountAddressFromLogin(classHash, taken.response.claims, pepper.pepper);
   if (!(await new KamuiReader(provider, account).isDeployed())) {
@@ -934,7 +943,7 @@ async function measureProof(
     ? (artifact: ProofArtifact) => { kept.push(artifact); }
     : undefined;
   try {
-    await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell, { onMetrics: (m) => { metrics = m; }, onArtifact });
+    await proveAndSubmit({ classHash, chainId }, served, taken, pepper, tell, workers, { onMetrics: (m) => { metrics = m; }, onArtifact });
     throw new Error(t.measureAlreadyOwner);
   } catch (error) {
     if (!(error instanceof ProofMeasured)) {
@@ -992,6 +1001,7 @@ async function proveAndSubmit(
   taken: TakenAttempt,
   pepper: Pepper,
   tell: (text: string) => void,
+  workers?: EarlyWorkers,
   measuring?: { onMetrics: (metrics: ProofMetrics) => void; onArtifact?: (artifact: ProofArtifact) => void },
 ) {
   tell(t.statusChecking);
@@ -1003,6 +1013,7 @@ async function proveAndSubmit(
   const prove = browserProver({
     // A legacy class proves against the registry and executor its own entry pins.
     chain: config.chain ?? 'SN_SEPOLIA', prover: config.prover, rpcUrl: config.proverRpcUrl, executor: served.proverExecutor, registry: served.jwkRegistry, classHash: served.classHash, onStatus: tell, signal: proving.signal,
+    ...(workers ? { workers } : {}),
     ...(measuring ? { anyDevice: true, onMetrics: measuring.onMetrics, onArtifact: measuring.onArtifact } : {}),
   });
   try {

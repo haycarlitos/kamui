@@ -115,6 +115,7 @@ export const PROVERS = {
   'v2.1.0': { dir: 'prover/v2.1.0', assets: '/prover/v2.1.0/', threads: true },
   'v2.2.0': { dir: 'prover/v2.2.0', assets: '/prover/v2.2.0/', threads: true },
   'v2.3.0': { dir: 'prover/v2.3.0', assets: '/prover/v2.3.0/', threads: true },
+  'v2.3.1': { dir: 'prover/v2.3.1', assets: '/prover/v2.3.1/', threads: true },
 } as const;
 export type ProverName = keyof typeof PROVERS;
 
@@ -325,4 +326,14 @@ export function chunked(bytes: Uint8Array, size = 1 << 20): ReadableStream<Uint8
       offset += size;
     },
   });
+}
+
+/**
+ * The one upstream header the API proxy passes on: how long a refusal for too many requests or a
+ * spent budget lasts, in whole seconds, so the page can say when to try again. Only on a 429, and
+ * only digits.
+ */
+export function budgetWait(response: Pick<Response, 'status' | 'headers'>): Record<string, string> {
+  const wait = response.headers.get('retry-after');
+  return response.status === 429 && wait !== null && /^\d{1,9}$/.test(wait) ? { 'retry-after': wait } : {};
 }
