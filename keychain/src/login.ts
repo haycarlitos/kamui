@@ -1,5 +1,5 @@
 // Sign-in: the sign-in page, the trip to the issuer, and adding this device to the account on return.
-import { browserProver, assertBrowserProvingSupported, canRunProver, onPhone, proverBuild, provingRuntimeAvailable, provingSupported, startProving, type ProofMetrics } from './proving';
+import { browserProver, assertBrowserProvingSupported, canRunProver, expectedBuild, onPhone, provingRuntimeAvailable, provingSupported, startProving, type ProofMetrics } from './proving';
 import type { EarlyWorkers } from './early-workers';
 import { beginProving, diedWhileProving } from './proving-session';
 import { chainIdFelt, hasThreads } from '../server-config';
@@ -65,9 +65,12 @@ const browserProving = () => config.browserProving !== false;
  * This site offers Google or Apple sign-in and this browser can make the proof it needs. Checked
  * before the sign-in starts, so a phone is never sent to Google only to fail after it.
  */
-const offersSignIn = () => browserProving() && provingSupported(config.prover);
-/** This page is on a phone that can make the proof itself, with the release's threads. */
-const provesOnPhone = () => onPhone() && proverBuild(config.prover) === 'threads';
+const offersSignIn = () => browserProving() && provingSupported(config.prover, config.chain ?? 'SN_SEPOLIA');
+/**
+ * This sign-in's proof is made on a phone or tablet, with the release's threads. By what the page
+ * that proves will use: on an iPad, the one that offers the sign-in is not isolated yet.
+ */
+const provesOnPhone = () => onPhone() && expectedBuild(config.prover) === 'threads';
 
 /**
  * The Sepolia test setting of issue #44: a sign-in that makes the login proof and stops before
