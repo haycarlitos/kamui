@@ -198,21 +198,27 @@ const ipad = (context: BrowserContext, cores = 8) =>
       userAgentData: undefined,
       deviceMemory: undefined,
     };
-    for (const [name, value] of Object.entries(values)) Object.defineProperty(navigator, name, { value, configurable: true });
+    for (const [name, value] of Object.entries(values))
+      Object.defineProperty(navigator, name, { value, configurable: true });
   }, cores);
 
 test('an iPad with 8 cores is warned about memory before Google, and signs in', async ({ page, context }) => {
   const made = await world(context);
   await ipad(context);
   await page.goto('/');
-  await expect(page.getByText('close other tabs and apps first. If it runs short of memory, the page closes')).toBeVisible();
+  await expect(
+    page.getByText('close other tabs and apps first. If it runs short of memory, the page closes'),
+  ).toBeVisible();
   expect(made.issuerVisits).toBe(0);
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
   expect(made.recoverRequests.length).toBeGreaterThan(0);
 });
 
-test('an iPad proves with 8 threads; if the page is closed, it says so and offers the sign-in again', async ({ page, context }) => {
+test('an iPad proves with 8 threads; if the page is closed, it says so and offers the sign-in again', async ({
+  page,
+  context,
+}) => {
   await world(context);
   await ipad(context);
   await controller(context, PROVING);
@@ -234,7 +240,9 @@ test('an iPad with fewer cores is offered no Google sign-in', async ({ page, con
   const made = await world(context);
   await ipad(context, 4);
   await page.goto('/');
-  await expect(page.locator('#browser-cannot-prove')).toContainText('Firefox or Safari on a computer, and on some phones and tablets');
+  await expect(page.locator('#browser-cannot-prove')).toContainText(
+    'Firefox or Safari on a computer, and on some phones and tablets',
+  );
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toHaveCount(0);
   expect(made.issuerVisits).toBe(0);
 });
