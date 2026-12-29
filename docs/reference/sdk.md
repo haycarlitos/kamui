@@ -78,9 +78,9 @@ Writes `connection` over the stored one, only if the store still holds a connect
 
 Removes the connection and any pending request. Does not revoke the session on chain; the user does that from the keychain.
 
-### `pendingRequestKind(store): 'connect' | 'execute' | 'signMessage' | null`
+### `pendingRequestKind(store, fragment?): 'connect' | 'execute' | 'signMessage' | null`
 
-Which answer the app is waiting for. Call it before `finishConnect`/`finishExecute`/`finishSignMessage` to pick the right one.
+Which answer the app is waiting for. Call it before `finishConnect`/`finishExecute`/`finishSignMessage` to pick the right one. After SDK 0.5.0, pass `location.hash` too: the answer names its request, so one the user walked away from cannot hide a later one of another kind.
 
 ### `unmeteredSpendingEntrypoints(scope): ScopedCall[]`
 
