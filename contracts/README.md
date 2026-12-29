@@ -2,7 +2,7 @@
 
 Cairo contracts for the Kamui account. Not audited: keep only what you can afford to lose on an account.
 
-This source is the next account class, which is not deployed. The class live on Starknet mainnet and Sepolia is an earlier one: see the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
+This source is version 2 of the account class. The hosted Sepolia keychain creates accounts with it since 28 December 2026; mainnet does not serve it. The mainnet keychain creates accounts of version 1, frozen at commit `433aad6` (hashes in `next-account-classes.txt`). Both keychains still serve the classes before theirs, and the first class on each network cannot be upgraded: on mainnet, the one of the [runbook](docs/mainnet-foundation-registry.md#addresses-and-classes).
 
 ## What is here
 
@@ -77,7 +77,7 @@ An account moves to a later class in place: same address, same storage.
 
 1. The admin of the version list announces the move `(from, to)`. It can be used 48 hours later, and withdrawn at any time.
 2. Any owner calls `propose_upgrade`. The move must be on the list. The new class is not asked anything yet. Another 48 hours start. `UpgradeProposed` names the class.
-3. Any owner can cancel. Any change of owners ends the proposal, and it expires after 14 days. Guardians cannot cancel it.
+3. Any owner can cancel. Any change of owners ends the proposal, and it expires 14 days after its 48 hours have passed, so 16 days after it was made. Guardians cannot cancel it.
 4. After both delays anyone can call `execute_upgrade`. The new class must be a Kamui account with a higher version, or the call reverts. The class is replaced, the new class runs its migration once, and the account compares identity, login state, owners and guardians before and after. A difference undoes everything.
 
 Login proofs based at or before the block of the upgrade are refused afterwards (`UPGRADED_SINCE_PROOF`). An account with no owner cannot approve an upgrade. The comparison calls the views of the new class, so it finds mistakes in an honest class; it is no protection against a dishonest one. It covers a waiting recovery of either kind, and that ended sessions stay ended. It does not cover session records, spending policies, used nonces, the owner counter, the last guardian recovery time or waiting proposals: compare the storage names of both classes for those.
@@ -168,11 +168,13 @@ The sponsored transactions are signed over typed data built by starknet.js's own
 
 - A real measure of owner-transaction cost with 1 to 5 keys.
 - Room to grow: the compiled account is 78,886 felts of the 81,920 a Starknet class may have (75,273 in version 1).
-- On a live network, of version 2: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token and a waiting period in force, an owner of another kind than a STARK key or a passkey, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
+- On a live network, of version 2: the classes whose hashes are in `account-classes-v2.txt` with their real waits, a login with an issuer's own token while a waiting period is in force, an owner of another kind than a STARK key or a passkey, the upgrade of an account that has a recovery waiting, and a guardian recovery that finishes. The local tests cover these. Of version 1: a login with a Discord token, a recovery on a full owner set, and override recovery.
 
 ## Version 2 on Sepolia (December 2026)
 
-Run on 25 and 26 December 2026 on a separate setup with its own registry and class list. Those two addresses and most waits (4 to 5 minutes) were the only changes to the source, so the class hashes differ from the ones in this folder. The proofs were real; a test issuer signed the login tokens.
+The Sepolia class of `account-classes-v2.txt` was [declared](https://sepolia.voyager.online/tx/0x6f858d31a5849bfd2927212f254f9a6e338a0bf9af521124a408b70db25b3a7) on 28 December 2026, and the hosted keychain serves it since that day. The move from version 1 is [on Sepolia's class list](https://sepolia.voyager.online/tx/0x4397b260f7289f0f763760c224c8c37fad26d1a5445e00a690a63442afbd218) and can be used from 30 December 2026, 20:50 UTC. One real sign-in, with Facebook, has created an account of this class there. A waiting period, kept sessions and the upgrade have not been tried on the hosted keychain yet.
+
+The runs below were made on 25 and 26 December 2026 on a separate setup with its own registry and class list. Those two addresses and most waits (4 to 5 minutes) were the only changes to the source, so the class hashes differ from the ones in this folder. The proofs were real; a test issuer signed the login tokens.
 
 - A login with a waiting period in force was stored, refused before its time, and [finished after it](https://sepolia.voyager.online/tx/0x642e433e0ef58a52ca25dbdad899a77ff7466a80fbae53d9348ebc98a143e).
 - Another was [cancelled by an owner](https://sepolia.voyager.online/tx/0x2b63ebefc0a0f80ecc9d959fe697c9a2846b8a892123a0b73616567777e017d). A stranger could not cancel it, and its proof was refused afterwards.
@@ -184,7 +186,7 @@ Declaring version 2 takes a request of about 2.1 MB. One public Sepolia node ref
 
 ## First Sepolia runs (November 2026, earlier classes)
 
-The class before this one has run on mainnet since 15 December 2026: see the [runbook](docs/mainnet-foundation-registry.md#go-live-15-december-2026). The runs below used earlier classes.
+The class before version 1 has run on mainnet since 15 December 2026: see the [runbook](docs/mainnet-foundation-registry.md#go-live-15-december-2026). The runs below used earlier classes.
 
 On 2026-11-12 the class at commit `ac8e8a8` was declared on Sepolia (`0x13c5e8166199db99e894da9e55ce642267e5258c42eae8851357747b6201fdc`) and run end to end with a real proof: a login, an owner adding and removing a key, an owner-approved session with a spending policy, and sponsored and self-paid session transactions, with the refusals checked. An earlier class (commit `f067f32`, before the spending policy) was run the same way with two logins. Results are in [`spikes/s1/results/RESULTS.md`](https://github.com/starknet-innovation/kamui/blob/c0c664394f70989050479a94a7456f82116c6bbc/spikes/s1/results/RESULTS.md) (archived) (runs 3 and 4).
 

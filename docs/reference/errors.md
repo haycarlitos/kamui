@@ -33,7 +33,7 @@ The SDK uses `POLL_TIMEOUT` and `SUBMISSION_UNAVAILABLE` when recovery could sti
 | `the transaction was sent but the keychain could not get its hash` | An execute request went through on Starknet, but the relayer never handed over the transaction hash, so there is none to return. The transaction happened; read its effects from the chain |
 | `the approved transaction already went through` | An execute request with `send: 'app'` was approved again after the signed call it was handed back had landed. The transaction happened; read its effects from the chain |
 | `cancelled by the user` | The user cancelled at sign-in |
-| `refused by the keychain: <problem>` | The request broke a [session rule](/guide/sessions#rules-the-keychain-enforces), or named a [preset](/guide/presets) the keychain does not have or that is not for your origin, and the user went back to your site. If the problem is that the keychain could not read a token contract, the same request can pass later |
+| `refused by the keychain: <problem>` | The request broke a [session rule](/guide/sessions#rules-the-keychain-enforces), or named a [preset](/guide/presets) the keychain does not have or that is not for your origin, and the user went back to your site. If the problem is that the keychain could not read a token contract, the same request can pass later. `Kamui does not pay for this transaction, ...`: an execute request without `send: 'app'` on a keychain that pays for none |
 | `the keychain could not complete the request` | Sign-in or the transaction failed, and the user went back to your site |
 | `an answer arrived but nothing was asked` | No pending request in the store (other tab, cleared storage, different store) |
 | `the answer is not for this request` | The answer's `id` does not match the pending request |
@@ -197,7 +197,7 @@ Owner-signed `execute_from_outside_v2` calls to the account's own management fun
 | `DURABLE_FUNDING_REQUIRED` | 503 | No durable funding ledger | no |
 | `WALLET_CHAIN_MISMATCH` | 503 | The node's chain id is not the configured one | no |
 | `RELAYER_BUSY`, `RELAYER_UNFUNDED`, `RELAYER_VALIDATION_FAILED`, `SIGNED_FEE_BOUNDS_REQUIRED` | 503 | As on `/sponsor`, except that only `RELAYER_BUSY` releases the paid nonce reservation | `RELAYER_BUSY` and `SIGNED_FEE_BOUNDS_REQUIRED` no; the other two no at the estimate, yes when the send was refused |
-| `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | as above | The `wallet` operation's bounds. Removing owners, and revoking sessions or cancelling, each have a budget of their own (`operations.removal`, `operations.revocation`), so session approvals do not use them up | no |
+| `SPENDING_PAUSED`, `FUNDING_DISABLED`, `FUNDING_FEE_CEILING`, `FUNDING_CAP`, `ACCOUNT_FUNDING_CAP`, `EXTERNAL_SPENDING_CONTROLS_REQUIRED` | as above | The `wallet` operation's bounds. Removing owners, and revoking sessions or cancelling, each have a budget of their own (`operations.removal`, `operations.revocation`), so session approvals do not use them up. When one of these budgets is spent and the account holds enough STRK, the keychain offers to pay the fee from the account instead | no |
 | `NFT_FUNDING_CAP`, `ACCOUNT_NFT_FUNDING_CAP` | 429 | The NFT transfers paid for in the period are used up, in all or for this account (`operations.nft`, a day by default), with `retry-after`. Other wallet operations are not affected | no |
 | `WALLET_SUBMISSION_UNCERTAIN` | 502 | The relayer or paymaster answered without a valid hash, or the node failed after the debit | yes |
 | `RPC_ERROR` | 502 | A node failure before the debit | no |
@@ -215,7 +215,7 @@ The relayer sends `execute_upgrade`, which the account accepts from anyone once 
 
 ### `/recovery/login`: finishing a login that waited
 
-For an account whose owners set a waiting period for logins (account class version 2, on no network yet).
+For an account whose owners set a waiting period for logins (account class version 2, on Sepolia only so far).
 
 | Code | Status | Meaning |
 |---|---|---|

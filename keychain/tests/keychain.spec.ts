@@ -804,6 +804,7 @@ test.describe('connection requests', () => {
     // Typed or pasted into the address bar: there is no referrer.
     await page.goto(url);
     await expect(page.getByRole('alert')).toContainText('cannot tell which site sent this request');
+    await expect(page.getByRole('alert')).toContainText('a privacy extension or a browser setting may be hiding the site');
     expect(page.url()).toBe(`${KEYCHAIN}/connect`);
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
   });
@@ -823,7 +824,7 @@ test.describe('connection requests', () => {
     await expect(page.getByText(`${APP} wants to connect. Sign in first.`)).toBeVisible();
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     // The request survived the trip to the issuer.
-    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible(signingIn);
     await expect(page.locator('.origin')).toHaveText(APP);
     await page.getByRole('button', { name: 'Approve' }).click();
     expect((await answerAt(page, store)).ok).toBe(true);
@@ -987,6 +988,32 @@ test.describe('transaction requests', () => {
     expect(BigInt(call!.to)).toBe(BigInt(TOKEN));
     expect(call!.selector).toBe(selectorOf('transfer'));
     expect(call!.data.map(BigInt)).toEqual([BigInt(GAME), 1_500_000_000_000_000_000n, 0n]);
+  });
+
+  test('where nobody pays for it, a transaction the site does not send itself is refused before approval', async ({ page, context }) => {
+    const world = await setup(context);
+    world.oneOffsPaid = false;
+    await signIn(page);
+    const store = await transactionFrom(page, APP);
+
+    await expect(page.getByRole('alert').or(page.locator('.error'))).toContainText('This site has not been set up to have Kamui pay for its transactions.');
+    await expect(page.getByText('Sends 1.5 STRK out of your account.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
+    await page.locator('#view a, #view button').filter({ hasText: /back/i }).first().click();
+    expect(await transactionAnswer(page, store)).toEqual({
+      ok: false,
+      error: "keychain: refused by the keychain: Kamui does not pay for this transaction, ask with send: 'app' and send it through your own sponsor route",
+    });
+    expect(world.sponsorRequests).toHaveLength(0);
+
+    // The same transaction, sent by the site itself, is approved as usual.
+    const own = memoryStore();
+    const calls = [{ contractAddress: TOKEN, entrypoint: 'transfer', calldata: [GAME, ONE_AND_A_HALF, '0x0'] }];
+    await page.goto(`${APP}/`);
+    await page.evaluate((target) => location.assign(target), beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/`, calls, send: 'app' }, own));
+    await page.waitForURL(`${KEYCHAIN}/execute`);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    expect((await transactionAnswer(page, own)).ok).toBe(true);
   });
 
   test('with send: app, the signed transaction comes back unsent, and the same request gets the same call', async ({ page, context }) => {
@@ -1266,7 +1293,7 @@ test.describe('transaction requests', () => {
     const store = await transactionFrom(page, APP);
     await expect(page.getByText(`${APP} asks you to approve a transaction. Sign in first.`)).toBeVisible();
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Transaction request' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Transaction request' })).toBeVisible(signingIn);
     await page.getByRole('button', { name: 'Approve' }).click();
     expect((await transactionAnswer(page, store)).ok).toBe(true);
     expect(world.sponsorRequests).toHaveLength(1);
@@ -2092,7 +2119,7 @@ test.describe('signing in with a recovery file', () => {
     await second.goto(`${KEYCHAIN}/`);
     await choose(second, text);
     await second.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(second.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(second.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(0);
     await other.close();
   });
@@ -2278,7 +2305,7 @@ test.describe('signing in with Apple', () => {
     await page.locator('#recovery-file').setInputFiles({ name: 'kamui-recovery.json', mimeType: 'application/json', buffer: Buffer.from(text) });
     await expect(page.locator('#recovery-file-note')).toContainText('Recovery file for the account');
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible(signingIn);
     expect(world.pepperRequests).toHaveLength(0);
   });
 
@@ -2286,7 +2313,7 @@ test.describe('signing in with Apple', () => {
     const world = await setup(context);
     const store = await requestFrom(page, APP);
     await page.getByRole('button', { name: 'Continue with Apple' }).click();
-    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connection request' })).toBeVisible(signingIn);
     await page.getByRole('button', { name: 'Approve' }).click();
     const answer = await answerAt(page, store);
     expect(answer.ok && answer.connection.account).toBe(APPLE_ACCOUNT);
@@ -2482,7 +2509,7 @@ test.describe('message requests', () => {
     await setup(context);
     const store = await messageFrom(page, APP);
     await page.getByRole('button', { name: 'Continue with Google' }).click();
-    await expect(page.getByRole('heading', { name: 'Signature request' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Signature request' })).toBeVisible(signingIn);
     await page.getByRole('button', { name: 'Sign', exact: true }).click();
     expect(await messageAnswer(page, store)).toMatchObject({ ok: true, account: ACCOUNT });
   });

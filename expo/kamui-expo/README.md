@@ -2,7 +2,7 @@
 
 `@starknetfoundation/kamui-expo` lets an Expo or React Native app use a Kamui session: the user approves it once in the keychain, in the phone's own browser, and the app then signs its calls itself.
 
-**Not audited, and tried only in an Android emulator and an iPhone simulator, never on a real phone. Read [Security](#security) first.** See [What was tested](#what-was-tested).
+**Not audited, and tried on one real Android phone, never on a real iPhone; the rest ran in an Android emulator and an iPhone simulator. Read [Security](#security) first.** See [What was tested](#what-was-tested).
 
 ## What a user can do on a phone today
 
@@ -11,10 +11,10 @@
 | Connect an account that has a passkey on this phone | Yes, no login proof is needed |
 | Make calls inside the session, without a prompt | Yes |
 | Renew the session, approve one transaction, sign a message | Yes, each opens the keychain |
-| Create an account | **No.** The first sign-in makes a proof that needs a computer |
-| Add this phone to an account with Google | **No**, for the same reason |
+| Create an account | **On most phones, no.** The first sign-in makes a proof that needs a computer, or Chrome on an Android phone that reports 8 GB of memory. Not tried from inside an app |
+| Add this phone to an account with Google | **On most phones, no**, for the same reason |
 
-So a new user starts on a computer: they create the account at the keychain and add a passkey there. The passkey reaches the phone if their password manager syncs it (iCloud Keychain, Google Password Manager). An account without a passkey cannot connect from a phone. Say this in your app before the user taps Connect. Creating accounts on phones waits for a prover that phones can run.
+So most new users start on a computer: they create the account at the keychain and add a passkey there. The passkey reaches the phone if their password manager syncs it (iCloud Keychain, Google Password Manager). An account that has no passkey, and no key in that phone's browser, cannot connect from the phone. Say this in your app before the user taps Connect. On other phones, creating an account waits for a prover they can run.
 
 ## Requirements
 
@@ -50,6 +50,8 @@ const pages = kamuiAppPages({
 | `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json` | Tie the app to the domain. If you already serve these, serve yours first and merge in `appleAppSiteAssociation()` and `assetLinks()` |
 
 These must be served by code, not as static files: the start page checks a request header. Do not let a CDN cache them or drop `x-kamui-app`.
+
+**The Android fingerprint.** Take it from the APK you built: `apksigner verify --print-certs app-debug.apk` prints it as "certificate SHA-256 digest", in lower case and without colons; write it as `AB:CD:...`. `expo prebuild` makes the project a debug keystore of its own (`android/app/debug.keystore`), so the fingerprint of `~/.android/debug.keystore` is the wrong one. With a wrong fingerprint the first connect fails, and only Chrome's log says why.
 
 **3. The wallet.** One per app, outside any component:
 
@@ -88,7 +90,7 @@ This does not protect against code on your own domain that reads the return addr
 ## Limits
 
 - If Android stops your app while the browser is open, the answer is lost and the user connects again. The session they approved has no key any more, and expires.
-- On Android, Chrome may show the return page with a "Back to" button instead of switching to the app: it opens apps only after a recent tap.
+- On Android, Chrome may show the return page with a "Tap to go back" link instead of switching to the app: it opens apps only after a recent tap.
 - On Android the keychain opens on top of your app, in the same task. Opening the app from its launcher icon closes the keychain and ends the call with `CLOSED`; coming back through Recents does not.
 - On Android, minimising the keychain's tab to its small window also ends the call with `CLOSED`, because Android does not tell a minimised tab from a closed one. The tab lives on. If the user restores it and approves after `connect` or `renew`, the wallet connects all the same and emits `accountsChanged`: listen to it, as the example does. The wait ends with your next request to the keychain, with `disconnect()`, or after `timeoutMs`. If the user approves in the old tab while the tab of a newer request is open, the old answer is ignored, but the new request ends with `CLOSED` too: the user connects once more. A session approved after that has no key in the app, and lasts until it expires or the user revokes it. A transaction or signature approved that late is not reported to the app, so check the chain before you ask for the same transaction again.
 - A browser that strips the header, the referrer or, on iOS, the cookie makes every request fail. There is no fallback that skips the check.
@@ -104,4 +106,5 @@ This does not protect against code on your own domain that reads the return addr
 - In the Android emulator with that same version: connecting, and the malicious app refused, both also with Chrome set to desktop sites.
 - A minimised tab, in the same emulator with a release build and Chrome 133, 3 times each: approving after restoring it, for connecting and for renewing, connected the wallet; connecting again and approving in the new tab worked, and a late approval in the old one changed nothing in the app.
 - A release build in the iPhone simulator with iOS 27.0: first connect, session calls, resuming after a restart, renewing, closing the keychain, disconnecting and connecting again worked, once or twice each.
-- **Not tested:** any real phone; iOS before 27; Apple's own check of the associated domain; browsers other than Chrome on Android; synced passkeys inside the browser session; Android's own check of the return link; the hosted keychain; signing speed on a phone.
+- On a Galaxy S24 Ultra (Android 17, Chrome 159), 27 and 28 December 2026: a debug build of the example from this repository, against the hosted mainnet keychain, with an account already signed in to in that phone's Chrome. Android and Chrome checked the app's certificate against `assetlinks.json`. Approving a session worked twice, each time returning to the app after a tap on the return page. A session call reached the keychain's `/sponsor`, which refused it with `APP_AUTH_REQUIRED`, since no app is paid for on mainnet. The certificate has to be the one that signed the APK: the project signs debug builds with `android/app/debug.keystore`, not `~/.android/debug.keystore`. With the wrong one, the keychain refused the request.
+- **Not tested:** a real iPhone; a call that is paid for, on a real phone; iOS before 27; Apple's own check of the associated domain; browsers other than Chrome on Android; synced passkeys inside the browser session; signing speed on a phone.
