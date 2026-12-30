@@ -17,6 +17,8 @@
 
 * { box-sizing: border-box; }
 html { background: var(--k-bg); }
+/* What the keyboard moves to stops above the sticky status line. */
+html { scroll-padding-bottom: 48px; }
 body {
   /* 1.5 leaves room above a letter with two stacked diacritics (Vietnamese ế, ộ) and below Thai vowels. */
   font: 15px/1.5 var(--k-font-body-all);
@@ -46,30 +48,39 @@ body::before {
   pointer-events: none;
   animation: k-drift 40s linear infinite;
 }
+/* A grid of dots over it, in the hairline colour, fading towards the edges. */
+body::after {
+  content: '';
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(var(--k-line) 1px, transparent 1px) 0 0 / 28px 28px;
+  mask: radial-gradient(ellipse 70% 70% at 50% 50%, #000 40%, transparent);
+  pointer-events: none;
+}
 @keyframes k-drift { to { rotate: 360deg; } }
 @media (prefers-reduced-motion: reduce) { body::before { animation: none; } }
 
 main { max-width: 620px; margin: 48px auto; padding: 0 20px; }
 
+/* The name, in a pill with the official Starknet symbol (index.html). The gap is wider than the
+   symbol's clear space, a quarter of its height. */
 h1 {
-  font: var(--k-weight-display) 22px/1 var(--k-font-display-all);
-  letter-spacing: var(--k-tracking-display);
+  font: var(--k-weight-display) 15px/1 var(--k-font-display-all);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
+  width: fit-content;
   margin: 0 0 28px;
+  padding: 6px;
+  padding-inline-end: 15px;
+  border: 1px solid var(--k-line);
+  border-radius: 99px;
+  background: var(--k-surface);
 }
-/* The mark: two arcs of the gradient. */
-h1::before {
-  content: '';
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: conic-gradient(from 180deg, var(--k-accent), var(--k-accent-2), transparent 70%);
-  mask: radial-gradient(circle, transparent 42%, #000 46%, #000 70%, transparent 74%);
-}
+.sn-symbol { flex: none; }
 h2 {
-  font: var(--k-weight-display) 24px/1.3 var(--k-font-display-all);
+  font: var(--k-weight-display) 25px/1.25 var(--k-font-display-all);
   letter-spacing: var(--k-tracking-display);
   margin: 28px 0 10px;
 }
@@ -81,6 +92,7 @@ button {
   /* A line tall enough for stacked diacritics; the padding keeps the button its former height. */
   font: 600 15px/1.3 var(--k-font-body-all);
   color: var(--k-ink);
+  min-height: 46px;
   padding: 10.75px 18px;
   margin: 8px 0 0;
   margin-inline-end: 8px;
@@ -149,7 +161,7 @@ pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); 
 .recovery-notice div.warn > p:first-child { margin-top: 0; }
 .contract { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
 .contract-name { margin: 0 0 4px; font-weight: 600; }
-#status:empty { background: transparent; }
+#status:empty { background: transparent; pointer-events: none; }
 #status {
   color: var(--k-mute);
   min-height: 1.5em;
@@ -200,12 +212,8 @@ input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 .confirm { background: var(--k-surface-2); border-color: var(--k-line-strong); box-shadow: var(--k-shadow); animation: k-rise var(--k-dur) var(--k-ease); }
 .confirm p { margin: 0 0 6px; }
 
-/*
- * The Starknet mark under the page: the official symbol from the media kit (its clear space is a
- * quarter of its height on every side; the gap here is larger).
- */
-.on-starknet { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 auto 32px; padding: 6px; color: var(--k-mute); font-size: 13px; }
-.on-starknet .sn-symbol { flex: none; }
+/* The line under the page. */
+.on-starknet { text-align: center; margin: 0 auto 32px; padding: 6px; color: var(--k-mute); font-size: 13px; }
 
 /* The account page's "Protect this account" list. */
 .checklist { list-style: none; padding: 0; margin: 8px 0 4px; }
@@ -218,7 +226,7 @@ input[type='file'] { font: inherit; max-width: 100%; color: var(--k-mute); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* A link drawn as a secondary button: "Back to the account", "Open the app". */
-a.back { display: inline-block; padding: 9px 16px; margin: 8px 0 0; margin-inline-end: 8px; border-radius: var(--k-radius-m); border: 1px solid var(--k-line-strong); background: var(--k-surface); color: inherit; text-decoration: none; transition: border-color var(--k-dur-fast) var(--k-ease); }
+a.back { display: inline-block; min-height: 46px; box-sizing: border-box; font: 600 15px/1.3 var(--k-font-body-all); padding: 12.25px 18px; margin: 8px 0 0; margin-inline-end: 8px; border-radius: var(--k-radius-m); border: 1px solid var(--k-line-strong); background: var(--k-surface); color: inherit; text-decoration: none; transition: border-color var(--k-dur-fast) var(--k-ease); }
 a.back:hover { border-color: var(--k-accent); }
 .done p { margin: 0 0 4px; }
 ol.steps { padding-inline-start: 24px; margin: 8px 0; }
@@ -238,6 +246,6 @@ details.more > summary:hover { text-decoration: underline; }
 details.more h3 { margin-top: 12px; }
 @media (max-width: 480px) {
   main { margin: 20px auto; padding: 0 16px; }
-  button, a.back { min-height: 44px; }
+  h1 { margin-bottom: 22px; }
   .signin-primary button { max-width: none; }
 }
