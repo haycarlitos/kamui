@@ -828,7 +828,7 @@ export const es: Strings = {
     'Kamui no pudo revisar para qué sitio se aprobó primero este permiso de sesión. Apruébalo solo si vienes del sitio de arriba.',
   whatItMayCall: 'Qué puede llamar',
   reviewedPreset: (name: string) =>
-    `Revisado por Kamui: sus responsables revisaron qué puede llamar "${name}". Los nombres de abajo vienen de esa revisión; las direcciones se muestran junto a ellos.`,
+    `Revisado por Kamui: sus responsables revisaron qué puede llamar "${name}". Los nombres de abajo vienen de esa revisión; abre uno para ver su dirección.`,
   presetOtherNetwork: (preset: string) =>
     `La revisión de Kamui de "${preset}" no cubre esta red de Starknet. Lo que sigue es la solicitud propia del sitio.`,
   presetOverride: 'Este sitio pidió más de lo que Kamui revisó para él. Lo que sigue no está verificado.',
