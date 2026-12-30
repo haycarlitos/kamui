@@ -2,7 +2,17 @@
 // (480 x 720) and a desktop window. The words and the flows are checked in the other files.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, beginExecute, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
-import { KEYCHAIN, STRK, installApp, installFakes, newWorld, signingIn, unfold, type World } from './fakes';
+import {
+  KEYCHAIN,
+  STRK,
+  installApp,
+  installFakes,
+  moreWaysToSignIn,
+  newWorld,
+  signingIn,
+  unfold,
+  type World,
+} from './fakes';
 
 const SITE = 'http://localhost:5195';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
@@ -78,6 +88,48 @@ function flaws(page: Page): Promise<string[]> {
     return found;
   });
 }
+
+test.describe('signing in', () => {
+  for (const [name, [width, height]] of Object.entries(SIZES)) {
+    test(`on ${name}, every way in is in sight or one click away`, async ({ page, context }) => {
+      await installFakes(context, newWorld());
+      await page.setViewportSize({ width, height });
+      await page.goto('/');
+      for (const way of ['Continue with Google', 'Continue with Apple', 'Use a passkey'])
+        await expect(page.getByRole('button', { name: way })).toBeInViewport({ ratio: 1 });
+      expect(await flaws(page)).toEqual([]);
+      await moreWaysToSignIn(page);
+      expect(await flaws(page)).toEqual([]);
+      await page.getByRole('button', { name: 'Recover with a guardian' }).click();
+      await expect(page.getByLabel('Account address')).toBeInViewport({ ratio: 1 });
+      expect(await flaws(page)).toEqual([]);
+    });
+  }
+
+  test('while it runs, the step that runs is told apart, and cancelling is in sight', async ({ page, context }) => {
+    await installFakes(context, newWorld());
+    // The account is never created, so the sign-in stays on that step.
+    await context.route(`${KEYCHAIN}/api/deploy/authenticated`, () => {});
+    await page.setViewportSize({ width: 390, height: 664 });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Finding your account' })).toHaveClass('over', signingIn);
+    await expect(page.locator('[aria-current="step"]')).toContainText('Creating your account');
+    await expect(page.locator('.actions').getByRole('button', { name: 'Cancel the sign-in' })).toBeInViewport({
+      ratio: 1,
+    });
+    expect(await flaws(page)).toEqual([]);
+  });
+
+  test('a page that failed keeps its way out in sight', async ({ page, context }) => {
+    await installFakes(context, newWorld());
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto('/callback#error=access_denied&state=x');
+    await expect(page.getByRole('heading', { name: 'Something went wrong' })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('button', { name: 'Start again' })).toBeInViewport({ ratio: 1 });
+    expect(await flaws(page)).toEqual([]);
+  });
+});
 
 test.describe('a request', () => {
   for (const [name, [width, height]] of Object.entries(SIZES)) {

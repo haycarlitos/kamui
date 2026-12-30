@@ -27,6 +27,7 @@ export function show(...nodes: Node[]) {
   statusLine.textContent = '';
   const bar = view.querySelector(':scope > .actions');
   document.body.classList.toggle('with-actions', !!bar);
+  document.body.classList.toggle('one-thing', !!view.querySelector(':scope > .title'));
   if (bar) {
     bar.prepend(statusLine);
     if (underPage) bar.before(underPage);
@@ -46,6 +47,23 @@ export function actions(...controls: Node[]): HTMLElement {
   return bar;
 }
 
+/** `actions` one over the other, for three of them or for words too long to sit side by side. */
+export function stacked(...controls: Node[]): HTMLElement {
+  const bar = actions(...controls);
+  bar.classList.add('stacked');
+  return bar;
+}
+
+/** The heading of a page about one thing (sign in, wait, something failed), in the middle of it. */
+export const title = (text: string): HTMLElement => el('h2', text, 'title');
+
+/** The mark over the heading of a page that only says something. */
+export function ring(name: keyof typeof ICONS): HTMLElement {
+  const node = el('div', '', 'ring');
+  node.append(icon(name));
+  return node;
+}
+
 /** Something that opens on a click: `summary` is always in sight, `inside` once opened. */
 export function fold(summary: string | Node, inside: Node[], className = 'fold'): HTMLDetailsElement {
   const node = el('details', '', className);
@@ -57,19 +75,43 @@ export function fold(summary: string | Node, inside: Node[], className = 'fold')
   return node;
 }
 
-/** Decorative line icons: a coin for a call a spending limit covers, an arrow for any other. */
-const ICONS = { coin: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', call: 'M5 12h13M12.5 6.5 18 12l-5.5 5.5' };
+/** Decorative line icons: a coin for a call a spending limit covers, an arrow for any other; the rest for `ring`. */
+const ICONS = {
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2',
+  cross: 'M6 6l12 12M18 6 6 18',
+  alert: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V13M12 16.4v.1',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  coin: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', call: 'M5 12h13M12.5 6.5 18 12l-5.5 5.5' };
 
 export function icon(name: keyof typeof ICONS): SVGSVGElement {
+  return drawing('0 0 24 24', `icon ${name}`, [[ICONS[name]]]);
+}
+
+/** An inline SVG that says nothing to a screen reader: each path, with its colour if it has its own. */
+function drawing(viewBox: string, className: string, paths: [d: string, fill?: string][]): SVGSVGElement {
   const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  node.setAttribute('viewBox', '0 0 24 24');
-  node.setAttribute('class', `icon ${name}`);
+  node.setAttribute('viewBox', viewBox);
+  node.setAttribute('class', className);
   node.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', ICONS[name]);
-  node.append(path);
+  for (const [d, fill] of paths) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    if (fill) path.setAttribute('fill', fill);
+    node.append(path);
+  }
   return node;
 }
+
+/** The services' own marks, which their sign-in rules ask for next to "Continue with". */
+const MARKS: Record<string, [d: string, fill?: string][]> = {
+  google: [
+    ['M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.74 3.27-8.1z', '#4285F4'],
+    ['M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z', '#34A853'],
+    ['M5.84 14.1a6.6 6.6 0 0 1 0-4.2V7.06H2.18a11 11 0 0 0 0 9.88l3.66-2.84z', '#FBBC05'],
+    ['M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1A11 11 0 0 0 2.18 7.06l3.66 2.84C6.71 7.3 9.14 5.38 12 5.38z', '#EA4335'],
+  ],
+  apple: [['M17.05 12.54c-.03-2.7 2.2-3.99 2.3-4.06-1.25-1.83-3.2-2.08-3.9-2.11-1.66-.17-3.24.98-4.08.98-.84 0-2.14-.95-3.52-.93-1.81.03-3.48 1.05-4.41 2.67-1.88 3.26-.48 8.1 1.35 10.75.9 1.3 1.96 2.75 3.37 2.7 1.35-.05 1.86-.87 3.5-.87 1.63 0 2.09.87 3.52.84 1.45-.02 2.37-1.32 3.26-2.62 1.03-1.5 1.45-2.96 1.47-3.03-.03-.01-2.83-1.09-2.86-4.32zM14.37 4.62c.75-.9 1.25-2.16 1.11-3.41-1.07.04-2.37.71-3.14 1.61-.69.8-1.29 2.08-1.13 3.3 1.2.1 2.42-.6 3.16-1.5z']],
+};
 
 export const status = (text: string) => setText(statusLine, text);
 
@@ -218,6 +260,8 @@ export function showError(error: unknown, near?: Element | null) {
 export function signInButton(via: string, label: string, onClick: () => void | false | Promise<void | false>): HTMLButtonElement {
   const node = button(label, onClick, true);
   node.classList.add(`via-${via}`);
+  const mark = MARKS[via];
+  if (mark) node.prepend(drawing('0 0 24 24', 'mark', mark));
   return node;
 }
 
@@ -274,7 +318,7 @@ export function choose<T>(question: string, ways: readonly [label: string, value
   const cancel = el('button', t.cancel);
   box.append(text, ...accepts, cancel);
   if (asker) asker.after(box);
-  else view.append(box);
+  else view.insertBefore(box, view.querySelector(':scope > .on-starknet, :scope > .actions'));
   cancel.focus();
   return new Promise((resolve) => {
     const answer = (value: T | null) => {
