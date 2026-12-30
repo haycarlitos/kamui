@@ -253,6 +253,46 @@ test.describe('a request', () => {
     });
   }
 
+  for (const name of ['a phone', 'the popup'] as const) {
+    test(`on ${name}, the last of many spending limits is seen before Approve can be used`, async ({
+      page,
+      context,
+    }) => {
+      const world = await signedIn(context, page);
+      const small = Array.from({ length: 8 }, (_, index) => `0x70c${index}`);
+      small.forEach((token, index) => world.tokens.set(BigInt(token), { symbol: `T${index}`, decimals: 18 }));
+      const [width, height] = SIZES[name];
+      await page.setViewportSize({ width, height });
+      const one = 10n ** 18n;
+      const limit = (token: string, most: bigint) => ({
+        token,
+        maxPerCall: most,
+        maxPerWindow: most,
+        windowSeconds: 3600,
+      });
+      await ask(
+        page,
+        session({
+          calls: [...small, STRK].map((to) => ({ to, entrypoint: 'transfer' })),
+          limits: [...small.map((token) => limit(token, one)), limit(STRK, 100_000n * one)],
+        }),
+      );
+      await expect(page.locator('#view > .warn')).toHaveCount(0);
+      const largest = page.getByRole('row', { name: /100,000 STRK every hour/ });
+      const end = async () => (await largest.boundingBox())!.y + (await largest.boundingBox())!.height;
+      const bar = async () => (await page.locator('.actions').boundingBox())!.y;
+      expect(await end()).toBeGreaterThan(await bar());
+      await expect(approve(page)).toBeDisabled();
+
+      // What it may call may stay below: the limits bound it.
+      await page.evaluate((by) => scrollTo(0, by), (await end()) - (await bar()) + 12);
+      await expect(approve(page)).toBeEnabled();
+      expect((await page.getByRole('heading', { name: 'What it may call' }).boundingBox())!.y).toBeGreaterThan(
+        await bar(),
+      );
+    });
+  }
+
   test('a long message is seen to its last field before it can be signed', async ({ page, context }) => {
     await signedIn(context, page);
     await page.setViewportSize({ width: 480, height: 720 });

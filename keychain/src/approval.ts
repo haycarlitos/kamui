@@ -142,6 +142,10 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
         session.calls,
       );
 
+  const limitNodes = spendingLimits(
+    limits.map((limit) => ({ token: limit.token, maxPerCall: BigInt(limit.maxPerCall), maxPerWindow: BigInt(limit.maxPerWindow), windowSeconds: limit.windowSeconds })),
+    tokenOf,
+  );
   const nodes: Node[] = [
     ...requestHead(renewal ? t.sessionRenewal : t.connectionRequest, origin, request),
     el(
@@ -155,15 +159,7 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
       : []),
     ...earlier.notes,
     ...(existing ? [existing] : []),
-    ...(limits.length
-      ? [
-          el('h2', t.spendingLimitsHeading),
-          ...spendingLimits(
-            limits.map((limit) => ({ token: limit.token, maxPerCall: BigInt(limit.maxPerCall), maxPerWindow: BigInt(limit.maxPerWindow), windowSeconds: limit.windowSeconds })),
-            tokenOf,
-          ),
-        ]
-      : []),
+    ...(limits.length ? [el('h2', t.spendingLimitsHeading), ...limitNodes] : []),
     el('p', t.sessionCanSign),
     el('h2', t.whatItMayCall),
     ...(reviewed
@@ -187,9 +183,10 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   }, true);
   const deny = button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) }));
   show(await notice, ...nodes, actions(deny, approve));
-  // The limits bound a session, so it can be approved before all of it is read, but not before its
-  // last warning is: a token no limit covers, a request that is not the reviewed one.
-  holdUntilSeen(approve, nodes.filter((node): node is Element => node instanceof Element && (node.matches('.warn') || !!node.querySelector('.warn'))).at(-1));
+  // The limits bound a session, so it can be approved before all of it is read, but not before the
+  // last of them is, or its last warning: a token no limit covers, a request that is not the reviewed one.
+  const mustSee = nodes.filter((node): node is Element => node instanceof Element && (limitNodes.includes(node) || node.matches('.warn') || !!node.querySelector('.warn')));
+  holdUntilSeen(approve, mustSee.at(-1));
 }
 
 //
