@@ -83,6 +83,7 @@ test.describe('reviewed presets', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     const session = page.locator('.session');
+    await unfold(page, 'Sessions');
     await expect(session.getByText('Reviewed by Kamui: Example Game.')).toBeVisible();
     await expect(session.getByText('Moves your piece one square.')).toBeVisible();
     await unfold(session, 'Moves your piece');

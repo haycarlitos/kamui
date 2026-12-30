@@ -153,7 +153,6 @@ pre { direction: ltr; text-align: start; font: 12px/1.5 var(--k-font-mono-all); 
 .error summary, .recovery summary { cursor: pointer; color: var(--k-mute); }
 .reviewed, .done { background: var(--k-ok-bg); border-color: var(--k-ok-line); }
 /* A pending recovery (src/recovery-notice.ts): above everything else on the page. */
-.recovery-notice:empty + h2 { margin-top: 0; }
 .recovery-notice > :first-child { margin-top: 0; }
 .recovery-notice > :last-child { margin-bottom: 28px; }
 .recovery-title { margin-top: 0; font-weight: 600; font-size: 17px; line-height: 1.4; }
@@ -271,9 +270,9 @@ summary:focus-visible { outline: 2px solid var(--k-accent); outline-offset: 2px;
 
 /* What a reviewed session may call, one line per call. */
 .scope { margin: 14px 0; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
-.scope > .fold { margin: 0; border: 0; border-radius: 0; background: none; }
-.scope > .fold + .fold { border-top: 1px solid var(--k-line); }
-.scope > .fold > summary { min-height: 60px; padding-block: 8px; }
+:is(.scope, .sections) > .fold { margin: 0; border: 0; border-radius: 0; background: none; }
+:is(.scope, .sections) > .fold + .fold { border-top: 1px solid var(--k-line); }
+:is(.scope, .sections) > .fold > summary { min-height: 60px; padding-block: 8px; }
 .scope .what { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .scope .words > * { display: block; }
 .scope .words > code { width: fit-content; }
@@ -323,13 +322,13 @@ html:has(> .with-actions) { scroll-padding-bottom: 170px; }
 .with-actions h2:not(.kind, .title) { font: 600 13px/1.5 var(--k-font-body-all); letter-spacing: 0; color: var(--k-mute); margin: 18px 0 0; }
 .with-actions #view > table, .with-actions #view > .warn, .with-actions #view > .error, .with-actions #view > .reviewed, .with-actions #view > .scope, .with-actions #view > .fold { margin: 8px 0; }
 .with-actions #view > table { border-collapse: separate; border-spacing: 0; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); padding: 4px 14px; }
-.with-actions th { letter-spacing: 0; text-transform: none; font-weight: 400; }
-.with-actions td:last-child:not(:only-child) { padding-inline-end: 0; }
+:is(.with-actions, .wide) th { letter-spacing: 0; text-transform: none; font-weight: 400; }
+:is(.with-actions, .wide) td:last-child:not(:only-child) { padding-inline-end: 0; }
 /* Two columns, a name and its value: the value at the far end, unless it is a whole address. */
-.with-actions table:not(:has(th)) td:first-child { color: var(--k-mute); }
-.with-actions table:not(:has(th)) td:last-child:not(:has(> .long)) { text-align: end; }
+:is(.with-actions, .wide) table:not(:has(th)) td:first-child { color: var(--k-mute); }
+:is(.with-actions, .session) table:not(:has(th)) td:last-child:not(:has(> .long)) { text-align: end; }
 /* An amount wraps between its words, not inside them. */
-.with-actions th ~ th, .with-actions table:has(th) bdi { overflow-wrap: break-word; }
+:is(.with-actions, .wide) th ~ th, :is(.with-actions, .wide) table:has(th) bdi { overflow-wrap: break-word; }
 
 /* A page about one thing: its heading in the middle, over a mark when the page only says something. */
 .one-thing main { max-width: 500px; }
@@ -343,6 +342,35 @@ html:has(> .with-actions) { scroll-padding-bottom: 170px; }
 .actions.stacked > button { grid-column: 1 / -1; }
 .actions > .fold { padding: 0; border: 0; background: none; }
 .actions > .fold > summary { min-height: 44px; }
+
+/*
+ * The account page: what needs the user first, then its sections, one box of lines that open.
+ * Side by side where both fit; one over the other on a phone.
+ */
+.wide main { max-width: 560px; }
+.columns { display: grid; gap: 20px; }
+.columns > * { min-width: 0; }
+.first > .title { margin: 4px 0 6px; font-size: 32px; }
+.first > table :is(tbody, tr, td) { display: block; padding-block: 0; }
+.first > table code { font-size: 12px; padding: 0; border: 0; background: none; color: var(--k-mute); }
+.first > table button { display: block; margin-top: 10px; }
+.card { margin: 16px 0 0; padding: 18px 18px 14px; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
+.card h2 { font-size: 20px; margin: 22px 0 6px; }
+.card > h2:first-child { margin-top: 0; }
+.card > button.primary { width: 100%; margin-inline: 0; }
+.checklist li:last-child { border-bottom: 0; }
+.checklist a { display: block; width: fit-content; min-height: 44px; box-sizing: border-box; margin-top: 8px; padding: 11px 16px; border: 1px solid var(--k-line-strong); border-radius: var(--k-radius-m); color: var(--k-ink); font: 600 14px/1.4 var(--k-font-body-all); text-decoration: none; }
+.checklist a:hover { border-color: var(--k-accent); }
+.sections { align-self: start; border: 1px solid var(--k-line); border-radius: var(--k-radius-m); background: var(--k-surface); }
+.sections summary h2 { flex: 1; min-width: 0; margin: 0; font: 600 15.5px/1.35 var(--k-font-body-all); letter-spacing: 0; }
+.sections td { vertical-align: middle; }
+.sections td button { margin-block: 0; }
+.sections .session { background: var(--k-bg); }
+.sections .session h2 { font: 600 13px/1.5 var(--k-font-body-all); letter-spacing: 0; color: var(--k-mute); margin: 14px 0 0; }
+@media (min-width: 900px) {
+  .wide main { max-width: 1040px; }
+  .columns { grid-template-columns: 1fr 1fr; gap: 32px; }
+}
 
 /* Sign-in page: one primary action, the rest folded under it. */
 h3 { font-size: 15px; margin: 20px 0 4px; }
@@ -360,7 +388,7 @@ button.primary.via-google:not(:disabled) { background: #fff; color: #1f1f1f; bor
   main { margin: 20px auto; padding: 0 16px; }
   .actions { margin-inline: -16px; padding-inline: 16px; }
   .with-actions #view > table, .fold { padding-inline: 12px; }
-  .with-actions table:has(th) :is(td, th) { padding-inline-end: 8px; }
-  .with-actions table:has(th) code.short { font-size: 11px; padding-inline: 4px; }
+  :is(.with-actions, .wide) table:has(th) :is(td, th) { padding-inline-end: 8px; }
+  :is(.with-actions, .wide) table:has(th) code.short { font-size: 11px; padding-inline: 4px; }
   h1 { margin-bottom: 22px; }
 }

@@ -28,6 +28,7 @@ export function show(...nodes: Node[]) {
   const bar = view.querySelector(':scope > .actions');
   document.body.classList.toggle('with-actions', !!bar);
   document.body.classList.toggle('one-thing', !!view.querySelector(':scope > .title'));
+  document.body.classList.toggle('wide', !!view.querySelector(':scope > .columns'));
   if (bar) {
     bar.prepend(statusLine);
     if (underPage) bar.before(underPage);
@@ -75,13 +76,54 @@ export function fold(summary: string | Node, inside: Node[], className = 'fold')
   return node;
 }
 
-/** Decorative line icons: a coin for a call a spending limit covers, an arrow for any other; the rest for `ring`. */
+/** The sections the user opened, or used while they were open: every action draws the page again, and they stay open. */
+const opened = new Set<string>();
+
+/**
+ * A part of the account page that opens on a click: its heading is in sight, the rest of `nodes`
+ * once opened. `name` keeps it open when the page is drawn again. A section with a warning in it
+ * is drawn open, as is one where something waits (`open`): neither is ever behind a click.
+ */
+export function section(name: string, mark: keyof typeof ICONS, nodes: Node[], open = false): HTMLDetailsElement[] {
+  const [heading, ...inside] = nodes;
+  if (!heading) return [];
+  const node = fold(heading, inside);
+  node.querySelector('summary')!.prepend(icon(mark));
+  node.open = open || opened.has(name) || !!node.querySelector('.warn:not([hidden])');
+  node.querySelector('summary')!.addEventListener('click', () => {
+    if (node.open) opened.delete(name);
+    else opened.add(name);
+  });
+  // What an action did is shown where it was asked for, even in a section that was drawn open.
+  node.lastElementChild!.addEventListener('click', ({ target }) => {
+    if (target instanceof Element && target.closest('button')) opened.add(name);
+  });
+  return [node];
+}
+
+/** Opens the section that holds the element `id`, before a link to it is followed. */
+export function reveal(id: string): void {
+  const node = document.getElementById(id)?.closest('details');
+  if (node) node.open = true;
+}
+
+/** Decorative line icons: a coin for a call a spending limit covers, an arrow for any other; the rest for `ring` and `section`. */
 const ICONS = {
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2',
   cross: 'M6 6l12 12M18 6 6 18',
   alert: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V13M12 16.4v.1',
   check: 'M5 12.5l4.5 4.5L19 7.5',
-  coin: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', call: 'M5 12h13M12.5 6.5 18 12l-5.5 5.5' };
+  coin: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  call: 'M5 12h13M12.5 6.5 18 12l-5.5 5.5',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.700l1-1',
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 2.5-2.500L20 17M15.5 8.500v.1',
+  device: 'M4 5h16v11H4zM9 20h6M12 16v4',
+  key: 'M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 12.5 19 4.500M16 7.500l2.5 2.5',
+  wallet: 'M4 7h15v12H4zM4 7l11-3v3M15.5 13v.1',
+  shield: 'M12 3.5 5 6v5.500c0 4.3 3 7.5 7 9 4-1.5 7-4.7 7-9V6z',
+  file: 'M12 4v11M7.5 10.5 12 15l4.5-4.500M5 19.500h14',
+  leave: 'M10 4.500H5v15h5M10 12h10M16 8l4 4-4 4',
+};
 
 export function icon(name: keyof typeof ICONS): SVGSVGElement {
   return drawing('0 0 24 24', `icon ${name}`, [[ICONS[name]]]);

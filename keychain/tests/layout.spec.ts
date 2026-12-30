@@ -3,6 +3,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { beginConnect, beginExecute, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
 import {
+  ACCOUNT,
   KEYCHAIN,
   STRK,
   installApp,
@@ -215,5 +216,83 @@ test.describe('a request', () => {
       reached.push(at.words);
     }
     expect(reached).toEqual(expect.arrayContaining(['Details', 'Deny', 'Approve']));
+  });
+});
+
+test.describe('the account page', () => {
+  /** Signed in, on the account page. */
+  async function account(page: Page, context: BrowserContext) {
+    const world = newWorld();
+    await installFakes(context, world);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Continue with Google' }).click();
+    await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+    return world;
+  }
+
+  test('what needs the user is in sight, and every section opens without breaking the page', async ({
+    page,
+    context,
+  }) => {
+    await account(page, context);
+    for (const [width, height] of Object.values(SIZES)) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByText(ACCOUNT)).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Protect this account', exact: true })).toBeVisible();
+      expect(await flaws(page)).toEqual([]);
+    }
+    for (const name of [
+      'Sessions',
+      'NFTs',
+      'Owners',
+      'Protect this account with a passkey',
+      'Wallets',
+      'Guardians',
+      'Sign out',
+    ])
+      await unfold(page, name);
+    for (const [width, height] of Object.values(SIZES)) {
+      await page.setViewportSize({ width, height });
+      expect(await flaws(page)).toEqual([]);
+    }
+  });
+
+  test('two columns where they fit, one on a phone', async ({ page, context }) => {
+    await account(page, context);
+    const beside = () =>
+      page.evaluate(
+        () =>
+          document.querySelector('.sections')!.getBoundingClientRect().left >
+          document.querySelector('.first')!.getBoundingClientRect().right,
+      );
+    await page.setViewportSize({ width: 1280, height: 800 });
+    expect(await beside()).toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await beside()).toBe(false);
+  });
+
+  test('a section stays open when an action draws the page again', async ({ page, context }) => {
+    await account(page, context);
+    await unfold(page, 'Owners');
+    await unfold(page, 'Sessions');
+    await page.getByRole('button', { name: 'Revoke all sessions' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: /^Yes/ }).click();
+    await expect(page.locator('.done')).toContainText('revoked');
+    await expect(page.getByText('No site has a session on your account.')).toBeVisible();
+    await expect(page.getByText('this device', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+  });
+
+  test('a warning is never behind a click, and a link of the checklist opens the section it leads to', async ({
+    page,
+    context,
+  }) => {
+    await account(page, context);
+    await expect(page.getByText('Keep this file outside the browser.', { exact: false })).toBeVisible();
+    expect(await page.locator('details:not([open]) .warn:not([hidden])').count()).toBe(0);
+    await page.getByRole('link', { name: 'Add a guardian' }).click();
+    await expect(page.getByText('Your account has no guardians.')).toBeVisible();
+    await page.getByRole('link', { name: 'Add a passkey' }).click();
+    await expect(page.locator('#add-passkey')).toBeInViewport();
   });
 });

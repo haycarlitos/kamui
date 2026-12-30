@@ -124,6 +124,7 @@ test.describe('signing in', () => {
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
     await expect(page.getByText(ACCOUNT)).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Owners (1 of 5)' })).toBeVisible();
+    await unfold(page, 'Owners');
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
 
     // What the keychain sent out: a key proof to the pepper service, and one relay request
@@ -209,6 +210,7 @@ test.describe('signing in', () => {
     // another trip to Google, another proof or another key.
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
     await expect(page.getByText('An earlier sign-in on this device had finished after all', { exact: false })).toBeVisible();
+    await unfold(page, 'Owners');
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Download recovery file' })).toBeVisible();
     expect(world.issuerVisits).toBe(1);
@@ -372,8 +374,10 @@ test.describe('key storage', () => {
       await route.fulfill({ response, json: { ...config, chain: 'SN_MAIN', browserProving: false, proverReady: false, proverExecutor: '', proverRpcUrl: '' } });
     });
     await page.reload();
+    await unfold(page, 'Protect this account with a passkey');
     await expect(page.getByText('Clearing site data loses it, and getting back in needs a passkey added to the account')).toBeVisible();
     await expect(page.getByText('signing in again means verifying your sign-in again')).toHaveCount(0);
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     // This device's key is the account's only owner here.
     await expect(page.getByRole('alertdialog')).toContainText('only guardian recovery gets you back in');
@@ -389,6 +393,7 @@ test.describe('key storage', () => {
       nativeDialogs.push(dialog.type());
       void dialog.dismiss();
     });
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     expect(nativeDialogs).toEqual([]);
@@ -413,6 +418,7 @@ test.describe('a returning sign-in that leads to another address', () => {
   test('after sign-out, a sign-in whose pepper changed asks before creating a new account, and creates nothing when refused', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -440,6 +446,7 @@ test.describe('a returning sign-in that leads to another address', () => {
     await expect(page.locator('#status')).toHaveText(/Submitting your proof/);
     await page.reload();
     await expect(page.getByText('An earlier sign-in on this device had finished after all', { exact: false })).toBeVisible();
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -453,6 +460,7 @@ test.describe('a returning sign-in that leads to another address', () => {
   test('when Starknet cannot be read, the silence is not taken for "no account": the sign-in asks to try again, then asks the usual question', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -481,6 +489,7 @@ test.describe('a returning sign-in that leads to another address', () => {
   test('giving up while Starknet cannot be read creates nothing and says how to get back', async ({ page, context }) => {
     const world = await setup(context);
     await signIn(page);
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -1324,6 +1333,7 @@ test.describe('the account page', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
     // Only the other key can be removed from here.
+    await unfold(page, 'Owners');
     await expect(page.getByRole('button', { name: 'Remove' })).toHaveCount(1);
 
     await page.getByRole('button', { name: 'Remove' }).click();
@@ -1342,6 +1352,7 @@ test.describe('the account page', () => {
     await signIn(page);
     world.owners.unshift('0x123');
     await page.goto('/');
+    await unfold(page, 'Owners');
     await page.getByRole('button', { name: 'Remove' }).click();
     await answer(page, false);
     await expect(page.getByRole('heading', { name: 'Owners (2 of 5)' })).toBeVisible();
@@ -1369,6 +1380,7 @@ test.describe('the account page', () => {
     expect(pepperFileMatchesLogin(file, CLAIMS, CHAIN_ID)).toBe(true);
     expect(text).not.toContain(CLAIMS.sub);
     // The page is still usable after the download.
+    await unfold(page, 'Sign out');
     await expect(page.getByRole('button', { name: 'Sign out' })).toBeEnabled();
     // The checklist waits for the user's confirmation and remembers it on this device.
     await expect(page.getByText('0 of 3 done.')).toBeVisible();
@@ -1405,6 +1417,7 @@ test.describe('the account page', () => {
     const oldConfirmation = oldTab.getByRole('button', { name: 'I saved a copy outside the browser' });
     await expect(oldConfirmation).toBeVisible();
 
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -1470,6 +1483,7 @@ test.describe('sessions', () => {
     const world = await setup(context);
     await signIn(page);
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
+    await unfold(page, 'Sessions');
     await expect(page.getByText('No site has a session on your account.')).toBeVisible();
 
     const publicKey = await connectAndReturn(page, {
@@ -1498,6 +1512,7 @@ test.describe('sessions', () => {
     const session = page.locator('.session');
     await expect(session).toHaveCount(1);
     await expect(session.locator('.origin')).toHaveText(APP);
+    await unfold(page, 'Sessions');
     await expect(session.getByText('It called itself "Example Game".')).toBeVisible();
     await expect(session.getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     await expect(session.getByRole('cell', { name: 'transfer', exact: true })).toBeVisible();
@@ -1518,6 +1533,7 @@ test.describe('sessions', () => {
     await expect(page.getByRole('heading', { name: 'Sessions (2)' })).toBeVisible();
     world.sponsorRequests.length = 0;
 
+    await unfold(page, 'Sessions');
     await page.locator('.session').filter({ hasText: 'It called itself "Second".' }).getByRole('button', { name: 'Revoke' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
@@ -1545,6 +1561,7 @@ test.describe('sessions', () => {
     await signIn(page);
     await connectAndReturn(page);
     world.sponsorError = 'SPONSOR_CAP';
+    await unfold(page, 'Sessions');
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
     await answer(page, true);
     await expect(page.getByRole('alert')).toContainText('Kamui has paid for as many transactions as it can for now');
@@ -1606,6 +1623,7 @@ test.describe('sessions', () => {
     recorded(world, SESSION_KEY, { publicKey: `0x0${SESSION_KEY.slice(2).toUpperCase()}`, calls: [{ to: `0x0${GAME.slice(2).toUpperCase()}`, entrypoint: 'move' }] });
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await unfold(page, 'Sessions');
     await expect(page.locator('.session').getByRole('cell', { name: 'move', exact: true })).toBeVisible();
     world.sponsorRequests.length = 0;
     await page.getByRole('button', { name: 'Revoke', exact: true }).click();
@@ -1662,6 +1680,7 @@ test.describe('sessions', () => {
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     world.sponsorRequests.length = 0;
 
+    await unfold(page, 'Sessions');
     await page.getByRole('button', { name: 'Revoke all sessions' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
@@ -1677,6 +1696,7 @@ test.describe('sessions', () => {
     await signIn(page);
     await connectAndReturn(page);
     world.sponsorRequests.length = 0;
+    await unfold(page, 'Sessions');
     await page.getByRole('button', { name: 'Revoke all sessions' }).click();
     await answer(page, false);
     await expect(page.getByRole('button', { name: 'Revoke all sessions' })).toBeEnabled();
@@ -1718,6 +1738,7 @@ test.describe('sessions', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     await expect(page.locator('.session .origin')).toHaveText('<img src=x onerror="window.pwned=1"><script>window.pwned=2</script>');
+    await unfold(page, 'Sessions');
     await expect(page.getByText('It called itself "<img src=x onerror="window.pwned=3"><b>Game</b>".')).toBeVisible();
     expect(await page.locator('#view img, #view b, #view script').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).pwned)).toBeUndefined();
@@ -1775,6 +1796,7 @@ test.describe('sessions', () => {
     world.owners.unshift('0x5f513650a95ebc650404cfb1da39de4eba808aab4273f0c9a0d6d3bb09d3966');
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
+    await unfold(page, 'Owners');
     await page.getByRole('button', { name: 'Remove' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sessions (0)' })).toBeVisible();
@@ -1850,6 +1872,7 @@ test.describe('sessions', () => {
     await connectAndReturn(page);
     await expect(page.getByRole('heading', { name: 'Sessions (1)' })).toBeVisible();
     expect(await vaultKeys(page)).toContain('unrecorded-sessions');
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
@@ -2314,6 +2337,7 @@ test.describe('signing in with Apple', () => {
     expect(pepperFileMatchesLogin(file, APPLE_CLAIMS, CHAIN_ID)).toBe(true);
     expect(text).not.toContain(APPLE_CLAIMS.sub);
 
+    await unfold(page, 'Sign out');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await answer(page, true);
     world.pepperRequests.length = 0;
