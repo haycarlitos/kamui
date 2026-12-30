@@ -64,6 +64,38 @@ export function ring(name: keyof typeof ICONS): HTMLElement {
   return node;
 }
 
+/**
+ * Keeps `control` disabled until the reader has come to the end of `end`: its last line has been
+ * over the bar of `actions`, inside the window. For a decision that is always in sight, about
+ * something that may not be. Call it once the page is drawn; what already fits holds nothing.
+ */
+export function holdUntilSeen(control: HTMLButtonElement, end: Element | undefined) {
+  if (!end) return;
+  control.dataset.unread = 'true';
+  control.disabled = true;
+  const listening = new AbortController();
+  // Not only a scroll shows the end: a turned phone, a larger window or a part that closes does too.
+  const resized = new ResizeObserver(() => check());
+  const stop = () => {
+    listening.abort();
+    resized.disconnect();
+  };
+  const check = () => {
+    const bar = control.closest('.actions');
+    if (!control.isConnected || !bar) return stop();
+    const visibleTo = Math.min(bar.getBoundingClientRect().top, window.innerHeight);
+    if (end.getBoundingClientRect().bottom > visibleTo + 1) return;
+    stop();
+    delete control.dataset.unread;
+    // While another button of the page runs, that one gives the buttons back.
+    control.disabled = !!view.querySelector('button[data-running="true"]');
+  };
+  window.addEventListener('scroll', check, { passive: true, signal: listening.signal });
+  window.addEventListener('resize', check, { signal: listening.signal });
+  resized.observe(view);
+  check();
+}
+
 /** Something that opens on a click: `summary` is always in sight, `inside` once opened. */
 export function fold(summary: string | Node, inside: Node[], className = 'fold'): HTMLDetailsElement {
   const node = el('details', '', className);
@@ -268,12 +300,13 @@ export function signInButton(via: string, label: string, onClick: () => void | f
 /**
  * A button that disables every button on the page while its action runs. An action normally
  * ends by drawing another page or leaving this one. One that does neither (a declined
- * confirmation, a download) returns false, and the buttons work again.
+ * confirmation, a download) returns false, and the buttons work again, but for one that still
+ * waits for the page to be read (`holdUntilSeen`).
  */
 export function button(label: string, onClick: () => void | false | Promise<void | false>, primary = false): HTMLButtonElement {
   const node = el('button', label, primary ? 'primary' : '');
   const enable = () => {
-    for (const b of view.querySelectorAll('button')) b.disabled = false;
+    for (const b of view.querySelectorAll('button')) b.disabled = b.dataset.unread === 'true';
   };
   node.onclick = async () => {
     if (node.dataset.running === 'true') return;

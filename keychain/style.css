@@ -308,8 +308,30 @@ summary:focus-visible { outline: 2px solid var(--k-accent); outline-offset: 2px;
 .actions > #status:empty { position: absolute; }
 .actions > a.back { margin: 0; text-align: center; background: var(--k-gradient); color: var(--k-on-accent); border-color: transparent; box-shadow: var(--k-glow); }
 html:has(> .with-actions) { scroll-padding-bottom: 170px; }
+/* More to read before the decision (src/ui.ts holdUntilSeen): the page fades under the bar, with an arrow down. */
+.actions:has(> [data-unread])::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 100%;
+  height: 44px;
+  background: linear-gradient(transparent, var(--k-bg));
+  pointer-events: none;
+}
+.actions:has(> [data-unread])::after {
+  content: '';
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  border: solid var(--k-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
 @media (max-height: 440px) {
   .actions { position: static; }
+  .actions::before, .actions::after { display: none; }
   html:has(> .with-actions) { scroll-padding-bottom: 0; }
 }
 

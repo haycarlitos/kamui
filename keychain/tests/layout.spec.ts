@@ -1,8 +1,9 @@
 // Where things are on a page, at the sizes it is used at: phones, the popup the SDK opens
 // (480 x 720) and a desktop window. The words and the flows are checked in the other files.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { beginConnect, beginExecute, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
+import { beginConnect, beginExecute, beginSignMessage, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
 import {
+  CHAIN_ID,
   KEYCHAIN,
   STRK,
   installApp,
@@ -15,6 +16,8 @@ import {
 } from './fakes';
 
 const SITE = 'http://localhost:5195';
+/** The site of the test preset with a call no spending limit covers. */
+const NFT_SITE = 'http://localhost:5194';
 const GAME = '0x2f8ce9fcc5f6e165ab5dcccf865c4c08e7d752d6b930938195683eef9f43dfc';
 const SIZES = {
   'a small phone': [320, 568],
@@ -42,10 +45,10 @@ async function signedIn(context: BrowserContext, page: Page): Promise<World> {
   return world;
 }
 
-async function ask(page: Page, url: string) {
-  await page.goto(`${SITE}/`);
+async function ask(page: Page, url: string, site = SITE) {
+  await page.goto(`${site}/`);
   await page.evaluate((target) => location.assign(target), url);
-  await expect(page.locator('.origin')).toHaveText(SITE);
+  await expect(page.locator('.origin')).toHaveText(site);
 }
 
 const session = (options: Partial<ConnectOptions>) =>
@@ -155,6 +158,128 @@ test.describe('a request', () => {
       }
     });
   }
+
+  const PLAIN = { contractAddress: GAME, entrypoint: 'move', calldata: ['0x1', '0x2'] };
+  const SENDS = { contractAddress: STRK, entrypoint: 'transfer', calldata: [GAME, '0x14d1120d7b160000', '0x0'] };
+  const several = (plain: number) =>
+    beginExecute(
+      { keychainUrl: KEYCHAIN, redirectUri: `${SITE}/`, calls: [...Array(plain).fill(PLAIN), SENDS] },
+      memoryStore(),
+    );
+  const approve = (page: Page) => page.getByRole('button', { name: 'Approve' });
+
+  for (const name of ['a small phone', 'a phone', 'the popup'] as const) {
+    for (const plain of [2, 9]) {
+      test(`on ${name}, a transfer after ${plain} other calls is seen before Approve can be used`, async ({
+        page,
+        context,
+      }) => {
+        await signedIn(context, page);
+        const [width, height] = SIZES[name];
+        await page.setViewportSize({ width, height });
+        await ask(page, several(plain));
+        const amount = page.getByText('Sends 1.5 STRK out of your account.');
+        await expect(approve(page)).toBeInViewport({ ratio: 1 });
+        await expect(approve(page)).toBeDisabled();
+        await expect(page.getByRole('button', { name: 'Deny' })).toBeEnabled();
+        expect(await flaws(page)).toEqual([]);
+
+        // The first pixels of the last call are not its end.
+        await ask(page, several(plain));
+        const bar = (await page.locator('.actions').boundingBox())!.y;
+        const { y } = (await amount.boundingBox())!;
+        await page.evaluate((by) => scrollTo(0, by), Math.max(0, y - bar + 10));
+        await expect(approve(page)).toBeDisabled();
+
+        await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+        await expect(approve(page)).toBeEnabled();
+        // Read once is read: going back up does not take it away.
+        await page.evaluate(() => scrollTo(0, 0));
+        await expect(approve(page)).toBeEnabled();
+        await approve(page).click();
+        await page.waitForURL(`${SITE}/**`);
+      });
+    }
+  }
+
+  test('a window made larger shows the last call as well as a scroll does', async ({ page, context }) => {
+    await signedIn(context, page);
+    await page.setViewportSize({ width: 480, height: 720 });
+    await ask(page, several(2));
+    await expect(approve(page)).toBeDisabled();
+    await page.setViewportSize({ width: 480, height: 1600 });
+    await expect(approve(page)).toBeEnabled();
+  });
+
+  test('in a window too low for a fixed bar, the last call still comes first', async ({ page, context }) => {
+    await signedIn(context, page);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await ask(page, several(2));
+    await expect(approve(page)).toBeDisabled();
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await expect(approve(page)).toBeEnabled();
+  });
+
+  test('a short transaction, and a session without a warning, wait for nothing', async ({ page, context }) => {
+    await signedIn(context, page);
+    await page.setViewportSize({ width: 480, height: 720 });
+    await ask(page, transfer());
+    await expect(approve(page)).toBeEnabled();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await ask(page, session({ preset: 'paid-game' }));
+    await expect(approve(page)).toBeEnabled();
+  });
+
+  for (const [what, options] of [
+    [
+      'that is not the reviewed one',
+      { preset: 'paid-game', override: true, calls: [{ to: GAME, entrypoint: 'move' }] },
+    ],
+    ['with a token call no spending limit covers', { preset: 'nft-game', redirectUri: `${NFT_SITE}/` }],
+  ] as const) {
+    test(`a session ${what} waits for that warning`, async ({ page, context }) => {
+      await signedIn(context, page);
+      await installApp(context, NFT_SITE);
+      await page.setViewportSize({ width: 320, height: 460 });
+      const site = options.preset === 'nft-game' ? NFT_SITE : SITE;
+      await ask(page, session(options as Partial<ConnectOptions>), site);
+      const warning = page.locator('#view > .warn').last();
+      await expect(warning).toBeVisible();
+      await expect(approve(page)).toBeDisabled();
+      await warning.evaluate((node) => scrollTo(0, node.getBoundingClientRect().bottom + scrollY - innerHeight / 2));
+      await expect(warning).toBeInViewport();
+      await expect(approve(page)).toBeEnabled();
+    });
+  }
+
+  test('a long message is seen to its last field before it can be signed', async ({ page, context }) => {
+    await signedIn(context, page);
+    await page.setViewportSize({ width: 480, height: 720 });
+    const fields = Array.from({ length: 20 }, (_, index) => ({ name: `field${index}`, type: 'felt' }));
+    await ask(
+      page,
+      beginSignMessage(
+        {
+          keychainUrl: KEYCHAIN,
+          redirectUri: `${SITE}/`,
+          typedData: {
+            types: {
+              StarknetDomain: ['name', 'version', 'chainId', 'revision'].map((name) => ({ name, type: 'shortstring' })),
+              Order: fields,
+            },
+            primaryType: 'Order',
+            domain: { name: 'Game', version: '1', chainId: CHAIN_ID, revision: '1' },
+            message: Object.fromEntries(fields.map(({ name }, index) => [name, `0x${index + 1}`])),
+          },
+        },
+        memoryStore(),
+      ),
+    );
+    const sign = page.getByRole('button', { name: 'Sign', exact: true });
+    await expect(sign).toBeDisabled();
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await expect(sign).toBeEnabled();
+  });
 
   test('spending limits come before what may be called, and are never folded', async ({ page, context }) => {
     await signedIn(context, page);

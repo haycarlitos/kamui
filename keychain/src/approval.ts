@@ -25,7 +25,7 @@ import { amountText, limitRows, lookUpTokens, spendingLimits, tokenCaution, toke
 import { isolate, ltr } from './bidi';
 import { count, formatNumber, localTime, localTimeWithZone, relative } from './time';
 import { t } from './i18n';
-import { actions, addressCode, button, code, el, fold, networkName, raw, sameFelt, show, status, table } from './ui';
+import { actions, addressCode, button, code, el, fold, holdUntilSeen, networkName, raw, sameFelt, show, status, table } from './ui';
 import { explainProblem } from './explain';
 
 //
@@ -187,11 +187,17 @@ export async function showApproval(request: ConnectRequest, signing: Signing, re
   }, true);
   const deny = button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, submissionRequest, reader) }));
   show(await notice, ...nodes, actions(deny, approve));
+  // The limits bound a session, so it can be approved before all of it is read, but not before its
+  // last warning is: a token no limit covers, a request that is not the reviewed one.
+  holdUntilSeen(approve, nodes.filter((node): node is Element => node instanceof Element && (node.matches('.warn') || !!node.querySelector('.warn'))).at(-1));
 }
 
 //
 // Transaction approval
 //
+
+/** The end of what a call does. The last row of a token call only says again, in full, the amount of the line above the table. */
+const lastFact = (facts: HTMLTableElement, kind: string): Element | undefined => [...facts.rows].at(kind === 'other' ? -1 : -2);
 
 export async function showTransaction(request: ExecuteRequest, signing: Signing, record: AccountRecord, notice: Promise<Node>) {
   status(t.readingRequest);
@@ -208,6 +214,7 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
     el('p', t.fullAuthority, 'warn'),
   ];
 
+  let lastCall: Element | undefined;
   request.calls.forEach((call, index) => {
     nodes.push(el('h2', request.calls.length > 1 ? t.callOf(formatNumber(index + 1), formatNumber(request.calls.length)) : t.columnWhatItDoes));
     const what = described[index]!;
@@ -236,7 +243,9 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
         [t.rowAmount, t.amountSmallestUnit(amount, ltr(what.amount.toString()))],
       );
     }
-    nodes.push(table([], rows));
+    const facts = table([], rows);
+    lastCall = lastFact(facts, what.kind);
+    nodes.push(facts);
   });
   nodes.push(requestDetails(record));
 
@@ -268,6 +277,8 @@ export async function showTransaction(request: ExecuteRequest, signing: Signing,
   }, true);
   const deny = button(t.deny, async () => answer(request, { ok: false, error: await denialFor(record, request, reader) }));
   show(await notice, ...nodes, actions(deny, approve));
+  // Nothing bounds a transaction: every call is seen first, down to who the last one pays.
+  holdUntilSeen(approve, lastCall);
 }
 
 //
@@ -296,6 +307,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   const domain = data.domain as Record<string, unknown>;
   const earlier = await earlierNotes(record, new KamuiReader(provider, record.account), request);
 
+  const message = table([t.columnField, t.columnType, t.columnValue], typedDataFields(data).map((field) => [code(field.path), raw('span', field.type), code(field.value)]));
   const nodes: Node[] = [
     ...requestHead(t.signatureRequest, origin, request),
     ...earlier.notes,
@@ -304,7 +316,7 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
     el('p', t.siteWrittenValues, 'note'),
     table([], Object.keys(domain).map((key) => [raw('span', key), code(domainText(domain[key]))])),
     el('h2', t.messageHeading(ltr(String(data.primaryType)))),
-    table([t.columnField, t.columnType, t.columnValue], typedDataFields(data).map((field) => [code(field.path), raw('span', field.type), code(field.value)])),
+    message,
     el('h2', t.messageHash),
     el('p', t.messageHashNote, 'note'),
     table([], [[t.rowHash, code(typedDataHash(data, record.account))]]),
@@ -321,4 +333,5 @@ export async function showMessage(request: SignMessageRequest, signing: Signing,
   }, true);
   const deny = button(t.deny, () => answer(request, { ok: false, error: 'denied by the user' }));
   show(await notice, ...nodes, actions(deny, sign));
+  holdUntilSeen(sign, message);
 }
