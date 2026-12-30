@@ -800,7 +800,7 @@ export const en: Strings = {
     'Kamui could not check which site this session was first approved for. Approve only if you came from the site above.',
   whatItMayCall: 'What it may call',
   reviewedPreset: (name: string) =>
-    `Reviewed by Kamui: its maintainers checked what "${name}" may call. The names below come from that review; the addresses are shown with them.`,
+    `Reviewed by Kamui: its maintainers checked what "${name}" may call. The names below come from that review; open one to see its address.`,
   presetOtherNetwork: (preset: string) =>
     `Kamui's review of "${preset}" does not cover this Starknet network. What follows is the site's own request.`,
   presetOverride: 'This site asked for more than Kamui reviewed for it. What follows is unverified.',
