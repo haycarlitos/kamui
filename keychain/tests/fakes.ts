@@ -4,7 +4,7 @@ import { installProverFake } from './prover-fake';
 // interception: a chain with one account, the backend's /recover and /sponsor, the session
 // registry, the pepper service, and the Google and Apple sign-in pages. The keychain's own server, page, storage and content
 // security policy are the real ones.
-import type { BrowserContext, Page, Route } from '@playwright/test';
+import type { BrowserContext, Locator, Page, Route } from '@playwright/test';
 import { createPublicKey, createHash, verify as verifyWithKey } from 'node:crypto';
 import { ec, hash } from 'starknet';
 import { ACCOUNT_CLASS_MAGIC, CLASS_LIST_ADDRESSES, GUARDIAN_ADD_TIMELOCK_SECONDS, GUARDIAN_FINALIZE_WINDOW_SECONDS, GUARDIAN_RECOVERY_DELAY_SECONDS, MAX_OWNERS, OWNER_ENVELOPE_TAG, OWNER_KINDS, accountAddressFromLogin, guardianOpId, newOwnerMessageHash, ownerCommitment, ownerKey, pendingLiveStorageKey, registryMessageHash, type RegistryAction } from '../../sdk/src';
@@ -1246,6 +1246,12 @@ export async function installApp(context: BrowserContext, origin: string) {
 
 export const selectorOf = selector;
 
+
+/** Opens a folded part of a page by the words of its line, as a person would, if it is closed. */
+export async function unfold(within: Page | Locator, words: string | RegExp): Promise<void> {
+  const line = within.locator('summary').filter({ hasText: words });
+  if (!(await line.evaluate((node) => (node.parentElement as HTMLDetailsElement).open))) await line.click();
+}
 
 /** Opens the sign-in options for guardians and recovery files. */
 export async function moreWaysToSignIn(page: Page): Promise<void> {

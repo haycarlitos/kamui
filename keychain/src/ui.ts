@@ -14,10 +14,61 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cla
   return node;
 }
 
-/** Draws a page. A page drawn is a wait over, so the status line is cleared with it. */
+/** The line under every page ("Your account on Starknet"), from index.html. */
+const underPage = document.querySelector('footer.on-starknet');
+
+/**
+ * Draws a page. A page drawn is a wait over, so the status line is cleared with it. On a page with
+ * a bar of `actions`, the status line sits in the bar, over the buttons it speaks for, and the
+ * line under the page comes before the bar, which stays at the foot of the window.
+ */
 export function show(...nodes: Node[]) {
   view.replaceChildren(...nodes);
   statusLine.textContent = '';
+  const bar = view.querySelector(':scope > .actions');
+  document.body.classList.toggle('with-actions', !!bar);
+  if (bar) {
+    bar.prepend(statusLine);
+    if (underPage) bar.before(underPage);
+  } else {
+    view.after(statusLine);
+    if (underPage) document.body.append(underPage);
+  }
+}
+
+/**
+ * The page's decision, last on the page and always in sight: it sticks to the foot of the window
+ * while the page scrolls (style.css). Inside the page, so `button` and `showError` find it.
+ */
+export function actions(...controls: Node[]): HTMLElement {
+  const bar = el('div', '', 'actions');
+  bar.append(...controls);
+  return bar;
+}
+
+/** Something that opens on a click: `summary` is always in sight, `inside` once opened. */
+export function fold(summary: string | Node, inside: Node[], className = 'fold'): HTMLDetailsElement {
+  const node = el('details', '', className);
+  const head = el('summary');
+  head.append(typeof summary === 'string' ? el('span', summary) : summary);
+  const body = el('div', '', 'inside');
+  body.append(...inside);
+  node.append(head, body);
+  return node;
+}
+
+/** Decorative line icons: a coin for a call a spending limit covers, an arrow for any other. */
+const ICONS = { coin: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', call: 'M5 12h13M12.5 6.5 18 12l-5.5 5.5' };
+
+export function icon(name: keyof typeof ICONS): SVGSVGElement {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  node.setAttribute('viewBox', '0 0 24 24');
+  node.setAttribute('class', `icon ${name}`);
+  node.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICONS[name]);
+  node.append(path);
+  return node;
 }
 
 export const status = (text: string) => setText(statusLine, text);
@@ -142,12 +193,16 @@ export function clearErrors() {
 
 /**
  * Shows one error, right after the control that was clicked (past the buttons it sits with, so a
- * row of buttons stays together), or at the top of the page when that control is gone.
+ * row of buttons stays together), or at the top of the page when that control is gone. In a bar
+ * of `actions` it goes over the buttons, where it does not push them out of the window.
  */
 export function showError(error: unknown, near?: Element | null) {
   clearErrors();
   const box = errorNode(error);
-  if (near && view.contains(near)) {
+  const bar = near?.closest('.actions');
+  if (bar && view.contains(bar)) {
+    bar.prepend(box);
+  } else if (near && view.contains(near)) {
     let anchor: Element = near;
     while (anchor.nextElementSibling instanceof HTMLButtonElement) anchor = anchor.nextElementSibling;
     anchor.after(box);
@@ -271,6 +326,8 @@ export function raw<K extends keyof HTMLElementTagNameMap>(tag: K, text: string,
 export function code(text: string): HTMLElement {
   const node = raw('code', text);
   node.dir = 'ltr';
+  // A whole address or hash takes two lines on a phone (style.css).
+  if (text.length > 40) node.classList.add('long');
   return node;
 }
 /** An address or key as the pages show it: short, with the full value as its title. */

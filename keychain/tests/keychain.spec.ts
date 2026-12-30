@@ -23,7 +23,7 @@ import {
   type KeyValueStore,
 } from '../../sdk/src';
 import { short } from '../src/explain';
-import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, signingIn, landPending, newWorld, selectorOf, signedBy, type World } from './fakes';
+import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, signingIn, landPending, newWorld, selectorOf, signedBy, unfold, type World } from './fakes';
 
 const APP = 'http://localhost:5199';
 const OTHER_SITE = 'http://localhost:5198';
@@ -621,6 +621,7 @@ test.describe('connection requests', () => {
     await expect(page.locator('.origin')).toHaveText(APP);
     await expect(page.getByText('It calls itself "Example Game"')).toBeVisible();
     // Which account answers, on which network: the address short, with the whole of it as its title.
+    await unfold(page, 'Details');
     const account = page.getByRole('row', { name: /^Your account / }).locator('code');
     await expect(account).toHaveText(`${ACCOUNT.slice(0, 10)}…${ACCOUNT.slice(-6)}`);
     await expect(account).toHaveAttribute('title', ACCOUNT);
@@ -706,9 +707,10 @@ test.describe('connection requests', () => {
     await expect(page.getByText('Kamui will not approve this request')).toBeVisible();
     await expect(page.getByText('no spending limit for transfer')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
-    // The refusal comes right under the account, with the way back next to it; the terms that
-    // will never apply are below it, for the record.
-    await expect(page.locator('#view > .error + a.back')).toHaveText(`Back to ${new URL(APP).host}`);
+    // The refusal comes right under who asks, and the way back is the page's one action; the
+    // terms that will never apply are below the refusal, for the record.
+    await expect(page.locator('#view > .checks + .error')).toBeVisible();
+    await expect(page.locator('#view > .actions > a.back')).toHaveText(`Back to ${new URL(APP).host}`);
     await expect(page.locator('#view > .error ~ h2', { hasText: 'What it may call' })).toBeVisible();
     await expect(page.getByText('Below is what the site asked for. None of it was approved.')).toBeVisible();
     await page.getByRole('link', { name: /^Back to / }).click();
@@ -2435,6 +2437,7 @@ test.describe('message requests', () => {
 
     await expect(page.getByRole('heading', { name: 'Signature request' })).toBeVisible();
     await expect(page.locator('.origin')).toHaveText(APP);
+    await unfold(page, 'Details');
     await expect(page.getByRole('row', { name: /^Your account / }).locator('code')).toHaveAttribute('title', ACCOUNT);
     await expect(page.getByRole('row', { name: 'Network Starknet Sepolia (testnet)' })).toBeVisible();
     await expect(page.getByText('Nothing is sent to Starknet')).toBeVisible();
