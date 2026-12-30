@@ -1253,6 +1253,12 @@ export async function unfold(within: Page | Locator, words: string | RegExp): Pr
   if (!(await line.evaluate((node) => (node.parentElement as HTMLDetailsElement).open))) await line.click();
 }
 
+/** Goes to the end of a request, as a person would: what is asked is seen before it can be approved. */
+export async function readToTheEnd(page: Page): Promise<void> {
+  await page.locator('.actions').waitFor();
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+}
+
 /** Opens the sign-in options for guardians and recovery files. */
 export async function moreWaysToSignIn(page: Page): Promise<void> {
   const details = page.locator('details.more');

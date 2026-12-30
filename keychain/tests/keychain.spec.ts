@@ -23,7 +23,7 @@ import {
   type KeyValueStore,
 } from '../../sdk/src';
 import { short } from '../src/explain';
-import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, signingIn, landPending, newWorld, selectorOf, signedBy, unfold, type World } from './fakes';
+import { ACCOUNT, APPLE_ACCOUNT, APPLE_CLAIMS, CHAIN_ID, CLAIMS, CLASS_HASH, KEYCHAIN, PEPPER, installApp, installFakes, signingIn, landPending, newWorld, readToTheEnd, selectorOf, signedBy, unfold, type World } from './fakes';
 
 const APP = 'http://localhost:5199';
 const OTHER_SITE = 'http://localhost:5198';
@@ -1145,6 +1145,7 @@ test.describe('transaction requests', () => {
     await expect(page.getByRole('heading', { name: 'Call 2 of 2' })).toBeVisible();
     await expect(page.getByRole('cell', { name: '0x7, 0x9' })).toBeVisible();
     await expect(page.getByRole('cell', { name: 'end_turn' })).toBeVisible();
+    await readToTheEnd(page);
     await page.getByRole('button', { name: 'Approve' }).click();
     expect((await transactionAnswer(page, store)).ok).toBe(true);
     expect(world.sponsorRequests[0]!.endpoint).toBe('/api/sponsor');
@@ -2526,6 +2527,7 @@ test.describe('message requests', () => {
     const store = await messageFrom(page, APP);
     await page.getByRole('button', { name: 'Continue with Google' }).click();
     await expect(page.getByRole('heading', { name: 'Signature request' })).toBeVisible(signingIn);
+    await readToTheEnd(page);
     await page.getByRole('button', { name: 'Sign', exact: true }).click();
     expect(await messageAnswer(page, store)).toMatchObject({ ok: true, account: ACCOUNT });
   });
