@@ -19,6 +19,7 @@ import {
   installFakes,
   landPending,
   newWorld,
+  readToTheEnd,
   ownersChanged,
   selectorOf,
   snapshot,
@@ -410,6 +411,7 @@ test.describe('show and cancel a pending recovery: above a request', () => {
       await cancelOne(page);
       expect(await request.allInnerTexts()).toEqual(before);
       expect(world.sponsorRequests).toHaveLength(1);
+      await readToTheEnd(page);
       await page.getByRole('button', { name: approve, exact: true }).click();
       await page.waitForURL(`${APP}/**`);
       expect(finish(new URL(page.url()).hash, store)).toBeTruthy();
@@ -421,6 +423,7 @@ test.describe('show and cancel a pending recovery: above a request', () => {
       const store = memoryStore();
       await arrive(page, url(store));
       await expect(sentences(box(page, OVERRIDE)).nth(1)).toHaveText('It can get control at any moment.');
+      await readToTheEnd(page);
       await page.getByRole('button', { name: approve, exact: true }).click();
       await page.waitForURL(`${APP}/**`);
       expect(finish(new URL(page.url()).hash, store)).toBeTruthy();

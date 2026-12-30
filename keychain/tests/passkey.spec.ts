@@ -6,7 +6,7 @@
 // class does.
 import { expect, test, type Page } from '@playwright/test';
 import { OWNER_ENVELOPE_TAG, OWNER_KINDS, beginExecute, beginSignMessage, finishExecute, finishSignMessage, typedDataHash, type KeyValueStore } from '../../sdk/src';
-import { ACCOUNT, APPLE_ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, signingIn, newWorld, selectorOf, unfold, type World } from './fakes';
+import { ACCOUNT, APPLE_ACCOUNT, CHAIN_ID, KEYCHAIN, installApp, installFakes, signingIn, newWorld, readToTheEnd, selectorOf, unfold, type World } from './fakes';
 import { installSoftwareAuthenticator } from './software-authenticator';
 
 const APP = 'http://localhost:5199';
@@ -150,6 +150,7 @@ test.describe('passkeys', () => {
     await page.goto(`${APP}/`);
     await page.evaluate((target) => location.assign(target), url);
     await page.waitForURL(`${KEYCHAIN}/sign`);
+    await readToTheEnd(page);
     await page.getByRole('button', { name: 'Sign', exact: true }).click();
     await page.waitForURL(`${APP}/**`);
     const answer = finishSignMessage(new URL(page.url()).hash, store)!;
@@ -169,6 +170,7 @@ test.describe('passkeys', () => {
     await page.goto(`${APP}/`);
     await page.evaluate((target) => location.assign(target), beginExecute({ keychainUrl: KEYCHAIN, redirectUri: `${APP}/`, calls: [transfer], send: 'app' }, executeStore));
     await page.waitForURL(`${KEYCHAIN}/execute`);
+    await readToTheEnd(page);
     await page.getByRole('button', { name: 'Approve' }).click();
     await page.waitForURL(`${APP}/**`);
     const handedBack = finishExecute(new URL(page.url()).hash, executeStore)!;
