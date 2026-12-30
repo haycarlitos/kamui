@@ -825,6 +825,8 @@ test.describe('show and cancel a pending recovery: the owners afterwards', () =>
   });
 
   test('a new sign-in here, whole or interrupted, is not announced', async ({ page }) => {
+    // Three sign-ins: about 20 s in WebKit on CI, and over the usual 30 s when it is the first test to run.
+    test.setTimeout(60_000);
     const world = await afterCancel(page);
     const signInAgain = async () => {
       await unfold(page, 'Sign out');
