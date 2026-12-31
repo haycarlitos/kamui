@@ -26,15 +26,65 @@ So `below threshold` for a single approval means "this signature is good, more a
 
 **No change to the contracts, the backend or its API.** The keychain gets one new page path, `/guardian`.
 
-## The flow
+## The three journeys
+
+### 1. The person who lost access
 
 ![Recovery](recover-en.png)
 
-The asking device makes the new key and saves it **before** the link can be shared. The guardian's page reads the account itself and signs. The answer goes back as another link: opening it in the browser that asked adds the approval, and pasting it works everywhere else. The last approval starts the recovery. From there the page is the one of today.
+It starts at "Recover with a guardian" on the sign-in page. The device makes the new key and saves it **before** the link can be shared. The answer of a guardian is another link: opening it in this browser adds the approval, and pasting it works everywhere else. The last approval starts the recovery. If the page is closed at any step, "Continue the guardian recovery" on the sign-in page returns to the same screen.
+
+It ends in the account page, with the next thing to do: the lost devices are still owners until somebody removes them.
+
+### 2. The guardian who approves
+
+![Guardian](guardian-en.png)
+
+The page reads the account itself and signs. It ends when the answer is shared; a guardian has nothing to do in the seven days.
+
+### 3. Adding a friend as a guardian
 
 ![Invitation](invite-en.png)
 
-The invitation holds only the account address, so one link serves several friends and nothing has to be remembered on the owner's device. The friend's answer carries their key and the same test signature the page asks for today.
+The invitation holds only the account address, so one link serves several friends. The friend's answer carries their key and the same test signature the page asks for today. It ends when the owner comes back after 48 hours and finishes. The friend is told so, because until then they are not a guardian.
+
+An owner who still has access sees the recovery on the account page and can cancel it, as today.
+
+## When each button works
+
+Four rules:
+
+1. **A disabled button always has the reason above it.** If nothing the person does or waits for on this page would enable it, it is not shown.
+2. **While an action runs, every button is disabled** and a line says what is happening, as today. A second click does nothing.
+3. **Each button checks again when it is pressed**, with a fresh read of the account. A page may have been open for hours.
+4. **A button that waits for a time turns on by itself.** The page looks at the chain's time when the moment comes and when the tab comes back into view.
+
+| Screen | Button | Works when | Until then | After it is pressed |
+|---|---|---|---|---|
+| Name the account | Find the guardians | The field is not empty | Disabled, `hintAddress` | Disabled while it reads. A wrong address says so and gives the button back |
+| Ask your guardians | Share the request | The key is saved and the request is ready | The page is not drawn yet | Becomes "Share it again". Closing the share menu without sending changes nothing |
+| Ask your guardians | Approve with a wallet on this device | This browser has a wallet and approvals are missing | Not shown | Disabled until the wallet answers. Closing the prompt gives it back |
+| Ask your guardians | Add the answer | The paste field is not empty | Disabled | Adds it, or says what is wrong and keeps the text |
+| Ask your guardians | Stop asking | Always, but not while the recovery starts | Disabled | Asks for confirmation, because it deletes the key |
+| Last approval in | None: it starts alone | | All disabled, "Starting the recovery" | Opens "Recovery in progress" |
+| Kamui cannot pay yet | Try again | The wait in the refusal is over. If the refusal gives no wait, at once | Disabled, `hintRetry` with the time | Starts. If the approvals end before the wait does, "Ask again" is shown instead |
+| Time ran out | Ask again | 12 hours since the last start, if there was one | `recoveryTooSoon` in its place | New code, and every guardian approves again |
+| Recovery in progress | Complete the recovery | The block time passed the seven days | Disabled, `hintWait`, the date in step 2 | Disabled while it is sent, then the account page |
+| Recovery in progress | Give up this recovery | Always | | Asks for confirmation, as today |
+| Seven more days passed | Clear and start over, as today | At once | | Back to the first screen |
+| Guardian | Approve with {wallet} | The account was read, the request is alive and the box is ticked | Disabled, `hintTick` | Disabled, `hintWallet`. Closing the prompt gives it back, with the tick |
+| Guardian | The box | The code is on the screen | Not shown | Reloading the page, or another request, clears it |
+| Guardian | Send the answer | The approval is signed | Not shown | Becomes "Send it again", with `answerShared` |
+| Friend | Accept with {wallet} | The account was read and has room for a guardian | Not shown | Disabled, `hintWallet` |
+| Owner | Share the invitation | Fewer than eight guardians | Not shown, as today | Stays, for the next friend |
+| Owner | Add as a guardian | The answer is good and the box is ticked | Disabled, `hintTick` | Disabled while it is sent, then the account page |
+| Owner | Finish: adding... | 48 hours passed | A line with the date, as today | Disabled while it is sent |
+
+The wait in a refusal comes from the backend's `retry-after`, which today's recovery page does not read yet.
+
+Two things differ from today. "Complete the recovery" is now in sight and disabled during the seven days; today it appears only at the end. And the page says the last day to complete it, which today it does not.
+
+"Approve" for an app's request, which waits until the request was read to the end, is not touched. The guardian's page uses the box instead, because what matters there is the call.
 
 ## Clicks
 
@@ -43,7 +93,7 @@ Inside Kamui, from the recovery page. Wallet prompts and the share menu are apar
 | Who | Today | Proposed |
 |---|---|---|
 | Asking, guardian in the same browser | 2 | 2 |
-| Asking, 2 guardians elsewhere | not possible | 4: find, share, open each answer |
+| Asking, 2 guardians elsewhere | not possible | 4: find, share, open each answer. One more after seven days |
 | Asking, when the answers are pasted | not possible | 6: a paste is a field and a button |
 | Each guardian | not possible | 3: tick, approve, send |
 | Inviting: owner | not possible | 5, then "Finish" after 48 hours as today |
@@ -86,6 +136,8 @@ Today a request lives for 1 hour, which is enough in one browser and too short b
 `/guardian#<kind>.<data>`, with four kinds: request, approval, invitation, acceptance. Data is base64url with a version, the network and a checksum. A request takes about 95 characters and an approval at most about 230, so both fit in any chat and in a QR code. The paste field takes the whole message and finds the link inside it.
 
 ## Errors
+
+![Errors](errors-en.png)
 
 | Where | What happened | Text | What is kept |
 |---|---|---|---|
@@ -199,7 +251,7 @@ New texts, `{x}` is a value the page fills in. Everything else the pages say exi
 | `invitedText` | Under it | If its owner loses access, you can approve giving them a new key. You cannot see or move anything in the account. Use a wallet you will keep. | Si quien tiene la cuenta pierde el acceso, puedes aprobar que reciba una clave nueva. No puedes ver ni mover nada de la cuenta. Usa una billetera que vayas a conservar. | إذا فقد صاحب الحساب الوصول، يمكنك الموافقة على منحه مفتاحًا جديدًا. لا يمكنك رؤية أي شيء في الحساب أو نقله. استخدم محفظة ستحتفظ بها. |
 | `acceptWith` | One button per wallet found | Accept with {wallet} | Aceptar con {wallet} | القبول باستخدام {wallet} |
 | `acceptMessage` | What the share menu sends, before the link | I accept to be your guardian. Open this link where you are signed in to Kamui: | Acepto ser tu guardián. Abre este enlace donde tienes tu sesión de Kamui: | أقبل أن أكون وصيًا على حسابك. افتح هذا الرابط حيث سجّلت الدخول إلى Kamui: |
-| `acceptedText` | Under "Now send your answer", after accepting | You become a guardian when the owner adds you and 48 hours pass. Keep this wallet and this message. | Serás guardián cuando la persona te agregue y pasen 48 horas. Conserva esta billetera y este mensaje. | تصبح وصيًا عندما يضيفك صاحب الحساب وتمر 48 ساعة. احتفظ بهذه المحفظة وبهذه الرسالة. |
+| `acceptedText` | Under "Now send your answer", after accepting | You become a guardian when the owner adds you and finishes it 48 hours later. Keep this wallet and this message. | Serás guardián cuando la persona te agregue y lo termine 48 horas después. Conserva esta billetera y este mensaje. | تصبح وصيًا عندما يضيفك صاحب الحساب ثم ينهي الإضافة بعد 48 ساعة. احتفظ بهذه المحفظة وبهذه الرسالة. |
 | `codeFriend` | Under the code, on the friend's device | Read it to the person who invited you. They must see the same one. | Léeselo a quien te invitó. Debe ver el mismo. | اقرأه لمن دعاك. يجب أن يرى الرمز نفسه. |
 | `addTitle` | Heading, back on the owner's device | Add this guardian? | ¿Agregar a este guardián? | هل تضيف هذا الوصي؟ |
 | `addCode` | Under the code | Your guardian sees the same code. Compare it on a call, so nobody can take their place. | Tu guardián ve el mismo código. Compárenlo por llamada, para que nadie ocupe su lugar. | يرى الوصي الرمز نفسه. طابقاه في مكالمة حتى لا يحل أحد محله. |
@@ -227,22 +279,41 @@ New texts, `{x}` is a value the page fills in. Everything else the pages say exi
 | `eStorage` | The key could not be saved (nothing is shared yet) | This browser could not save the new key, so no request was made. Leave private browsing or free some space, then try again. | Este navegador no pudo guardar la clave nueva, así que no se creó ninguna solicitud. Sal de la navegación privada o libera espacio y vuelve a intentarlo. | لم يتمكن هذا المتصفح من حفظ المفتاح الجديد، لذا لم يُنشأ أي طلب. اخرج من التصفح الخاص أو حرّر بعض المساحة ثم حاول مرة أخرى. |
 | `stopAsking` | Secondary button | Stop asking | Dejar de pedir | إيقاف الطلب |
 | `stopQuestion` | Its confirmation | Stop asking? The new key and the approvals on this device are deleted, and the link you sent stops being useful. | ¿Dejar de pedir? Se borran la clave nueva y las aprobaciones de este dispositivo, y el enlace que enviaste deja de servir. | هل توقف الطلب؟ يُحذف المفتاح الجديد والموافقات من هذا الجهاز، ولا يعود الرابط الذي أرسلته مفيدًا. |
-| `safariKeep` | In Safari, while the seven days run | Safari can delete this key if you do not visit this page for seven days. Open it again before {time}. | Safari puede borrar esta clave si pasas siete días sin visitar esta página. Tienes hasta {time} para volver a abrirla. | قد يحذف Safari هذا المفتاح إذا لم تزر هذه الصفحة لمدة سبعة أيام. افتحها مرة أخرى قبل {time}. |
+| `safariKeep` | In Safari, while the seven days run | Open this page again before {time}. Safari can delete the key if you do not visit it for seven days. | Tienes hasta {time} para volver a abrir esta página. Safari puede borrar la clave si pasas siete días sin visitarla. | افتح هذه الصفحة مرة أخرى قبل {time}. قد يحذف Safari المفتاح إذا لم تزرها لمدة سبعة أيام. |
+| `waitStepApproved` | Waiting page, step 1 (done) | Your guardians approved | Tus guardianes aprobaron | وافق أوصياؤك |
+| `waitStepWait` | Step 2 | Seven days of waiting, until {time} | Siete días de espera, hasta {time} | سبعة أيام انتظار، حتى {time} |
+| `waitStepFinish` | Step 3 | Complete it here before {time} | Complétala aquí, tienes hasta {time} | أكملها هنا قبل {time} |
+| `waitKeep` | Under the steps | The new key is only in this browser, so do not delete its data. An owner who still has access can cancel. | La clave nueva solo está en este navegador, así que no borres sus datos. Un propietario que aún tenga acceso puede cancelar. | المفتاح الجديد موجود في هذا المتصفح فقط، فلا تحذف بياناته. يستطيع أي مالك لا يزال لديه وصول أن يلغي الاستعادة. |
+| `hintWait` | Over "Complete the recovery" while it is disabled | This button works when the wait ends. | Este botón se activa cuando termine la espera. | يعمل هذا الزر عند انتهاء الانتظار. |
+| `afterRecovery` | Account page, with "Recovery complete" | The devices you lost are still owners. Remove them below. | Los dispositivos que perdiste siguen siendo propietarios. Quítalos abajo. | الأجهزة التي فقدتها لا تزال مالكة. أزلها أدناه. |
+| `hintAddress` | Over "Find the guardians" while the field is empty | Type or paste the address first. | Primero escribe o pega la dirección. | اكتب العنوان أو ألصقه أولًا. |
+| `hintTick` | Over "Approve with" and "Add as a guardian" without the tick | Call, compare the code and tick the box. | Llama, compara el código y marca la casilla. | اتصل وطابق الرمز ثم ضع علامة في المربع. |
+| `hintWallet` | Status while the wallet is open | Approve it in {wallet}. If you do not see it, open the wallet. | Apruébalo en {wallet}. Si no lo ves, abre la billetera. | وافق في {wallet}. إذا لم يظهر لك الطلب، فافتح المحفظة. |
+| `hintRetry` | Over "Try again" while Kamui cannot pay | This button works {when}. | Este botón funciona {when}. | يعمل هذا الزر {when}. |
+| `tryAgain` | Main button after a refusal | Try again | Volver a intentar | المحاولة مرة أخرى |
+| `answerShared` | Status, once the share menu closes | Answer shared. When the person confirms they have it, you can close this page. | Respuesta compartida. Cuando la persona te confirme que la tiene, puedes cerrar esta página. | تمت مشاركة الإجابة. عندما يؤكد الشخص استلامها، يمكنك إغلاق هذه الصفحة. |
+| `sendAgain` | The same button after that | Send it again | Enviarla de nuevo | إرسالها مرة أخرى |
 
-<details><summary>Screens in Spanish and Arabic, and the errors</summary>
+<details><summary>Screens in Spanish</summary>
 
-![errors-en](errors-en.png)
+![recover es](recover-es.png)
 
-![recover-es](recover-es.png)
+![guardian es](guardian-es.png)
 
-![invite-es](invite-es.png)
+![invite es](invite-es.png)
 
-![errors-es](errors-es.png)
+![errors es](errors-es.png)
 
-![recover-ar](recover-ar.png)
+</details>
 
-![invite-ar](invite-ar.png)
+<details><summary>Screens in Arabic</summary>
 
-![errors-ar](errors-ar.png)
+![recover ar](recover-ar.png)
+
+![guardian ar](guardian-ar.png)
+
+![invite ar](invite-ar.png)
+
+![errors ar](errors-ar.png)
 
 </details>
