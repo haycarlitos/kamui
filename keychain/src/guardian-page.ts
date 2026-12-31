@@ -20,17 +20,26 @@ import {
   type GuardianRequest,
 } from './guardian-links';
 import { addAnswers, chainOffset, openRecovery, requestDeadline } from './guardian-request';
+import {
+  keepAnswer,
+  keptAnswer,
+  keptLink,
+  leave,
+  showAnswer,
+  showRefusal,
+  tickFirst,
+  type Resume,
+} from './guardian-tab';
 import { approveWithEthereum, approveWithStarknet } from './guardian-wallets';
 import { t } from './i18n';
 import { recoveryPages } from './recover-guardian';
-import { copyText, hasShareMenu, shareText } from './share';
+import { copyText } from './share';
 import { inWords, localTime } from './time';
 import {
   button,
   checkCodeBox,
   el,
   errorNode,
-  hold,
   networkName,
   sameFelt,
   short,
@@ -43,33 +52,9 @@ import {
 import { loadPendingGuardianRecovery } from './vault';
 import { ethereumProvider, starknetWallets } from './wallets';
 
-type Resume = () => Promise<void>;
-
-/** The link this tab was opened with, and the guardian's own answer to it once it is signed. */
-const LINK = 'kamui.keychain.guardian';
-const ANSWER = 'kamui.keychain.guardian-answer';
-
-/** Keeps the link for this tab and takes it out of the address bar, as a site's request is. */
-export function takeGuardianLink(): void {
-  const fragment = location.hash;
-  // Another link opened in this tab changes only the fragment, which does not load the page again.
-  window.addEventListener('hashchange', () => location.reload());
-  history.replaceState(null, '', '/guardian');
-  // A reload can come back with the same link: the answer to it, if signed, is still good.
-  if (!fragment || fragment === sessionStorage.getItem(LINK)) return;
-  sessionStorage.setItem(LINK, fragment);
-  sessionStorage.removeItem(ANSWER);
-}
-
-function leave(): void {
-  sessionStorage.removeItem(LINK);
-  sessionStorage.removeItem(ANSWER);
-  history.replaceState(null, '', '/');
-}
-
 /** Shows the page of the link this tab was opened with. */
 export async function showGuardianLink(resume: Resume): Promise<void> {
-  const fragment = sessionStorage.getItem(LINK);
+  const fragment = keptLink();
   if (!fragment) {
     leave();
     return resume();
@@ -81,18 +66,6 @@ export async function showGuardianLink(resume: Resume): Promise<void> {
   const chainId = await provider.getChainId();
   if (!sameFelt(link.chainId, chainId)) return refuse(t.linkOtherNetwork(networkName(link.chainId)));
   return link.kind === 'request' ? showApprovalPage(link, resume) : takeAnswer(link, fragment, resume);
-}
-
-function showRefusal(heading: string, nodes: Node[], resume: Resume, ...controls: Node[]): void {
-  const back = button(
-    t.back,
-    async () => {
-      leave();
-      await resume();
-    },
-    !controls.length,
-  );
-  show(title(heading), ...nodes, stacked(...controls, back));
 }
 
 /** An approval belongs to the browser that asked. Anywhere else it is only passed on. */
@@ -163,9 +136,13 @@ async function readRequest(link: GuardianRequest): Promise<Request> {
   return { link, recoveryHash, guardians, offset };
 }
 
+/** The approval is signed and is worth nothing until the other person has it. */
+const showApproved = (link: GuardianRequest, answer: string, resume: Resume) =>
+  showAnswer([el('p', t.answerCounts(localTime(link.expiresAt)), 'note')], `${t.answerMessage}\n${answer}`, resume);
+
 async function showApprovalPage(link: GuardianRequest, resume: Resume): Promise<void> {
-  const answer = sessionStorage.getItem(ANSWER);
-  if (answer) return showAnswer(link, answer, resume);
+  const answer = keptAnswer();
+  if (answer) return showApproved(link, answer, resume);
   status(t.readingTheAccount);
   const account = el('p', t.accountShort(ltr(short(link.account))), 'note');
   let request: Request;
@@ -189,12 +166,6 @@ async function showApprovalPage(link: GuardianRequest, resume: Resume): Promise<
     return showRefusal(t.approveTitle, [account, errorNode(new Error(t.noWalletForLink))], resume, copy);
   }
 
-  const tick = el('input');
-  tick.type = 'checkbox';
-  tick.autocomplete = 'off';
-  const label = el('label', '', 'tick');
-  label.append(tick, el('span', t.spokeTick));
-  const why = el('p', t.tickFirst, 'why');
   const approve = (words: string, sign: (request: Request) => Promise<GuardianApproval>) =>
     button(
       words,
@@ -216,8 +187,8 @@ async function showApprovalPage(link: GuardianRequest, resume: Resume): Promise<
           code: link.code,
           ...approval,
         });
-        sessionStorage.setItem(ANSWER, text);
-        showAnswer(link, text, resume);
+        keepAnswer(text);
+        showApproved(link, text, resume);
       },
       true,
     );
@@ -228,12 +199,7 @@ async function showApprovalPage(link: GuardianRequest, resume: Resume): Promise<
   if (ethereum) choices.push(approve(t.approveWithEthereum, (current) => approveWithEthereum(asked(current))));
   // One main button; the other wallets are second choices.
   for (const choice of choices.slice(1)) choice.classList.remove('primary');
-  const check = () => {
-    for (const choice of choices) hold(choice, !tick.checked);
-    why.hidden = tick.checked;
-  };
-  tick.addEventListener('change', check);
-  check();
+  const { label, why } = tickFirst(choices);
   show(
     title(t.approveTitle),
     account,
@@ -246,48 +212,4 @@ async function showApprovalPage(link: GuardianRequest, resume: Resume): Promise<
   whileShown(label, () => {
     if (secondsNow() + request.offset >= requestDeadline(link.expiresAt)) return showApprovalPage(link, resume);
   });
-}
-
-/** The approval is signed and is worth nothing until the other person has it. */
-function showAnswer(link: GuardianRequest, answer: string, resume: Resume): void {
-  const message = `${t.answerMessage}\n${answer}`;
-  const said = el('div', '', 'done');
-  said.setAttribute('role', 'status');
-  said.hidden = true;
-  const copy = button(
-    t.copyAnswer,
-    async (): Promise<false> => {
-      await copyText(message);
-      status(t.answerCopied);
-      copy.after(back);
-      return false;
-    },
-    !hasShareMenu(),
-  );
-  const send = button(
-    t.sendAnswer,
-    async (): Promise<false> => {
-      const what = await shareText(message);
-      if (what === 'copied') status(t.answerCopied);
-      if (what === 'shared') {
-        said.replaceChildren(el('p', t.answerShared));
-        said.hidden = false;
-        send.textContent = t.sendAnswerAgain;
-      }
-      if (what !== 'closed') copy.after(back);
-      return false;
-    },
-    true,
-  );
-  // Leaving forgets the answer, so there is no way to before it was passed on.
-  const back = button(t.back, async () => {
-    leave();
-    await resume();
-  });
-  show(
-    title(t.answerTitle),
-    el('p', t.answerCounts(localTime(link.expiresAt)), 'note'),
-    said,
-    stacked(...(hasShareMenu() ? [send] : []), copy),
-  );
 }
