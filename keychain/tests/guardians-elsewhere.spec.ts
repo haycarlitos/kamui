@@ -1,13 +1,24 @@
 // Guardians on their own devices: each person here is a browser context of their own, over one
 // fake chain. The device that lost every owner shares a request, two guardians approve it with
-// their wallets, and their answers start the recovery.
+// their wallets, and their answers start the recovery. Before that, an owner invites them.
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { ec, typedData as snip12 } from 'starknet';
 import { eip191Digest, evmPubkeyFelts, OWNER_KINDS } from '../../sdk/src';
 import { guardianLink, readGuardianLinks } from '../src/guardian-links';
-import { ACCOUNT, CHAIN_ID, installFakes, KEYCHAIN, moreWaysToSignIn, newWorld, signingIn, type World } from './fakes';
+import {
+  ACCOUNT,
+  CHAIN_ID,
+  installFakes,
+  KEYCHAIN,
+  moreWaysToSignIn,
+  newWorld,
+  selectorOf,
+  signingIn,
+  unfold,
+  type World,
+} from './fakes';
 
 const hex = (value: string | bigint) => `0x${BigInt(value).toString(16)}`;
 const STARK_KEY = '0x1f2e3d4c5b6a79880706050403020100f1e2d3c4b5a69788796a5b4c3d2e1f';
@@ -473,4 +484,164 @@ test('guardians with other weights are added up, not counted', async ({ browser 
   const link = await askFor(asker);
   await paste(asker, await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready'));
   await expect(asker.getByRole('heading', { name: 'Approvals add up to 2 of 3' })).toBeVisible();
+});
+
+//
+// Becoming a guardian from an invitation
+//
+
+/** The owner, signed in, with nobody's wallet in this browser. */
+async function owner(browser: Browser, world: World): Promise<Page> {
+  world.walletContracts.set(BigInt(STARK_ADDRESS), STARK_PUB);
+  const page = await person(browser, world);
+  await page.goto('/');
+  await button(page, 'Continue with Google').click();
+  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible(signingIn);
+  return page;
+}
+
+async function invite(page: Page): Promise<string> {
+  await unfold(page, 'Guardians');
+  await button(page, 'Invite a guardian').click();
+  await button(page, 'Share the invitation').click();
+  await expect(button(page, 'Share it again')).toBeVisible();
+  return shared(page);
+}
+
+/** A friend accepts. Returns the message they send back. */
+async function accept(page: Page, invitation: string, wallet: string): Promise<string> {
+  await page.goto(linkIn(invitation));
+  await expect(page.getByRole('heading', { name: 'Be a guardian of this account?' })).toBeVisible();
+  await button(page, wallet).click();
+  await expect(page.getByText('You become a guardian when the owner adds you', { exact: false })).toBeVisible();
+  await button(page, 'Send the answer').click();
+  await expect(page.getByText('Answer shared.', { exact: false })).toBeVisible();
+  return shared(page);
+}
+
+test('one invitation makes two friends guardians, each from their own device', async ({ browser }) => {
+  const world = newWorld();
+  const mine = await owner(browser, world);
+  const invitation = await invite(mine);
+  // The whole address is in the message: it is what a person who lost every device has to type.
+  expect(invitation).toMatch(/^I would like you to be a guardian of my Kamui account 0x[0-9a-f]{60,64}\./);
+
+  const friends: [Has, string, string][] = [
+    [{ starknet: true }, 'Accept with Ready', 'Starknet wallet'],
+    [{ ethereum: true }, 'Accept with an Ethereum wallet', 'Ethereum wallet'],
+  ];
+  for (const [index, [has, wallet, kind]] of friends.entries()) {
+    const friend = await person(browser, world, has);
+    const answer = await accept(friend, invitation, wallet);
+    expect(await friend.evaluate(() => (window as any).asked.sign)).toBe(1);
+    // A page that was dropped while the chat was open shows the same answer.
+    const code = await digits(friend);
+    await friend.reload();
+    await expect(button(friend, 'Send the answer')).toBeVisible();
+    expect(await digits(friend)).toBe(code);
+
+    // Opened where the owner is signed in: the same code, and nothing is sent before the tick.
+    await mine.goto(linkIn(answer));
+    await expect(mine.getByRole('heading', { name: 'Add this guardian?' })).toBeVisible();
+    expect(await digits(mine)).toBe(code);
+    await expect(button(mine, 'Add as a guardian')).toBeDisabled();
+    await expect(mine.getByText('Call, compare the code and tick the box.')).toBeVisible();
+    expect(world.sponsorRequests).toHaveLength(index);
+    await mine.getByLabel('We talked and the code is the same').check();
+    await button(mine, 'Add as a guardian').click();
+    await expect(mine.getByRole('heading', { name: 'Your account' })).toBeVisible();
+    await expect(mine.getByText('Guardian proposed. Come back in 48 hours', { exact: false })).toBeVisible();
+    await expect(mine.getByText(new RegExp(`Adding ${kind} 0x\\w+\\W+\\w+ as a guardian is proposed`))).toBeVisible();
+    expect(world.sponsorRequests).toHaveLength(index + 1);
+    expect(world.sponsorRequests[index]!.calls[0]!.selector).toBe(selectorOf('propose_add_guardian'));
+
+    // The same answer again does not propose it twice.
+    await mine.goto(linkIn(answer));
+    await expect(mine.getByText('This guardian is already proposed.', { exact: false })).toBeVisible();
+    await button(mine, 'Back').click();
+    await expect(mine.getByRole('heading', { name: 'Your account' })).toBeVisible();
+  }
+});
+
+test('an acceptance is refused where it is no use, and says why', async ({ browser }) => {
+  const world = newWorld();
+  const mine = await owner(browser, world);
+  const invitation = await invite(mine);
+  const friend = await person(browser, world, { starknet: true });
+  const answer = linkIn(await accept(friend, invitation, 'Accept with Ready'));
+  const link = readGuardianLinks(answer)[0]!;
+  if (link.kind !== 'acceptance') throw new Error(link.kind);
+
+  // A browser that is not signed in to the account.
+  const elsewhere = await person(browser, world);
+  await elsewhere.goto(answer);
+  await expect(
+    elsewhere.getByText('This answer belongs where you are signed in to that account.', { exact: false }),
+  ).toBeVisible();
+  await button(elsewhere, 'Copy the link').click();
+  expect(await elsewhere.evaluate(() => (window as any).copied)).toBe(answer);
+
+  // A key with a kind or a length no friend's page gives.
+  await mine.goto(guardianLink(KEYCHAIN, { ...link, guardianKind: hex(OWNER_KINDS.WEBAUTHN_P256) }));
+  await expect(mine.getByText('This is not a whole Kamui link.', { exact: false })).toBeVisible();
+  // Somebody else's key has another code, which is all a page can say about it.
+  const code = await digits(friend);
+  await mine.goto(guardianLink(KEYCHAIN, { ...link, pubkey: ['0x9999', link.pubkey[1]!] }));
+  await expect(mine.getByRole('heading', { name: 'Add this guardian?' })).toBeVisible();
+  expect(await digits(mine)).not.toBe(code);
+
+  // Already a guardian, on both sides; then an account with no room.
+  world.guardians = [GUARDIANS[0]!];
+  await mine.goto(answer);
+  await expect(mine.getByText('is already a guardian.', { exact: false })).toBeVisible();
+  const again = await person(browser, world, { starknet: true });
+  await again.goto(linkIn(invitation));
+  await button(again, 'Accept with Ready').click();
+  await expect(again.getByText('This wallet is already a guardian of that account.', { exact: false })).toBeVisible();
+  world.guardians = Array.from({ length: 8 }, (_, i) =>
+    guardian(OWNER_KINDS.STARK_SNIP12, [`0x${i + 1}`, `0x${i + 100}`]),
+  );
+  await mine.goto(guardianLink(KEYCHAIN, link));
+  await expect(
+    mine.getByText('Your account already has as many guardians as it can hold.', { exact: false }),
+  ).toBeVisible();
+  await again.reload();
+  await expect(again.getByText('This account already has as many guardians as it can hold.')).toBeVisible();
+  expect(world.sponsorRequests).toHaveLength(0);
+});
+
+test('Kamui cannot pay for the proposal yet: the answer is still open to try again', async ({ browser }) => {
+  const world = newWorld();
+  const mine = await owner(browser, world);
+  const answer = await accept(
+    await person(browser, world, { starknet: true }),
+    await invite(mine),
+    'Accept with Ready',
+  );
+  const refuse = (route: import('@playwright/test').Route) =>
+    route.fulfill({ status: 429, headers: { 'retry-after': '1800' }, json: { error: 'ACCOUNT_FUNDING_CAP' } });
+  await mine.context().route(`${KEYCHAIN}/api/wallet/sponsor`, refuse);
+  await mine.goto(linkIn(answer));
+  await mine.getByRole('checkbox').check();
+  await button(mine, 'Add as a guardian').click();
+  await expect(mine.getByRole('alert')).toContainText('Kamui has paid for as many');
+  await mine.context().unroute(`${KEYCHAIN}/api/wallet/sponsor`, refuse);
+  await button(mine, 'Add as a guardian').click();
+  await expect(mine.getByText('Guardian proposed. Come back in 48 hours', { exact: false })).toBeVisible();
+});
+
+test('with several guardians and a threshold of one, the account page says what that means', async ({ browser }) => {
+  const world = newWorld();
+  world.guardians = [GUARDIANS[0]!, GUARDIANS[1]!];
+  world.guardianThreshold = 1;
+  const mine = await owner(browser, world);
+  await unfold(mine, 'Guardians');
+  await expect(
+    mine.getByText('Any one of your 2 guardians can start a recovery alone.', { exact: false }),
+  ).toBeVisible();
+  world.guardianThreshold = 2;
+  await mine.reload();
+  await unfold(mine, 'Guardians');
+  await expect(mine.getByText('2 of 2 guardians must approve a recovery.')).toBeVisible();
+  await expect(mine.getByText('can start a recovery alone', { exact: false })).toHaveCount(0);
 });

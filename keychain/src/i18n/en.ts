@@ -1025,7 +1025,7 @@ export const en: Strings = {
   // recover-guardian.ts: recovering an account with its guardians
   accountAddress: 'Account address',
   recoverIntro:
-    'If you lost every owner of your account, its guardians can give you a new one. Type the address of your account.',
+    'If you lost every owner of your account, its guardians can give you a new one. Type the address of your account. If you invited a guardian with a link, it is in that message.',
   findGuardians: 'Find the guardians',
   notAnAddress: 'That is not a Starknet address.',
   readingTheAccount: 'Reading the account…',
@@ -1296,4 +1296,40 @@ export const en: Strings = {
     'A passkey lives on this device, a security key, your phone or in your password manager, and signs you in on another device at once. When you add one, you choose whether the sessions on your account end.',
   walletIsOwnerChoice:
     'A wallet you add is an owner: it can approve sessions, sign for your account and remove other owners. When you add one, you choose whether the sessions on your account end.',
+
+  // guardian-invite.ts: a friend becomes a guardian from their own device
+  inviteGuardian: 'Invite a guardian',
+  inviteIntro:
+    'Send this link to a person you trust. They need a Starknet or Ethereum wallet. You can send the same link to several people.',
+  inviteNext: 'Each one sends you an answer. Open it here to add them.',
+  shareInvitation: 'Share the invitation',
+  shareInvitationAgain: 'Share it again',
+  inviteMessage: (account: string) =>
+    `I would like you to be a guardian of my Kamui account ${account}. If I lose access, you can help me get back in. Keep this message: it has the address of my account.`,
+  invitedTitle: 'Be a guardian of this account?',
+  invitedText:
+    'If its owner loses access, you can approve giving them a new key. You cannot move anything in the account. Use a wallet you will keep.',
+  invitedSigns: 'Your wallet signs one message to show that it can approve. It pays nothing.',
+  invitedTooLate: 'This account already has as many guardians as it can hold.',
+  invitedNeedsStarknet:
+    'This account takes only Starknet wallets as guardians. Copy the link and open it in a browser that has one.',
+  invitedAlready: 'This wallet is already a guardian of that account. There is nothing else to do.',
+  invitedIsOwner:
+    'This wallet is an owner of that account, and an owner cannot also be a guardian. Use another wallet.',
+  acceptWith: (wallet: string) => `Accept with ${wallet}`,
+  acceptWithEthereum: 'Accept with an Ethereum wallet',
+  acceptMessage: 'I accept to be your guardian. Open this link where you are signed in to Kamui:',
+  acceptedText:
+    'You become a guardian when the owner adds you and finishes it 48 hours later. Keep this wallet and this message.',
+  checkCodeFriend: 'Read it to the person who invited you. They must see the same one.',
+  addFriendTitle: 'Add this guardian?',
+  checkCodeOwner: 'Your guardian sees the same code. Compare it on a call, so nobody can take their place.',
+  addFriend: 'Add as a guardian',
+  addFriendEffect: 'You finish it here 48 hours later. From then on they can approve a recovery of your account.',
+  acceptanceElsewhere:
+    'This answer belongs where you are signed in to that account. Sign in here and open the link again, or copy it and open it there.',
+  friendAlreadyProposed:
+    'This guardian is already proposed. Finish adding them on your account page when the 48 hours are over.',
+  oneIsEnough: (count: string) =>
+    `Any one of your ${count} guardians can start a recovery alone. You can require more of them below.`,
 };

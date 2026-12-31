@@ -1,7 +1,7 @@
 // /guardian: a link from somebody else. A request is shown to the guardian who opens it, who
 // compares a code with the person who asks and approves with their wallet; an approval is added
-// to the request it answers, in the browser that made it. The page needs no sign-in, and leaves
-// the account signed in here, if there is one, alone.
+// to the request it answers, in the browser that made it. Neither needs a sign-in, and both leave the
+// account signed in here, if there is one, alone. The links that add a guardian are in guardian-invite.ts.
 import {
   GUARDIAN_MAX_APPROVAL_VALIDITY_SECONDS,
   KamuiReader,
@@ -12,6 +12,7 @@ import {
 import { isKnownClass } from './account-classes';
 import { isolate, ltr } from './bidi';
 import { provider } from './context';
+import { showAcceptance, showInvited } from './guardian-invite';
 import {
   checkCode,
   guardianLink,
@@ -62,10 +63,19 @@ export async function showGuardianLink(resume: Resume): Promise<void> {
   const link = readGuardianLinks(fragment)[0]!;
   const refuse = (words: string) => showRefusal(t.recoverWithGuardian, [errorNode(new Error(words))], resume);
   if (link.kind === 'unreadable') return refuse(t.linkUnreadable);
-  if (link.kind !== 'request' && link.kind !== 'approval') return refuse(t.linkNewer);
+  if (link.kind === 'newer') return refuse(t.linkNewer);
   const chainId = await provider.getChainId();
   if (!sameFelt(link.chainId, chainId)) return refuse(t.linkOtherNetwork(networkName(link.chainId)));
-  return link.kind === 'request' ? showApprovalPage(link, resume) : takeAnswer(link, fragment, resume);
+  switch (link.kind) {
+    case 'request':
+      return showApprovalPage(link, resume);
+    case 'approval':
+      return takeAnswer(link, fragment, resume);
+    case 'invitation':
+      return showInvited(link, resume);
+    case 'acceptance':
+      return showAcceptance(link, resume);
+  }
 }
 
 /** An approval belongs to the browser that asked. Anywhere else it is only passed on. */

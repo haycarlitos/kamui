@@ -1014,4 +1014,31 @@ export type Strings = {
   addAndKeepSessions: string;
   passkeyLivesOnChoice: string;
   walletIsOwnerChoice: string;
+
+  // guardian-invite.ts: a friend becomes a guardian from their own device
+  inviteGuardian: string;
+  inviteIntro: string;
+  inviteNext: string;
+  shareInvitation: string;
+  shareInvitationAgain: string;
+  inviteMessage: (account: string) => string;
+  invitedTitle: string;
+  invitedText: string;
+  invitedSigns: string;
+  invitedTooLate: string;
+  invitedNeedsStarknet: string;
+  invitedAlready: string;
+  invitedIsOwner: string;
+  acceptWith: (wallet: string) => string;
+  acceptWithEthereum: string;
+  acceptMessage: string;
+  acceptedText: string;
+  checkCodeFriend: string;
+  addFriendTitle: string;
+  checkCodeOwner: string;
+  addFriend: string;
+  addFriendEffect: string;
+  acceptanceElsewhere: string;
+  friendAlreadyProposed: string;
+  oneIsEnough: (count: string) => string;
 };

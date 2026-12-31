@@ -248,6 +248,60 @@ test.describe('guardians on their own devices', () => {
         await good();
         await context.close();
       });
+
+      test(`in ${locale} on ${name}, an invitation and its answer fit too`, async ({ browser }) => {
+        const context = await browser.newContext({ locale, viewport: { width, height } });
+        const world = newWorld();
+        await installFakes(context, world);
+        const page = await context.newPage();
+        const good = async () => {
+          expect(await flaws(page)).toEqual([]);
+          if (height > 440) await expect(main(page)).toBeInViewport({ ratio: 1 });
+        };
+        // The owner, signed in.
+        await page.goto('/');
+        await page.locator('.actions button, .sign-in button, button').first().click();
+        await expect(page.locator('#guardians')).toBeAttached(signingIn);
+        await page.locator('details', { has: page.locator('#guardians') }).evaluate((node) => {
+          (node as HTMLDetailsElement).open = true;
+        });
+        await page
+          .locator('details', { has: page.locator('#guardians') })
+          .locator('button')
+          .last()
+          .click();
+        await expect(page.locator('.title')).toBeVisible();
+        await good();
+        const link = { chainId: CHAIN_ID, account: ACCOUNT };
+        const answer = guardianLink(KEYCHAIN, {
+          ...link,
+          kind: 'acceptance',
+          guardianKind: OWNER_KINDS.STARK_SNIP12,
+          pubkey: ['0x11', '0x111'],
+        });
+        await page.goto(answer);
+        await expect(page.getByRole('checkbox')).toBeVisible();
+        await good();
+        await page.getByRole('checkbox').check();
+        await good();
+
+        // The friend: the invitation, and the answer to send.
+        await context.addInitScript(() => {
+          (window as any).starknet_w = {
+            id: 'w',
+            name: 'Argent and Ready Wallet',
+            request: () => new Promise(() => {}),
+          };
+        });
+        await page.goto(guardianLink(KEYCHAIN, { ...link, kind: 'invitation' }));
+        await expect(page.locator('.actions > button')).toHaveCount(1);
+        await good();
+        await page.evaluate((text) => sessionStorage.setItem('kamui.keychain.guardian-answer', text), answer);
+        await page.reload();
+        await expect(page.locator('.digits')).toBeVisible();
+        await good();
+        await context.close();
+      });
     }
   }
 });

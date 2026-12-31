@@ -1055,7 +1055,7 @@ export const es: Strings = {
   // recover-guardian.ts
   accountAddress: 'Dirección de la cuenta',
   recoverIntro:
-    'Si perdiste a todos los propietarios de tu cuenta, sus guardianes pueden darte uno nuevo. Escribe la dirección de tu cuenta.',
+    'Si perdiste a todos los propietarios de tu cuenta, sus guardianes pueden darte uno nuevo. Escribe la dirección de tu cuenta. Si invitaste a un guardián con un enlace, está en ese mensaje.',
   findGuardians: 'Buscar a los guardianes',
   notAnAddress: 'Esa no es una dirección de Starknet.',
   readingTheAccount: 'Leyendo la cuenta…',
@@ -1335,4 +1335,40 @@ export const es: Strings = {
     'Una llave de acceso vive en este dispositivo, en una llave de seguridad, en tu teléfono o en tu administrador de contraseñas, e inicia tu sesión en otro dispositivo al instante. Cuando agregas una, eliges si terminan los permisos de sesión de tu cuenta.',
   walletIsOwnerChoice:
     'Una billetera que agregas es propietaria: puede aprobar sesiones, firmar por tu cuenta y quitar a otros propietarios. Cuando agregas una, eliges si terminan los permisos de sesión de tu cuenta.',
+
+  // guardian-invite.ts: a friend becomes a guardian from their own device
+  inviteGuardian: 'Invitar a un guardián',
+  inviteIntro:
+    'Envía este enlace a una persona de confianza. Necesita una billetera de Starknet o de Ethereum. Puedes enviar el mismo enlace a varias personas.',
+  inviteNext: 'Cada una te manda una respuesta. Ábrela aquí para agregarla.',
+  shareInvitation: 'Compartir la invitación',
+  shareInvitationAgain: 'Compartirla de nuevo',
+  inviteMessage: (account: string) =>
+    `Quiero que seas guardián de mi cuenta de Kamui ${account}. Si pierdo el acceso, puedes ayudarme a volver a entrar. Guarda este mensaje: tiene la dirección de mi cuenta.`,
+  invitedTitle: '¿Quieres ser guardián de esta cuenta?',
+  invitedText:
+    'Si quien tiene la cuenta pierde el acceso, puedes aprobar que reciba una clave nueva. No puedes mover nada de la cuenta. Usa una billetera que vayas a conservar.',
+  invitedSigns: 'Tu billetera firma un mensaje para mostrar que puede aprobar. No paga nada.',
+  invitedTooLate: 'Esta cuenta ya tiene todos los guardianes que puede tener.',
+  invitedNeedsStarknet:
+    'Esta cuenta solo acepta billeteras de Starknet como guardianes. Copia el enlace y ábrelo en un navegador que tenga una.',
+  invitedAlready: 'Esta billetera ya es guardiana de esa cuenta. No tienes que hacer nada más.',
+  invitedIsOwner:
+    'Esta billetera es propietaria de esa cuenta, y un propietario no puede ser también guardián. Usa otra billetera.',
+  acceptWith: (wallet: string) => `Aceptar con ${wallet}`,
+  acceptWithEthereum: 'Aceptar con una billetera de Ethereum',
+  acceptMessage: 'Acepto ser tu guardián. Abre este enlace donde tienes tu sesión de Kamui:',
+  acceptedText:
+    'Serás guardián cuando la persona te agregue y lo termine 48 horas después. Conserva esta billetera y este mensaje.',
+  checkCodeFriend: 'Léeselo a quien te invitó. Debe ver el mismo.',
+  addFriendTitle: '¿Agregar a este guardián?',
+  checkCodeOwner: 'Tu guardián ve el mismo código. Compárenlo por llamada, para que nadie ocupe su lugar.',
+  addFriend: 'Agregar como guardián',
+  addFriendEffect: 'Lo terminas aquí 48 horas después. Desde entonces puede aprobar una recuperación de tu cuenta.',
+  acceptanceElsewhere:
+    'Esta respuesta va donde tienes abierta la sesión de esa cuenta. Inicia sesión aquí y vuelve a abrir el enlace, o cópialo y ábrelo allá.',
+  friendAlreadyProposed:
+    'Este guardián ya está propuesto. Termina de agregarlo en la página de tu cuenta cuando pasen las 48 horas.',
+  oneIsEnough: (count: string) =>
+    `Cualquiera de tus ${count} guardianes puede iniciar una recuperación por su cuenta. Abajo puedes pedir que aprueben más.`,
 };
