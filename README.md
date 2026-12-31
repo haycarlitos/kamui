@@ -1,6 +1,15 @@
 # Guardians on their own devices
 
-Design for the Kamui keychain. 31 December 2026. Mockups use the keychain's real styles; nothing here is built yet.
+Design for the Kamui keychain. 31 December 2026. Mockups use the keychain's real styles. It is now built in three pull requests, linked from [the issue](https://github.com/starknet-innovation/kamui/issues/274); screenshots of the built pages are in `built/`.
+
+Where the code differs from this text, the code is right:
+
+- The links are in the keychain (`keychain/src/guardian-links.ts`), not in the SDK, so there is no new public API.
+- An acceptance carries the friend's key and no signature. The friend's page checks that the wallet can approve, and the code covers the key.
+- After a recovery the account page already points at the owners from before, with a Remove for each. Nothing was added there.
+- "Check again" is under the steps, not in the bar: with three buttons in it, the bar covered the steps on a small phone.
+- The guardian's page offers "Back" only once the answer was shared or copied, because leaving forgets it.
+- Some texts are shorter or more exact. A friend is told that they cannot move anything, not that they cannot see it: an account on Starknet is public.
 
 ## The problem
 
@@ -46,7 +55,7 @@ The page reads the account itself and signs. It ends when the answer is shared; 
 
 ![Invitation](invite-en.png)
 
-The invitation holds only the account address, so one link serves several friends. The friend's answer carries their key and the same test signature the page asks for today. It ends when the owner comes back after 48 hours and finishes. The friend is told so, because until then they are not a guardian.
+The invitation holds only the account address, so one link serves several friends. The friend's wallet signs the same test message the page asks for today, and the answer carries their key. It ends when the owner comes back after 48 hours and finishes. The friend is told so, because until then they are not a guardian.
 
 An owner who still has access sees the recovery on the account page and can cancel it, as today.
 
@@ -196,7 +205,7 @@ Today a request lives for 1 hour, which is enough in one browser and too short b
 
 ## Work, in order
 
-1. **SDK:** make and read the four links, and the code. Pure functions with tests.
+1. **Links:** make and read the four links, and the code. Pure functions with tests, in the keychain.
 2. **Recovery:** request, guardian's page, answers, start.
 3. **Invitation:** from the account page.
 
@@ -285,7 +294,6 @@ New texts, `{x}` is a value the page fills in. Everything else the pages say exi
 | `waitStepFinish` | Step 3 | Complete it here before {time} | Complétala aquí, tienes hasta {time} | أكملها هنا قبل {time} |
 | `waitKeep` | Under the steps | The new key is only in this browser, so do not delete its data. An owner who still has access can cancel. | La clave nueva solo está en este navegador, así que no borres sus datos. Un propietario que aún tenga acceso puede cancelar. | المفتاح الجديد موجود في هذا المتصفح فقط، فلا تحذف بياناته. يستطيع أي مالك لا يزال لديه وصول أن يلغي الاستعادة. |
 | `hintWait` | Over "Complete the recovery" while it is disabled | This button works when the wait ends. | Este botón se activa cuando termine la espera. | يعمل هذا الزر عند انتهاء الانتظار. |
-| `afterRecovery` | Account page, with "Recovery complete" | The devices you lost are still owners. Remove them below. | Los dispositivos que perdiste siguen siendo propietarios. Quítalos abajo. | الأجهزة التي فقدتها لا تزال مالكة. أزلها أدناه. |
 | `hintAddress` | Over "Find the guardians" while the field is empty | Type or paste the address first. | Primero escribe o pega la dirección. | اكتب العنوان أو ألصقه أولًا. |
 | `hintTick` | Over "Approve with" and "Add as a guardian" without the tick | Call, compare the code and tick the box. | Llama, compara el código y marca la casilla. | اتصل وطابق الرمز ثم ضع علامة في المربع. |
 | `hintWallet` | Status while the wallet is open | Approve it in {wallet}. If you do not see it, open the wallet. | Apruébalo en {wallet}. Si no lo ves, abre la billetera. | وافق في {wallet}. إذا لم يظهر لك الطلب، فافتح المحفظة. |
