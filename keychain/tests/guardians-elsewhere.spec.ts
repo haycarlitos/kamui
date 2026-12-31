@@ -46,7 +46,10 @@ async function person(browser: Browser, world: World, has: Has = {}, locale = 'e
 async function installPerson(context: BrowserContext, world: World, has: Has): Promise<void> {
   await installFakes(context, world);
   await context.route(`${KEYCHAIN}/__fake/stark-sign`, async (route) => {
-    const { r, s } = ec.starkCurve.sign(snip12.getMessageHash(route.request().postDataJSON(), STARK_ADDRESS), STARK_KEY);
+    const { r, s } = ec.starkCurve.sign(
+      snip12.getMessageHash(route.request().postDataJSON(), STARK_ADDRESS),
+      STARK_KEY,
+    );
     await route.fulfill({ json: [hex(r), hex(s)] });
   });
   await context.route(`${KEYCHAIN}/__fake/eth-sign`, async (route) => {
@@ -65,7 +68,8 @@ async function installPerson(context: BrowserContext, world: World, has: Has): P
       };
       if (has.starknet) {
         page.starknet_ready = {
-          id: 'ready', name: 'Ready',
+          id: 'ready',
+          name: 'Ready',
           async request({ type, params }: { type: string; params?: unknown }) {
             if (type === 'wallet_requestAccounts') return [has.address ?? address];
             if (type === 'wallet_requestChainId') return chain;
@@ -74,14 +78,27 @@ async function installPerson(context: BrowserContext, world: World, has: Has): P
         };
       }
       if (has.ethereum) {
-        page.ethereum = { request: ({ method, params }: { method: string; params?: unknown }) => (method === 'personal_sign' ? sign('/__fake/eth-sign', params) : Promise.resolve([ethAddress])) };
+        page.ethereum = {
+          request: ({ method, params }: { method: string; params?: unknown }) =>
+            method === 'personal_sign' ? sign('/__fake/eth-sign', params) : Promise.resolve([ethAddress]),
+        };
       }
       const share = async ({ text }: { text: string }) => {
         if (has.share === 'closed') throw new DOMException('closed', 'AbortError');
         page.shared = text;
       };
-      Object.defineProperty(Navigator.prototype, 'share', { configurable: true, value: has.share === 'none' ? undefined : share });
-      Object.defineProperty(Navigator.prototype, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { page.copied = text; } } });
+      Object.defineProperty(Navigator.prototype, 'share', {
+        configurable: true,
+        value: has.share === 'none' ? undefined : share,
+      });
+      Object.defineProperty(Navigator.prototype, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            page.copied = text;
+          },
+        },
+      });
     },
     { has, address: STARK_ADDRESS, chain: CHAIN_ID, ethAddress: ETH_ADDRESS },
   );
@@ -121,7 +138,8 @@ async function approve(page: Page, link: string, wallet: string): Promise<string
 }
 
 async function paste(page: Page, text: string): Promise<void> {
-  if (!(await page.locator('#guardian-answer').isVisible())) await page.locator('summary').filter({ hasText: 'Paste an answer' }).click();
+  if (!(await page.locator('#guardian-answer').isVisible()))
+    await page.locator('summary').filter({ hasText: 'Paste an answer' }).click();
   await page.locator('#guardian-answer').fill(text);
   await button(page, 'Add the answer').click();
 }
@@ -254,7 +272,9 @@ test('Kamui cannot pay yet: the approvals are kept, and the button works when it
   };
   await asker.context().route(`${KEYCHAIN}/api/recovery/guardian`, refuse);
   await paste(asker, `${one}\n${two}`);
-  await expect(asker.getByRole('alert')).toContainText('Kamui has paid for as many transactions from your account as it allows for now. Try again in 30 minutes.');
+  await expect(asker.getByRole('alert')).toContainText(
+    'Kamui has paid for as many transactions from your account as it allows for now. Try again in 30 minutes.',
+  );
   await expect(asker.getByRole('alert')).toContainText('Your approvals are saved on this device.');
   await expect(asker.getByRole('heading', { name: '2 of 2 approvals' })).toBeVisible();
   await expect(asker.getByText('This button works in 30 minutes.')).toBeVisible();
@@ -278,9 +298,15 @@ test('a wait longer than the approvals live offers no button that would fail', a
   const asker = await person(browser, world);
   const link = await askFor(asker);
   const answer = await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready');
-  await asker.context().route(`${KEYCHAIN}/api/recovery/guardian`, (route) => route.fulfill({ status: 429, headers: { 'retry-after': '90000' }, json: { error: 'FUNDING_CAP' } }));
+  await asker
+    .context()
+    .route(`${KEYCHAIN}/api/recovery/guardian`, (route) =>
+      route.fulfill({ status: 429, headers: { 'retry-after': '90000' }, json: { error: 'FUNDING_CAP' } }),
+    );
   await paste(asker, answer);
-  await expect(asker.getByText('after these approvals end. Ask your guardians again then.', { exact: false })).toBeVisible();
+  await expect(
+    asker.getByText('after these approvals end. Ask your guardians again then.', { exact: false }),
+  ).toBeVisible();
   await expect(button(asker, 'Try again')).toHaveCount(0);
   await expect(button(asker, 'Stop asking')).toBeEnabled();
 });
@@ -291,7 +317,8 @@ test('an answer from Kamui that was lost does not lose the approvals', async ({ 
   const asker = await person(browser, world);
   const link = await askFor(asker);
   const answer = await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready');
-  const lost = (route: import('@playwright/test').Route) => route.fulfill({ status: 502, json: { error: 'BAD_GATEWAY' } });
+  const lost = (route: import('@playwright/test').Route) =>
+    route.fulfill({ status: 502, json: { error: 'BAD_GATEWAY' } });
   await asker.context().route(`${KEYCHAIN}/api/recovery/guardian`, lost);
   await paste(asker, answer);
   await expect(asker.getByText('The account does not show this recovery yet', { exact: false })).toBeVisible();
@@ -331,7 +358,9 @@ test('time runs out or the account changes: the same device asks again, with ano
   const current = linkIn(await shared(asker));
   world.anchor += 1n;
   await guardianPage.goto(current);
-  await expect(guardianPage.getByText('The account changed after this request was made', { exact: false })).toBeVisible();
+  await expect(
+    guardianPage.getByText('The account changed after this request was made', { exact: false }),
+  ).toBeVisible();
   // Coming back to the tab is enough to be told.
   await asker.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(asker.getByText('The owners or guardians of the account changed', { exact: false })).toBeVisible();
@@ -405,7 +434,9 @@ test('an answer opened in another browser is passed on, and does not touch the a
   const answer: string = await guardianPage.evaluate(() => (window as any).copied);
   const elsewhere = await person(browser, world);
   await elsewhere.goto(linkIn(answer));
-  await expect(elsewhere.getByText('This answer belongs in the browser that asked for the recovery.', { exact: false })).toBeVisible();
+  await expect(
+    elsewhere.getByText('This answer belongs in the browser that asked for the recovery.', { exact: false }),
+  ).toBeVisible();
   await button(elsewhere, 'Copy the answer').click();
   await expect(elsewhere.getByText('Link copied.')).toBeVisible();
   expect(await elsewhere.evaluate(() => (window as any).copied)).toBe(linkIn(answer));

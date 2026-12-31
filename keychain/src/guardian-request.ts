@@ -1,7 +1,16 @@
 // Asking guardians on other devices: the device that wants back in makes its key, saves it, shares
 // a request, collects the approvals that come back as links and starts the recovery with the last
 // one. Nothing is sent to a server until then, and the page can be closed at any point.
-import { GUARDIAN_MAX_APPROVAL_VALIDITY_SECONDS, KamuiReader, newKeyPair, OWNER_KINDS, type GuardianApproval, type GuardianRecord, type KeyPair, type PendingGuardianRecovery } from '../../sdk/src';
+import {
+  GUARDIAN_MAX_APPROVAL_VALIDITY_SECONDS,
+  KamuiReader,
+  newKeyPair,
+  OWNER_KINDS,
+  type GuardianApproval,
+  type GuardianRecord,
+  type KeyPair,
+  type PendingGuardianRecovery,
+} from '../../sdk/src';
 import { provider } from './context';
 import { matchesRecovery, type AskingRecovery, type PendingGuardianRecoveryRecord } from './guardian-recovery-state';
 import { checkCode, guardianLink, readGuardianLinks, type GuardianLink, type LinkProblem } from './guardian-links';
@@ -11,8 +20,33 @@ import { everyWeightOne, totalWeight } from './guardians';
 import { t } from './i18n';
 import { hasShareMenu, shareText } from './share';
 import { formatNumber, localTime, localTimeWithZone, relative, timeLeft } from './time';
-import { ask, button, checkCodeBox, checkRow, clearErrors, el, errorNode, fold, guardLeaving, hold, networkName, ownerKindWords, sameFelt, show, showError, stacked, status, title, whileShown } from './ui';
-import { changePendingGuardianRecovery, clearPendingGuardianRecovery, loadPendingGuardianRecovery, savePendingGuardianRecovery } from './vault';
+import {
+  ask,
+  button,
+  checkCodeBox,
+  checkRow,
+  clearErrors,
+  el,
+  errorNode,
+  fold,
+  guardLeaving,
+  hold,
+  networkName,
+  ownerKindWords,
+  sameFelt,
+  show,
+  showError,
+  stacked,
+  status,
+  title,
+  whileShown,
+} from './ui';
+import {
+  changePendingGuardianRecovery,
+  clearPendingGuardianRecovery,
+  loadPendingGuardianRecovery,
+  savePendingGuardianRecovery,
+} from './vault';
 import { ethereumProvider, starknetWallets } from './wallets';
 
 /** The pages around this one, from recover-guardian.ts. */
@@ -39,7 +73,10 @@ export async function chainOffset(): Promise<number> {
 }
 
 /** Makes the key (or keeps `device`, asking again) and the request, saves both, and shows the page. */
-export async function askGuardians(of: { account: string; chainId: string; classHash: string; device?: KeyPair }, pages: RecoveryPages): Promise<void> {
+export async function askGuardians(
+  of: { account: string; chainId: string; classHash: string; device?: KeyPair },
+  pages: RecoveryPages,
+): Promise<void> {
   // Another tab may have started one meanwhile: its key is not replaced.
   const existing = await loadPendingGuardianRecovery();
   if (existing && existing.device.publicKey !== of.device?.publicKey) return openRecovery(existing, pages);
@@ -50,7 +87,16 @@ export async function askGuardians(of: { account: string; chainId: string; class
   const recoveryHash = await reader.guardianRecoveryHash(OWNER_KINDS.STARK, [device.publicKey], expiresAt);
   // Read after the hash, so it is at least the nonce the approvals are bound to.
   const recoveryNonce = await reader.recoveryNonce();
-  const record: AskingRecovery = { account: of.account, chainId: of.chainId, classHash: of.classHash, device, phase: 'asking', expiresAt, recoveryNonce, asked: { recoveryHash, approvals: [] } };
+  const record: AskingRecovery = {
+    account: of.account,
+    chainId: of.chainId,
+    classHash: of.classHash,
+    device,
+    phase: 'asking',
+    expiresAt,
+    recoveryNonce,
+    asked: { recoveryHash, approvals: [] },
+  };
   // Before the link can be shared: guardians must never approve a key that was not kept.
   try {
     await savePendingGuardianRecovery(record);
@@ -100,19 +146,36 @@ async function showRequest(record: AskingRecovery, pages: RecoveryPages, said: S
   try {
     view = await readRequest(record, pages);
   } catch (error) {
-    show(title(t.askGuardiansTitle), errorNode(error), stacked(button(t.checkAgain, () => reopen(record, pages), true), stopButton(pages)));
+    show(
+      title(t.askGuardiansTitle),
+      errorNode(error),
+      stacked(
+        button(t.checkAgain, () => reopen(record, pages), true),
+        stopButton(pages),
+      ),
+    );
     return;
   }
   if (view.state === 'started') return pages.status(record);
   if (view.state === 'blocked') {
-    show(title(t.askGuardiansTitle), ...view.blockers, stacked(button(t.checkAgain, () => reopen(record, pages)), stopButton(pages)));
+    show(
+      title(t.askGuardiansTitle),
+      ...view.blockers,
+      stacked(
+        button(t.checkAgain, () => reopen(record, pages)),
+        stopButton(pages),
+      ),
+    );
     return;
   }
   if (view.state !== 'open') {
     show(
       title(t.askGuardiansTitle),
       errorNode(new Error(view.state === 'ended' ? t.requestEnded : t.requestOutdated)),
-      stacked(button(t.askAgain, () => askGuardians(record, pages), true), stopButton(pages)),
+      stacked(
+        button(t.askAgain, () => askGuardians(record, pages), true),
+        stopButton(pages),
+      ),
     );
     return;
   }
@@ -141,13 +204,23 @@ function drawOpen(record: AskingRecovery, view: View, pages: RecoveryPages, said
   list.append(
     ...guardians.map((g) => {
       const done = approved.includes(g);
-      return checkRow(done, (done ? t.guardianApproved : t.guardianWaiting)(formatNumber(g.id + 1), ownerKindWords(g.kind)));
+      return checkRow(
+        done,
+        (done ? t.guardianApproved : t.guardianWaiting)(formatNumber(g.id + 1), ownerKindWords(g.kind)),
+      );
     }),
   );
   const nodes: Node[] = [title(t.askGuardiansTitle)];
   if (said.failure) {
     const box = errorNode(said.failure);
-    box.append(el('p', said.retryAt && said.retryAt + offset >= deadline ? t.waitPastDeadline(relative(said.retryAt)) : t.approvalsKept(localTime(deadline))));
+    box.append(
+      el(
+        'p',
+        said.retryAt && said.retryAt + offset >= deadline
+          ? t.waitPastDeadline(relative(said.retryAt))
+          : t.approvalsKept(localTime(deadline)),
+      ),
+    );
     nodes.push(box);
   } else if (said.done) {
     const box = el('div', '', 'done');
@@ -164,12 +237,15 @@ function drawOpen(record: AskingRecovery, view: View, pages: RecoveryPages, said
     show(...nodes, stacked(...startControls(record, pages, said, deadline - offset)));
   } else {
     const left = el('p', '', 'note');
-    const count = () => { left.textContent = t.timeToApprove(timeLeft(deadline, localNow() + offset), localTime(deadline)); };
+    const count = () => {
+      left.textContent = t.timeToApprove(timeLeft(deadline, localNow() + offset), localTime(deadline));
+    };
     count();
     nodes.push(el('p', t.startsAlone, 'note'), left);
     if (wallet) nodes.push(button(t.approveHere, () => approveHere(record, view, pages)));
     nodes.push(pasteFold(record, pages));
-    if (approvals.length) nodes.push(fold(t.checkCodeLabel, [checkCodeBox(checkCode(recoveryHash), t.checkCodeAsker, false)]));
+    if (approvals.length)
+      nodes.push(fold(t.checkCodeLabel, [checkCodeBox(checkCode(recoveryHash), t.checkCodeAsker, false)]));
     show(...nodes, stacked(shareButton(record, deadline), stopButton(pages)));
     whileShown(left, count);
   }
@@ -179,7 +255,10 @@ function drawOpen(record: AskingRecovery, view: View, pages: RecoveryPages, said
     if (!returned) return;
     // Back from the chat: another tab may have added an answer, or the account may have changed.
     const current = await loadPendingGuardianRecovery();
-    const now = current?.phase === 'asking' ? `${(await readRequest(current, pages)).state} ${current.asked.approvals.length}` : 'other';
+    const now =
+      current?.phase === 'asking'
+        ? `${(await readRequest(current, pages)).state} ${current.asked.approvals.length}`
+        : 'other';
     if (now !== shown) return reopen(record, pages);
   });
   // The last approval is in: the main button is pressed for the user, so it runs as any other click.
@@ -188,14 +267,25 @@ function drawOpen(record: AskingRecovery, view: View, pages: RecoveryPages, said
 
 function shareButton(record: AskingRecovery, deadline: number): HTMLButtonElement {
   const label = !hasShareMenu() ? t.copyLink : record.asked.approvals.length ? t.shareRequestAgain : t.shareRequest;
-  const node = button(label, async (): Promise<false> => {
-    const { chainId, account, device, expiresAt, asked } = record;
-    const link = guardianLink(location.origin, { kind: 'request', chainId, account, newKey: device.publicKey, expiresAt, code: checkCode(asked.recoveryHash) });
-    const what = await shareText(`${t.requestMessage(localTimeWithZone(deadline))}\n${link}`);
-    if (what === 'copied') status(t.linkCopied);
-    if (what === 'shared') node.textContent = t.shareRequestAgain;
-    return false;
-  }, true);
+  const node = button(
+    label,
+    async (): Promise<false> => {
+      const { chainId, account, device, expiresAt, asked } = record;
+      const link = guardianLink(location.origin, {
+        kind: 'request',
+        chainId,
+        account,
+        newKey: device.publicKey,
+        expiresAt,
+        code: checkCode(asked.recoveryHash),
+      });
+      const what = await shareText(`${t.requestMessage(localTimeWithZone(deadline))}\n${link}`);
+      if (what === 'copied') status(t.linkCopied);
+      if (what === 'shared') node.textContent = t.shareRequestAgain;
+      return false;
+    },
+    true,
+  );
   return node;
 }
 
@@ -226,17 +316,26 @@ function pasteFold(record: AskingRecovery, pages: RecoveryPages): HTMLElement {
 }
 
 /** Starts, or starts again after a refusal, once every approval is here. `deadline` is in this device's time. */
-function startControls(record: AskingRecovery, pages: RecoveryPages, { failure, retryAt }: Said, deadline: number): Node[] {
+function startControls(
+  record: AskingRecovery,
+  pages: RecoveryPages,
+  { failure, retryAt }: Said,
+  deadline: number,
+): Node[] {
   if (retryAt && retryAt >= deadline) return [stopButton(pages)];
   const start = button(failure ? t.tryAgain : t.startRecovery, () => startAsked(record, pages), true);
   if (!retryAt) return [start, stopButton(pages)];
   const why = el('p', '', 'why');
-  whileShown(why, () => {
-    const wait = retryAt > localNow();
-    hold(start, wait);
-    why.hidden = !wait;
-    why.textContent = wait ? t.worksWhen(relative(retryAt)) : '';
-  }, true);
+  whileShown(
+    why,
+    () => {
+      const wait = retryAt > localNow();
+      hold(start, wait);
+      why.hidden = !wait;
+      why.textContent = wait ? t.worksWhen(relative(retryAt)) : '';
+    },
+    true,
+  );
   return [why, start, stopButton(pages)];
 }
 
@@ -285,9 +384,13 @@ function answerProblem(record: AskingRecovery, link: GuardianLink | LinkProblem)
 }
 
 /** Joins by guardian under one lock, so two tabs never drop each other's approval. */
-async function addApproval(record: AskingRecovery, approval: GuardianApproval): Promise<'added' | 'known' | 'refused' | 'closed'> {
+async function addApproval(
+  record: AskingRecovery,
+  approval: GuardianApproval,
+): Promise<'added' | 'known' | 'refused' | 'closed'> {
   const { guardianId, signature } = approval;
-  const has = (current: PendingGuardianRecoveryRecord) => current.phase === 'asking' && current.asked.approvals.some((a) => a.guardianId === guardianId);
+  const has = (current: PendingGuardianRecoveryRecord) =>
+    current.phase === 'asking' && current.asked.approvals.some((a) => a.guardianId === guardianId);
   if (has(record)) return 'known';
   const reason = await tryInitiation(record, [{ guardianId, signature }]);
   if (reason === 'bad approval' || reason === 'unknown guardian') return 'refused';
@@ -297,12 +400,15 @@ async function addApproval(record: AskingRecovery, approval: GuardianApproval): 
     result = 'closed';
     if (current.phase !== 'asking' || !sameFelt(current.asked.recoveryHash, record.asked.recoveryHash)) return current;
     result = has(current) ? 'known' : 'added';
-    return result === 'known' ? current : { ...current, asked: { ...current.asked, approvals: [...current.asked.approvals, { guardianId, signature }] } };
+    return result === 'known'
+      ? current
+      : { ...current, asked: { ...current.asked, approvals: [...current.asked.approvals, { guardianId, signature }] } };
   });
   return result;
 }
 
-const afterAdding = (record: AskingRecovery, pages: RecoveryPages) => reopen(record, pages, { done: t.answerAdded, start: true });
+const afterAdding = (record: AskingRecovery, pages: RecoveryPages) =>
+  reopen(record, pages, { done: t.answerAdded, start: true });
 
 async function approveHere(record: AskingRecovery, view: View, pages: RecoveryPages): Promise<void> {
   status(t.lookingForGuardians);
@@ -321,7 +427,10 @@ async function approveHere(record: AskingRecovery, view: View, pages: RecoveryPa
  * Kamui answers they are kept until they end: a refusal comes back to this page, and an answer
  * that was lost goes to the status page, which can send them again.
  */
-export async function startAsked(record: AskingRecovery | (PendingGuardianRecoveryRecord & { phase: 'initiating' }), pages: RecoveryPages): Promise<void> {
+export async function startAsked(
+  record: AskingRecovery | (PendingGuardianRecoveryRecord & { phase: 'initiating' }),
+  pages: RecoveryPages,
+): Promise<void> {
   const { account, device, expiresAt, asked } = record;
   if (!asked) return pages.status(record);
   status(t.startingRecovery);
@@ -337,8 +446,17 @@ export async function startAsked(record: AskingRecovery | (PendingGuardianRecove
   if (!mine) return openRecovery(claimed, pages);
   const unguard = guardLeaving();
   try {
-    const transactionHash = await relay({ account, action: 'initiate', newKind: OWNER_KINDS.STARK, newPubkey: [device.publicKey], expiresAt, approvals: asked.approvals });
-    const sent = await changePendingGuardianRecovery(device, (current) => (current.phase === 'initiating' ? { ...current, phase: 'submitted', transactionHash } : current));
+    const transactionHash = await relay({
+      account,
+      action: 'initiate',
+      newKind: OWNER_KINDS.STARK,
+      newPubkey: [device.publicKey],
+      expiresAt,
+      approvals: asked.approvals,
+    });
+    const sent = await changePendingGuardianRecovery(device, (current) =>
+      current.phase === 'initiating' ? { ...current, phase: 'submitted', transactionHash } : current,
+    );
     unguard();
     await provider.waitForTransaction(transactionHash, { errorStates: ['REVERTED'] });
     await pages.status(sent ?? claimed);
@@ -346,9 +464,14 @@ export async function startAsked(record: AskingRecovery | (PendingGuardianRecove
     unguard();
     // Sent once already, an earlier answer may still be on its way: that one stays on the status page.
     if (record.phase === 'asking' && relaySentNothing(error)) {
-      await changePendingGuardianRecovery(device, (current) => (current.phase === 'initiating' ? { ...current, phase: 'asking', asked } : current));
+      await changePendingGuardianRecovery(device, (current) =>
+        current.phase === 'initiating' ? { ...current, phase: 'asking', asked } : current,
+      );
       const wait = (error as { retryAfterMs?: number }).retryAfterMs;
-      return reopen(record, pages, { failure: error, ...(wait === undefined ? {} : { retryAt: localNow() + Math.ceil(wait / 1000) }) });
+      return reopen(record, pages, {
+        failure: error,
+        ...(wait === undefined ? {} : { retryAt: localNow() + Math.ceil(wait / 1000) }),
+      });
     }
     await reopen(record, pages);
     showError(error);

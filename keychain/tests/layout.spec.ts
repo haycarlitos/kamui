@@ -2,7 +2,14 @@
 // (480 x 720) and a desktop window. The words and the flows are checked in the other files.
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { guardianLink, readGuardianLinks } from '../src/guardian-links';
-import { OWNER_KINDS, beginConnect, beginExecute, beginSignMessage, type ConnectOptions, type KeyValueStore } from '../../sdk/src';
+import {
+  OWNER_KINDS,
+  beginConnect,
+  beginExecute,
+  beginSignMessage,
+  type ConnectOptions,
+  type KeyValueStore,
+} from '../../sdk/src';
 import {
   ACCOUNT,
   CHAIN_ID,
@@ -149,17 +156,32 @@ test.describe('guardians on their own devices', () => {
         const world = newWorld();
         world.deployed = true;
         world.owners = ['0x5151'];
-        world.guardians = [0x11, 0x22, 0x33].map((n) => ({ kind: OWNER_KINDS.STARK_SNIP12, pubkey: [`0x${n}`, `0x${n}1`], weight: 1 }));
+        world.guardians = [0x11, 0x22, 0x33].map((n) => ({
+          kind: OWNER_KINDS.STARK_SNIP12,
+          pubkey: [`0x${n}`, `0x${n}1`],
+          weight: 1,
+        }));
         world.guardianThreshold = 2;
         await installFakes(context, world);
         await context.addInitScript(() => {
-          (window as any).starknet_w = { id: 'w', name: 'Argent and Ready Wallet', request: () => new Promise(() => {}) };
-          Object.defineProperty(Navigator.prototype, 'share', { configurable: true, value: async ({ text }: { text: string }) => void ((window as any).shared = text) });
+          (window as any).starknet_w = {
+            id: 'w',
+            name: 'Argent and Ready Wallet',
+            request: () => new Promise(() => {}),
+          };
+          Object.defineProperty(Navigator.prototype, 'share', {
+            configurable: true,
+            value: async ({ text }: { text: string }) => void ((window as any).shared = text),
+          });
         });
         const page = await context.newPage();
         const good = async () => {
           expect(await flaws(page)).toEqual([]);
-          const cut = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.digits, .actions button, .title, .tick')].filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.textContent));
+          const cut = await page.evaluate(() =>
+            [...document.querySelectorAll<HTMLElement>('.digits, .actions button, .title, .tick')]
+              .filter((node) => node.scrollWidth > node.clientWidth + 1)
+              .map((node) => node.textContent),
+          );
           expect(cut).toEqual([]);
           // On its side a phone has no room for a bar that stays: the buttons end the page there.
           if (height > 440) await expect(main(page)).toBeInViewport({ ratio: 1 });
@@ -175,7 +197,9 @@ test.describe('guardians on their own devices', () => {
         await main(device).click();
         await expect(device.locator('.digits')).toBeVisible();
         await main(device).click();
-        const message: string = await device.waitForFunction(() => (window as any).shared).then((value) => value.jsonValue());
+        const message: string = await device
+          .waitForFunction(() => (window as any).shared)
+          .then((value) => value.jsonValue());
         const link = message.match(/https?:\/\/\S+/)![0];
         await device.close();
         await page.goto('/');
@@ -193,7 +217,14 @@ test.describe('guardians on their own devices', () => {
         const request = readGuardianLinks(link)[0]!;
         if (request.kind !== 'request') throw new Error(request.kind);
         const { chainId, account, code } = request;
-        const answer = guardianLink(KEYCHAIN, { kind: 'approval', chainId, account, code, guardianId: 0, signature: ['0x1', '0x2'] });
+        const answer = guardianLink(KEYCHAIN, {
+          kind: 'approval',
+          chainId,
+          account,
+          code,
+          guardianId: 0,
+          signature: ['0x1', '0x2'],
+        });
         await page.evaluate((text) => sessionStorage.setItem('kamui.keychain.guardian-answer', text), answer);
         await page.reload();
         await expect(page.getByRole('checkbox')).toHaveCount(0);
@@ -203,7 +234,16 @@ test.describe('guardians on their own devices', () => {
         await page.goto(answer);
         await expect(page.locator('.checklist .checked')).toHaveCount(1);
         await good();
-        await page.goto(guardianLink(KEYCHAIN, { kind: 'approval', chainId, account, code, guardianId: 1, signature: ['0x1', '0x2'] }));
+        await page.goto(
+          guardianLink(KEYCHAIN, {
+            kind: 'approval',
+            chainId,
+            account,
+            code,
+            guardianId: 1,
+            signature: ['0x1', '0x2'],
+          }),
+        );
         await expect(page.locator('.ring')).toBeVisible();
         await good();
         await context.close();

@@ -311,7 +311,9 @@ async function showRecoveryStatus(record: PendingGuardianRecoveryRecord, resume:
       nodes.push(recoverySteps(state.readyAt, false), el('p', t.keepNewKey, 'note'));
       // The browsers on Apple's engine drop a site's storage after seven days of use without a visit.
       if (navigator.vendor.startsWith('Apple')) nodes.push(el('p', t.visitAgainBefore(localTime(Math.floor(Date.now() / 1000) + 6 * 86_400)), 'warn'));
-      controls.push(el('p', t.worksAfterWait, 'why'), complete, check);
+      // Not in the bar: on a small phone three buttons there would cover the steps.
+      nodes.push(check);
+      controls.push(el('p', t.worksAfterWait, 'why'), complete);
       whileShown(complete, () => (state.readyAt <= Math.floor(Date.now() / 1000) ? showRecoveryStatus(record, resume) : undefined));
       break;
     }
