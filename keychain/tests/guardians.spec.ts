@@ -113,6 +113,7 @@ test.describe('guardians', () => {
   });
 
   test('a Starknet wallet becomes a guardian after the timelock, the threshold is shown, and the owner vetoes a recovery', async ({ page }) => {
+    test.setTimeout(60_000); // About 7 seconds alone, and over 30 in WebKit on CI beside other tests.
     const world = await setup(page);
     await expect(page.getByRole('heading', { name: 'Guardians' })).toBeVisible();
     await unfold(page, 'Guardians');
