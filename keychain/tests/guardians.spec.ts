@@ -258,6 +258,7 @@ test.describe('guardians', () => {
   });
 
   test('a removal that needs a lower threshold than the one proposed with it can still be finished', async ({ page }) => {
+    test.setTimeout(60_000); // About 10 seconds alone, and up to 26 on CI beside other tests.
     const world = await setup(page);
     const guardian = (pubkey: string) => ({ kind: '0x' + BigInt(OWNER_KINDS.STARK).toString(16), pubkey: [pubkey], weight: 10 });
     world.guardians = [guardian('0x111'), guardian('0x222'), guardian('0x333')];

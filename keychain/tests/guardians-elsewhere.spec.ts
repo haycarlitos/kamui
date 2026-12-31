@@ -34,6 +34,9 @@ const GUARDIANS = [
   guardian(OWNER_KINDS.STARK_SNIP12, ['0x9999', '0x8888']),
 ];
 
+// Several people in one test, each with pages to load, take over 30 seconds in WebKit on CI.
+test.describe.configure({ timeout: 60_000 });
+
 /** An account whose owners are lost, with three guardians of whom two must approve. */
 function lostAccount(): World {
   const world = newWorld();
@@ -49,7 +52,7 @@ type Has = { starknet?: boolean; ethereum?: boolean; address?: string; share?: '
 
 /** One person's browser: its wallets, and a share menu that keeps what was shared. */
 async function person(browser: Browser, world: World, has: Has = {}, locale = 'en-US'): Promise<Page> {
-  const context = await browser.newContext({ locale });
+  const context = await browser.newContext({ locale, reducedMotion: 'reduce' });
   await installPerson(context, world, has);
   return context.newPage();
 }
@@ -148,6 +151,14 @@ async function approve(page: Page, link: string, wallet: string): Promise<string
   return shared(page);
 }
 
+/** The same from a browser that is closed afterwards: open ones slow every test beside this one down. */
+async function answerFrom(browser: Browser, world: World, has: Has, link: string, wallet: string): Promise<string> {
+  const page = await person(browser, world, has);
+  const message = await approve(page, link, wallet);
+  await page.context().close();
+  return message;
+}
+
 async function paste(page: Page, text: string): Promise<void> {
   if (!(await page.locator('#guardian-answer').isVisible()))
     await page.locator('summary').filter({ hasText: 'Paste an answer' }).click();
@@ -180,11 +191,13 @@ test('two guardians approve on their own devices, and the last answer starts the
   // A phone that dropped the page while the chat was open shows the answer again, without signing again.
   await first.reload();
   await expect(button(first, 'Send the answer')).toBeVisible();
+  await first.context().close();
 
   const second = await person(browser, world, { ethereum: true });
   const other = await approve(second, link, 'Approve with an Ethereum wallet');
   // The approval itself says which key it is from, so the wallet asks once.
   expect(await second.evaluate(() => (window as any).asked.sign)).toBe(1);
+  await second.context().close();
 
   // The first answer is opened as a link, in another tab of the browser that asked.
   const tab = await asker.context().newPage();
@@ -208,6 +221,7 @@ test('two guardians approve on their own devices, and the last answer starts the
   await late.goto(link);
   await expect(late.getByText('A recovery of this account is already in flight', { exact: false })).toBeVisible();
   await expect(late.getByRole('checkbox')).toHaveCount(0);
+  await late.context().close();
 
   // Seven days later the page completes it, and the device is back in.
   world.pendingRecovery!.readyAt = Math.floor(Date.now() / 1000) - 1;
@@ -225,8 +239,8 @@ test('the request survives a reload, and both answers can come in one paste', as
   await asker.reload();
   await button(asker, 'Continue the guardian recovery').click();
   expect(await digits(asker)).toBe(code);
-  const one = await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready');
-  const two = await approve(await person(browser, world, { ethereum: true }), link, 'Approve with an Ethereum wallet');
+  const one = await answerFrom(browser, world, { starknet: true }, link, 'Approve with Ready');
+  const two = await answerFrom(browser, world, { ethereum: true }, link, 'Approve with an Ethereum wallet');
   // A copied chat, the request itself in it.
   await paste(asker, `[10:01] Me: ${link}\n[10:20] Ana: ${one}\n[10:42] Luis: ${two}`);
   await expect(asker.getByRole('heading', { name: 'Recovery in progress' })).toBeVisible();
@@ -237,7 +251,7 @@ test('what is not a good answer is said, and the approvals so far stay', async (
   const world = lostAccount();
   const asker = await person(browser, world);
   const link = await askFor(asker);
-  const answer = await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready');
+  const answer = await answerFrom(browser, world, { starknet: true }, link, 'Approve with Ready');
   const good = readGuardianLinks(answer)[0]!;
   if (good.kind !== 'approval') throw new Error(good.kind);
   await expect(button(asker, 'Add the answer')).toBeHidden();
@@ -274,8 +288,8 @@ test('Kamui cannot pay yet: the approvals are kept, and the button works when it
   const asker = await person(browser, world);
   await asker.clock.install();
   const link = await askFor(asker);
-  const one = await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready');
-  const two = await approve(await person(browser, world, { ethereum: true }), link, 'Approve with an Ethereum wallet');
+  const one = await answerFrom(browser, world, { starknet: true }, link, 'Approve with Ready');
+  const two = await answerFrom(browser, world, { ethereum: true }, link, 'Approve with an Ethereum wallet');
   let refusals = 0;
   const refuse = (route: import('@playwright/test').Route) => {
     refusals++;
@@ -308,7 +322,7 @@ test('a wait longer than the approvals live offers no button that would fail', a
   world.guardianThreshold = 1;
   const asker = await person(browser, world);
   const link = await askFor(asker);
-  const answer = await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready');
+  const answer = await answerFrom(browser, world, { starknet: true }, link, 'Approve with Ready');
   await asker
     .context()
     .route(`${KEYCHAIN}/api/recovery/guardian`, (route) =>
@@ -327,7 +341,7 @@ test('an answer from Kamui that was lost does not lose the approvals', async ({ 
   world.guardianThreshold = 1;
   const asker = await person(browser, world);
   const link = await askFor(asker);
-  const answer = await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready');
+  const answer = await answerFrom(browser, world, { starknet: true }, link, 'Approve with Ready');
   const lost = (route: import('@playwright/test').Route) =>
     route.fulfill({ status: 502, json: { error: 'BAD_GATEWAY' } });
   await asker.context().route(`${KEYCHAIN}/api/recovery/guardian`, lost);
@@ -347,7 +361,7 @@ test('time runs out or the account changes: the same device asks again, with ano
   const asker = await person(browser, world);
   const link = await askFor(asker);
   const code = await digits(asker);
-  const answer = await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready');
+  const answer = await answerFrom(browser, world, { starknet: true }, link, 'Approve with Ready');
   await paste(asker, answer);
   await expect(asker.getByRole('heading', { name: '1 of 2 approvals' })).toBeVisible();
 
@@ -390,6 +404,7 @@ test('the guardian is told when their wallet cannot approve, and signs only as t
   await button(none, 'Copy the link').click();
   await expect(none.getByText('Link copied.')).toBeVisible();
   expect(await none.evaluate(() => (window as any).copied)).toBe(link);
+  await none.context().close();
 
   world.walletContracts.set(0x777n, STARK_PUB);
   const stranger = await person(browser, world, { starknet: true, address: '0x777' });
@@ -398,6 +413,7 @@ test('the guardian is told when their wallet cannot approve, and signs only as t
   await button(stranger, 'Approve with Ready').click();
   await expect(stranger.getByRole('alert')).toContainText('This wallet is not a guardian of that account');
   expect(await stranger.evaluate(() => (window as any).asked.sign)).toBe(0);
+  await stranger.context().close();
 
   const declines = await person(browser, world, { starknet: true, declines: true });
   await declines.goto(link);
@@ -482,7 +498,7 @@ test('guardians with other weights are added up, not counted', async ({ browser 
   world.guardianThreshold = 3;
   const asker = await person(browser, world);
   const link = await askFor(asker);
-  await paste(asker, await approve(await person(browser, world, { starknet: true }), link, 'Approve with Ready'));
+  await paste(asker, await answerFrom(browser, world, { starknet: true }, link, 'Approve with Ready'));
   await expect(asker.getByRole('heading', { name: 'Approvals add up to 2 of 3' })).toBeVisible();
 });
 
