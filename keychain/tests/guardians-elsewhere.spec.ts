@@ -555,6 +555,7 @@ test('one invitation makes two friends guardians, each from their own device', a
     await friend.reload();
     await expect(button(friend, 'Send the answer')).toBeVisible();
     expect(await digits(friend)).toBe(code);
+    await friend.context().close();
 
     // Opened where the owner is signed in: the same code, and nothing is sent before the tick.
     await mine.goto(linkIn(answer));
@@ -596,6 +597,7 @@ test('an acceptance is refused where it is no use, and says why', async ({ brows
   ).toBeVisible();
   await button(elsewhere, 'Copy the link').click();
   expect(await elsewhere.evaluate(() => (window as any).copied)).toBe(answer);
+  await elsewhere.context().close();
 
   // A key with a kind or a length no friend's page gives.
   await mine.goto(guardianLink(KEYCHAIN, { ...link, guardianKind: hex(OWNER_KINDS.WEBAUTHN_P256) }));

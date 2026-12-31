@@ -250,7 +250,7 @@ test.describe('guardians on their own devices', () => {
       });
 
       test(`in ${locale} on ${name}, an invitation and its answer fit too`, async ({ browser }) => {
-        const context = await browser.newContext({ locale, viewport: { width, height } });
+        const context = await browser.newContext({ locale, viewport: { width, height }, reducedMotion: 'reduce' });
         const world = newWorld();
         await installFakes(context, world);
         const page = await context.newPage();
