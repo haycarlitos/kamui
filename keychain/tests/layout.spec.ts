@@ -152,7 +152,7 @@ test.describe('guardians on their own devices', () => {
   for (const locale of ['en-US', 'es-MX', 'ar']) {
     for (const [name, [width, height]] of Object.entries(ALL)) {
       test(`in ${locale} on ${name}, nothing is cut and the next step is in sight`, async ({ browser }) => {
-        const context = await browser.newContext({ locale, viewport: { width, height } });
+        const context = await browser.newContext({ locale, viewport: { width, height }, reducedMotion: 'reduce' });
         const world = newWorld();
         world.deployed = true;
         world.owners = ['0x5151'];
